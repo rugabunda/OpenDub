@@ -1092,9 +1092,21 @@ class DubEngine:
                 segs, _info = wm.transcribe(audio, task="translate", language=lang_arg,
                                             condition_on_previous_text=False)
                 text = " ".join(s.text.strip() for s in segs).strip()
-                if lang == "auto" and lang_arg is None and _info is not None and getattr(_info, "language", None):
-                    lang_arg = _info.language
-                    self.log(f"auto language detected: {lang_arg} (locked for this session)")
+                if lang == "auto" and _info is not None:
+                    det = getattr(_info, "language", None)
+                    try:
+                        prob = float(getattr(_info, "language_probability", 0.0) or 0.0)
+                    except Exception:
+                        prob = 0.0
+                    if lang_arg is None:
+                        if det and prob >= 0.80 and dur >= 1.5:
+                            lang_arg = det
+                            self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
+                        elif det:
+                            self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping AUTO")
+                    elif det and det != lang_arg and prob >= 0.95 and dur >= 2.5:
+                        self.log(f"auto language corrected: {det} (confidence {prob:.2f}, was {lang_arg})")
+                        lang_arg = det
             except Exception as e:
                 self.log(f"whisper error: {e}")
                 continue
