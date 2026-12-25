@@ -10,6 +10,7 @@
 #   python  scripts\win-clip-recorder.pyw --test x,y,w,h,secs[,out]   headless pipeline test
 #
 # Requires: ffmpeg on PATH (or imageio-ffmpeg), mss, numpy, pyaudiowpatch (+scipy for resampling).
+import os
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ SR = 48000
 DEFAULT_SECONDS = 20.0
 AUDIO_HINTS = ("Speakers (Realtek", "Voicemeeter Input")   # loopback sources that get mixed
 CHROMA = "#010203"         # transparent-color key for the box interior
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)     # never show an ffmpeg console window
 
 
 def find_ffmpeg():
@@ -164,7 +166,8 @@ def record_region(x, y, w, h, seconds, out_path):
          "-s", f"{w}x{h}", "-r", str(FPS), "-i", "pipe:0", "-an",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
          "-movflags", "+faststart", str(v_tmp)],
-        stdin=subprocess.PIPE)
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=NO_WINDOW)
     t0 = time.time()
     frames = 0
     try:
@@ -195,7 +198,7 @@ def record_region(x, y, w, h, seconds, out_path):
         [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(v_tmp), "-i", str(a_wav),
          "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
          "-shortest", "-movflags", "+faststart", str(out_path)],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("mux failed: " + (r.stderr or "")[-300:])
     for p in (v_tmp, a_wav):
