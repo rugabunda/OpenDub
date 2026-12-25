@@ -235,6 +235,8 @@ concrete need; if tried, start with polyvoice on a rolling window in a backgroun
 > - `BedStreamer`: streaming overlap-add (window 7.8 s, hop 5.85 s = 25 % overlap, triangular window, same
 >   scheme as demucs-onnx chunked inference), feeds 16 kHz blocks → emits 5.85 s bed segments; first segment
 >   after 7.8 s of captured audio + one model run (~1.4–1.8 s), then one per 5.85 s of audio.
+> - Bed volume: **Bg** slider right below **Vol** (0–100 %, live via `DubEngine.set_bed_volume`, config
+>   `background_volume` default 100); independent of the dub volume.
 > - Engine (`DubEngine`): capture tap `_bg_feed` (app-mode capture paths only) → `_bed_worker` thread (loads
 >   the model lazily, logs `background separator ready (demucs vocals, cpu) in 5.6s`; missing model logs
 >   `background separator model missing — click 'Setup / Models…' (background layer off)` once and retries) →

@@ -644,6 +644,7 @@ DEFAULTS = {
     "maxseg": 9.0,             # max chunk length (s)
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
+    "background_volume": 100,  # background bed (music/noise layer) playback volume, percent (0-100), applied live
     "gender_match": False,     # per chunk: pick a male/female bank voice matching the detected speaker gender
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
@@ -1667,6 +1668,10 @@ class DubEngine:
             self.volume = max(0.0, min(1.0, float(cfg.get("volume", 100)) / 100.0))
         except Exception:
             self.volume = 1.0
+        try:
+            self.bed_volume = max(0.0, min(1.0, float(cfg.get("background_volume", 100)) / 100.0))
+        except Exception:
+            self.bed_volume = 1.0
         self._target_lock = threading.Lock()
         self._target_code = resolve_target_code(cfg.get("target_lang"))
         self._target_name = TARGET_NAME_BY_CODE.get(self._target_code, "English")
@@ -1694,6 +1699,13 @@ class DubEngine:
         """Live dub playback volume, 0-100 % (applies to the next audio blocks)."""
         try:
             self.volume = max(0.0, min(1.0, float(percent) / 100.0))
+        except Exception:
+            pass
+
+    def set_bed_volume(self, percent):
+        """Live background bed (music/noise layer) playback volume, 0-100 % (next 0.1 s blocks)."""
+        try:
+            self.bed_volume = max(0.0, min(1.0, float(percent) / 100.0))
         except Exception:
             pass
 
@@ -2376,7 +2388,11 @@ class DubEngine:
                 step = max(1, int(sr * 0.1))          # 0.1 s blocks -> live toggle-off reacts quickly
                 pos = 0
                 while pos < len(st) and not self.stop_ev.is_set() and self._bed_active():
-                    out.write(st[pos:pos + step].tobytes())
+                    blk = st[pos:pos + step]
+                    bvol = self.bed_volume
+                    if bvol < 0.999:
+                        blk = blk * bvol
+                    out.write(blk.tobytes())
                     pos += step
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -2428,7 +2444,7 @@ class DubEngine:
                     if self.stop_ev.is_set() or not self._bed_active():
                         break
                     blk = y[k:k + step]
-                    pcm = (np.clip(blk, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                    pcm = (np.clip(blk * self.bed_volume, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
                     proc.stdin.write(pcm)
                     proc.stdin.flush()
                     t_next += len(blk) / float(sr)
@@ -3304,7 +3320,8 @@ class OpenDubApp(_TkStub):
             cfg["silence"] = 0.6       # migrate old silence-gap default (0.5 s) to the new 0.6 s default
         for k in ("threshold", "silence", "maxseg", "minseg"):
             cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
-        cfg["volume"] = int(round(_as_float(cfg.get("volume"), 100.0)))
+        cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
+        cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
         return cfg
 
     def _collect_cfg(self):
@@ -3335,6 +3352,7 @@ class OpenDubApp(_TkStub):
             "silence": fnum(self.v_silence, 0.6),
             "maxseg": fnum(self.v_maxseg, 9.0),
             "volume": int(round(fnum(self.v_volume, 100.0))),
+            "background_volume": int(round(max(0.0, min(100.0, fnum(self.v_bgvol, 100.0))))),
             "minseg": _as_float(self.cfg.get("minseg"), 0.8),
             "auto_server": bool(self.v_auto.get()),
             "dark": bool(self.v_dark.get()),
@@ -3526,6 +3544,14 @@ class OpenDubApp(_TkStub):
         self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
         ttk.Scale(right, from_=0, to=100, variable=self.v_volume, length=1,
                   command=self._on_volume).grid(row=1, column=1, sticky="we", pady=(2, 0))
+        txt_bg = ttk.Frame(right)
+        txt_bg.grid(row=2, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
+        ttk.Label(txt_bg, text="Bg", style="Hint.TLabel").pack(side="left")
+        self.lbl_bgvol = ttk.Label(txt_bg, text="", width=5, anchor="e")
+        self.lbl_bgvol.pack(side="left", padx=(4, 0))
+        self.v_bgvol = tk.DoubleVar(value=float(self.cfg.get("background_volume", 100)))
+        ttk.Scale(right, from_=0, to=100, variable=self.v_bgvol, length=1,
+                  command=self._on_bg_volume).grid(row=2, column=1, sticky="we", pady=(2, 0))
         self._vol_label()
 
         # log
@@ -3561,6 +3587,10 @@ class OpenDubApp(_TkStub):
             self.lbl_volume.config(text=f"{int(round(float(self.v_volume.get())))}%")
         except Exception:
             pass
+        try:
+            self.lbl_bgvol.config(text=f"{int(round(float(self.v_bgvol.get())))}%")
+        except Exception:
+            pass
 
     def _on_volume(self, *_):
         """Dub volume slider: update the label and the live engine (if dubbing) immediately."""
@@ -3568,6 +3598,15 @@ class OpenDubApp(_TkStub):
         if self.engine is not None:
             try:
                 self.engine.set_volume(self.v_volume.get())
+            except Exception:
+                pass
+
+    def _on_bg_volume(self, *_):
+        """Background bed volume slider: update the label and the live engine immediately."""
+        self._vol_label()
+        if self.engine is not None:
+            try:
+                self.engine.set_bed_volume(self.v_bgvol.get())
             except Exception:
                 pass
 
