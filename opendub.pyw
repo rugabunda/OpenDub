@@ -1269,7 +1269,21 @@ class DubEngine:
         cfg = self.cfg
         return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                            float(cfg.get("minseg", 0.8)), self.on_rms,
-                           emit=lambda seg: self.chunks_q.put(seg), log=self.log)
+                           emit=self._enqueue_chunk, log=self.log)
+
+    def _enqueue_chunk(self, seg):
+        # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
+        # oldest waiting chunks so the dub keeps following the live audio instead of lagging minutes behind.
+        try:
+            dropped = 0
+            while self.chunks_q.qsize() > 2:
+                self.chunks_q.get_nowait()
+                dropped += 1
+            if dropped:
+                self.log(f"processing slower than realtime: dropped {dropped} stale waiting chunk(s)")
+        except Exception:
+            pass
+        self.chunks_q.put(seg)
 
     def _capture_loopback(self):
         cfg = self.cfg
