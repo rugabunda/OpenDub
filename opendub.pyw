@@ -18,6 +18,14 @@ import time
 import wave
 from pathlib import Path
 
+# pythonw.exe has no console: sys.stdout / sys.stderr are None, which breaks libraries that
+# print progress (huggingface_hub / tqdm -> "'NoneType' object has no attribute 'write'").
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="replace")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -406,17 +414,59 @@ COMPONENT_NAMES = {
 }
 
 
-def _download_file(url: str, dest: Path, log, label: str):
+def _short_err(e) -> str:
+    s = str(e).replace("\n", " ").strip()
+    return s[:180] if s else e.__class__.__name__
+
+
+def _with_retries(what: str, fn, log, attempts: int = 4, delay: float = 3.0, cancel=None):
+    """Run fn() and retry with backoff on failure; logs every failed attempt visibly."""
+    last = None
+    for i in range(1, attempts + 1):
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError("cancelled")
+        try:
+            return fn()
+        except Exception as e:
+            last = e
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError("cancelled")
+            if i < attempts:
+                log(f"setup: {what} failed (attempt {i}/{attempts}): {_short_err(e)} — retrying in {delay:.0f}s…")
+                wait = delay
+                while wait > 0:
+                    if cancel is not None and cancel.is_set():
+                        raise RuntimeError("cancelled")
+                    time.sleep(min(0.5, wait))
+                    wait -= 0.5
+                delay = min(delay * 2.0, 20.0)
+            else:
+                log(f"setup: {what} failed after {attempts} attempts: {_short_err(e)}")
+    raise last if last is not None else RuntimeError("failed")
+
+
+def _download_file(url: str, dest: Path, log, label: str, cancel=None):
+    """Download url -> dest with resume (HTTP Range) and progress logging; raises on failure."""
     import urllib.request
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": "opendub"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
+    have = tmp.stat().st_size if tmp.exists() else 0
+    headers = {"User-Agent": "opendub"}
+    if have:
+        headers["Range"] = f"bytes={have}-"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as r, open(tmp, "ab" if have else "wb") as f:
+        if have and getattr(r, "status", 200) != 206:
+            f.seek(0)
+            f.truncate()
+            have = 0
+        total = int(r.headers.get("Content-Length") or 0) + have
+        done = have
         last = 0.0
         t0 = time.time()
         while True:
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError("cancelled")
             chunk = r.read(1024 * 1024)
             if not chunk:
                 break
@@ -427,20 +477,32 @@ def _download_file(url: str, dest: Path, log, label: str):
                 last = now
                 pct = f" {done * 100 // total}%" if total else ""
                 log(f"  {label}{pct} ({done / 1048576:.0f} MB, {(done / 1048576) / max(0.1, now - t0):.0f} MB/s)")
+    if total and done < total:
+        raise RuntimeError(f"incomplete download ({done} of {total} bytes)")
     tmp.replace(dest)
 
 
-def setup_missing(model: str, log) -> bool:
-    """Download everything the app needs that is missing. Returns True when all present."""
+def setup_missing(model: str, log, cancel=None) -> bool:
+    """Download everything the app needs that is missing (retries each item, resumable).
+    Returns True when all present."""
     MODELS_DIR.mkdir(exist_ok=True)
-    if find_llama_dir() is None:
+    # HF Hub: keep per-request timeouts short so a blocked/firewalled connection fails fast and retries
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "15")
+    os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "15")
+
+    def _cancelled():
+        return cancel is not None and cancel.is_set()
+
+    if find_llama_dir() is None and not _cancelled():
         build = detect_llama_build()
         if IS_WIN:
             import zipfile
             log(f"setup: detected llama.cpp build: {build} — {LLAMA_BUILDS.get(build, '')}")
-            zip_path = TMP / f"llama-{LLAMA_RELEASE_TAG}-win-{build}-x64.zip"
+            zip_path = TMP / f"llama-{LLAMA_RELEASE_TAG}-win-{build}-{ARCH}.zip"
             try:
-                _download_file(llama_zip_url(build), zip_path, log, "llama.cpp")
+                _with_retries("llama.cpp download",
+                              lambda: _download_file(llama_zip_url(build), zip_path, log, "llama.cpp", cancel),
+                              log, cancel=cancel)
                 log("setup: extracting llama.cpp…")
                 target = ROOT / "llama-cpp"
                 target.mkdir(exist_ok=True)
@@ -451,16 +513,21 @@ def setup_missing(model: str, log) -> bool:
                 except Exception:
                     pass
             except Exception as e:
-                log(f"setup: llama.cpp download failed: {e}")
+                if not _cancelled():
+                    log(f"setup: llama.cpp download failed: {_short_err(e)}")
         else:
             suffix, desc = LLAMA_LINUX_BUILDS.get(build, LLAMA_LINUX_BUILDS["cuda-13.5"])
             log(f"setup: detected llama.cpp build: {build} — {desc}")
             target = ROOT / "llama-cpp-linux"
             for url, sub in llama_linux_urls(build):
+                if _cancelled():
+                    break
                 comp = url.rsplit("/", 1)[-1]
                 tgz = TMP / comp
                 try:
-                    _download_file(url, tgz, log, comp)
+                    _with_retries(f"{comp} download",
+                                  lambda u=url, t=tgz, c=comp: _download_file(u, t, log, c, cancel),
+                                  log, cancel=cancel)
                     log(f"setup: extracting {comp}…")
                     _extract_tar_strip(tgz, target / sub if sub else target)
                     try:
@@ -468,16 +535,24 @@ def setup_missing(model: str, log) -> bool:
                     except Exception:
                         pass
                 except Exception as e:
-                    log(f"setup: {comp} download failed: {e}")
+                    if not _cancelled():
+                        log(f"setup: {comp} download failed: {_short_err(e)}")
     for key, path in TTS_FILES.items():
+        if _cancelled():
+            break
         if not _file_ok(path, EXPECTED_SIZES.get(path.name)):
             log(f"setup: downloading {path.name} (~{EXPECTED_SIZES[path.name] / 1073741824:.2f} GB)…")
-            try:
+
+            def _hf(a=path.name):
                 from huggingface_hub import hf_hub_download
-                hf_hub_download(repo_id=TTS_REPO, filename=path.name, local_dir=str(MODELS_DIR))
+                return hf_hub_download(repo_id=TTS_REPO, filename=a, local_dir=str(MODELS_DIR))
+
+            try:
+                _with_retries(f"TTS download ({path.name})", _hf, log, cancel=cancel)
             except Exception as e:
-                log(f"setup: download failed: {e}")
-    if not _file_ok(DEFAULT_REF):
+                if not _cancelled():
+                    log(f"setup: download failed: {_short_err(e)}")
+    if not _file_ok(DEFAULT_REF) and not _cancelled():
         src = ASSETS_DIR / DEFAULT_REF.name
         if src.is_file():
             import shutil
@@ -485,17 +560,25 @@ def setup_missing(model: str, log) -> bool:
             log("setup: copied bundled default voice reference → models")
         else:
             log("setup: default voice reference missing (assets/zen-default-voice-ref.wav)")
-    if not whisper_cached(model):
+    if not whisper_cached(model) and not _cancelled():
         log(f"setup: downloading whisper model '{model}' ({whisper_repo(model)})…")
-        try:
+
+        def _hf_snap():
             from huggingface_hub import snapshot_download
-            snapshot_download(repo_id=whisper_repo(model))
+            return snapshot_download(repo_id=whisper_repo(model))
+
+        try:
+            _with_retries("whisper download", _hf_snap, log, cancel=cancel)
         except Exception as e:
-            log(f"setup: whisper download failed: {e}")
+            if not _cancelled():
+                log(f"setup: whisper download failed: {_short_err(e)}")
     st = components_status(model)
     miss = [COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok]
+    if _cancelled():
+        log("setup: download cancelled — click 'Setup / Models…' to resume (partial files are kept).")
+        return False
     if miss:
-        log("setup: still missing → " + "; ".join(miss))
+        log("setup: still missing → " + "; ".join(miss) + " — click 'Setup / Models…' to retry")
         return False
     log("setup: all components ready ✓")
     return True
