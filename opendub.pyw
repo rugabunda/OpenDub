@@ -689,6 +689,8 @@ class TTSServer:
             log("starting TTS server (llama-server · Qwen3-TTS 1.7B)…")
             args = [str(exe), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
                     "-ngl", "99", "-c", "4096", "-np", "1", "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
+            if detect_llama_build() == "cpu":
+                args += ["-t", str(max(1, os.cpu_count() or 4))]     # CPU-only build: use all cores
             if IS_WIN:
                 self.proc = subprocess.Popen(
                     args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1047,7 +1049,8 @@ class DubEngine:
                 dev = "cuda/float16"
             except Exception as e:
                 self.log(f"whisper CUDA failed ({e}); CPU fallback")
-                wm = WhisperModel(cfg["model"], device="cpu", compute_type="int8")
+                wm = WhisperModel(cfg["model"], device="cpu", compute_type="int8",
+                                  cpu_threads=max(1, os.cpu_count() or 4))
                 dev = "cpu/int8"
             self.log(f"whisper {cfg['model']} loaded on {dev} in {time.time() - t0:.1f}s")
         except Exception as e:
@@ -1512,7 +1515,14 @@ class OpenDubApp(_TkStub):
         self.out_map = {}
         self.app_map = {}
         self.hw = detect_hardware()
+        self._cpu_auto_small = False
+        if self.hw and self.hw[0] is None and self.cfg.get("model") == "large-v3" and not whisper_cached("large-v3"):
+            # CPU-only / VM: large-v3 is too heavy -> start with whisper small automatically
+            self.cfg["model"] = "small"
+            self._cpu_auto_small = True
         self._build_ui()
+        if self._cpu_auto_small:
+            self._ui_log("no NVIDIA GPU detected — whisper auto-selected: small (CPU-friendly)")
         self._apply_theme()
         self._make_frameless()
         self._show_splash()
