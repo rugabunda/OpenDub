@@ -42,6 +42,7 @@ def _is_wsl() -> bool:
 
 
 IS_WSL = _is_wsl()
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # hide helper consoles (nvidia-smi, netstat, pip, ...)
 
 if IS_WSL and not os.environ.get("HF_HOME"):
     # WSL convenience: reuse the Windows Hugging Face cache instead of downloading models again
@@ -233,13 +234,13 @@ def detect_llama_build() -> str:
         return os.environ["OPENDUB_LLAMA_BUILD"]
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
         cc = float(r.stdout.strip().splitlines()[0].strip())
         return "cuda-13.5" if cc >= 7.5 else "cuda-12.4"
     except Exception:
         pass
     try:
-        if subprocess.run(["nvidia-smi"], capture_output=True, timeout=5).returncode == 0:
+        if subprocess.run(["nvidia-smi"], capture_output=True, timeout=5, creationflags=NO_WINDOW).returncode == 0:
             return "cuda-13.5"
     except Exception:
         pass
@@ -263,7 +264,7 @@ def detect_hardware():
     ram = None
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
         vram = int(float(r.stdout.strip().splitlines()[0].strip()))
     except Exception:
         pass
@@ -314,6 +315,13 @@ TTS_HOST = os.environ.get("OPENDUB_TTS_HOST") or (_wsl_ip() if (IS_LINUX and IS_
 TTS_BIND_HOST = _tts_bind_host()
 TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
+# Text translator for non-English target languages: Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
+MT_MODEL = MODELS_DIR / "Hy-MT3-1.8B-Q8_0.gguf"
+MT_MODEL_SIZE = 1908528448
+MT_MODEL_URL = "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q8_0.gguf"
+MT_PORT = int(os.environ.get("OPENDUB_MT_PORT") or (TTS_PORT + 1))
+MT_URL = f"http://{TTS_HOST}:{MT_PORT}"
+
 SILENT_SINK_PREFIXES = ("Voicemeeter Input", "CABLE Input")   # virtual outputs usable as the silent sink
 VB_CABLE_PAGE = "https://vb-audio.com/Cable/"                 # official download page (current, security-patched build)
 
@@ -350,6 +358,7 @@ DEFAULTS = {
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
+    "target_lang": "en",       # output language (Qwen3-TTS): en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 0.5,
     "maxseg": 5.0,
@@ -361,6 +370,24 @@ DEFAULTS = {
 LANGS = ["AUTO", "AR", "EN", "FR", "ES", "DE", "IT", "PT", "RU", "TR", "FA", "UR", "HE",
          "ZH", "JA", "KO", "HI", "BN", "ID", "MS", "NL", "PL", "UK", "RO", "EL", "SV",
          "CS", "HU", "DA", "FI", "NO", "TH", "VI", "TA", "SW"]
+
+# Output (target) languages: (Qwen3-TTS lang code, UI label, Hy-MT3 prompt name).
+# Qwen3-TTS voices exactly these 10; English is the fast whisper-translate path (no translator model).
+TARGET_LANGS = [
+    ("en", "English", "English"),
+    ("es", "Spanish", "Spanish"),
+    ("fr", "French", "French"),
+    ("de", "German", "German"),
+    ("it", "Italian", "Italian"),
+    ("pt", "Portuguese", "Portuguese"),
+    ("ru", "Russian", "Russian"),
+    ("ja", "Japanese", "Japanese"),
+    ("ko", "Korean", "Korean"),
+    ("zh", "Chinese", "Chinese"),
+]
+TARGET_LABELS = [lbl for _, lbl, _ in TARGET_LANGS]
+TARGET_CODE_BY_LABEL = {lbl: code for code, lbl, _ in TARGET_LANGS}
+TARGET_NAME_BY_CODE = {code: name for code, _, name in TARGET_LANGS}
 
 
 def tts_healthy(timeout: float = 1.5) -> bool:
@@ -380,6 +407,31 @@ def _file_ok(p: Path, expected=None) -> bool:
         return True
     except Exception:
         return False
+
+
+def mt_healthy(timeout: float = 1.5) -> bool:
+    try:
+        r = requests.get(MT_URL + "/health", timeout=timeout)
+        return r.status_code == 200 and "ok" in r.text
+    except Exception:
+        return False
+
+
+def mt_model_ok() -> bool:
+    return _file_ok(MT_MODEL, MT_MODEL_SIZE)
+
+
+def mt_translate(text: str, target_name: str, timeout: float = 20.0) -> str:
+    """Hy-MT3-1.8B: translate text into target_name (full English language name, per the model card)."""
+    prompt = ("Translate the following text into " + target_name +
+              ". Note that you should only output the translated result without any additional explanation:\n\n" + text)
+    body = {"messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "top_p": 0.6,
+            "top_k": 20, "max_tokens": max(64, min(512, len(text) * 3)), "stream": False}
+    r = requests.post(MT_URL + "/v1/chat/completions", json=body, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
+    j = r.json()
+    return (j["choices"][0]["message"].get("content") or "").strip()
 
 
 def whisper_repo(model: str) -> str:
@@ -480,6 +532,25 @@ def _download_file(url: str, dest: Path, log, label: str, cancel=None):
     if total and done < total:
         raise RuntimeError(f"incomplete download ({done} of {total} bytes)")
     tmp.replace(dest)
+
+
+def download_mt_model(log, cancel=None) -> bool:
+    """Download the optional Hy-MT3-1.8B translator model (needed only for non-English target languages)."""
+    if mt_model_ok():
+        return True
+    MODELS_DIR.mkdir(exist_ok=True)
+    log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+    try:
+        _with_retries("translator model download",
+                      lambda: _download_file(MT_MODEL_URL, MT_MODEL, log, "Hy-MT3-1.8B", cancel),
+                      log, cancel=cancel)
+    except Exception as e:
+        if not (cancel is not None and cancel.is_set()):
+            log(f"setup: translator model download failed: {_short_err(e)}")
+        return False
+    ok = mt_model_ok()
+    log("setup: translator model ready ✓" if ok else "setup: translator model incomplete")
+    return ok
 
 
 def setup_missing(model: str, log, cancel=None) -> bool:
@@ -670,56 +741,105 @@ def _linux_pdeathsig():
     return _set
 
 
-class TTSServer:
-    """Starts llama-server (Qwen3-TTS) on demand; only kills what it started."""
+def _llama_popen(ldir: Path, args: list, log=print):
+    """Start llama-server with platform-specific env/flags. Returns (proc, job)."""
+    exe = ldir / LLAMA_BIN
+    if IS_WIN:
+        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            job = attach_kill_on_close_job(proc)
+        except Exception:
+            job = None
+        return proc, job
+    env = os.environ.copy()
+    libdirs = [str(ldir)]
+    if (ldir / "cudart").is_dir():
+        libdirs.append(str(ldir / "cudart"))
+    if env.get("LD_LIBRARY_PATH"):
+        libdirs.append(env["LD_LIBRARY_PATH"])
+    env["LD_LIBRARY_PATH"] = ":".join(libdirs)
+    try:
+        if not os.access(exe, os.X_OK):
+            exe.chmod(0o755)
+    except Exception:
+        pass
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env=env, preexec_fn=_linux_pdeathsig())
+    return proc, None
+
+
+def _kill_llama_server_on_port(port: int) -> bool:
+    """Stop a llama-server listening on `port` (ours or external). Returns True if one was killed."""
+    killed = False
+    if IS_WIN:
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=5,
+                                 creationflags=NO_WINDOW).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{port}"):
+                    pid = parts[4]
+                    tl = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                                        capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW).stdout.lower()
+                    if "llama-server" in tl:
+                        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=5,
+                                       creationflags=NO_WINDOW)
+                        killed = True
+        except Exception:
+            pass
+    else:
+        try:
+            out = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True, timeout=5).stdout
+            for line in out.splitlines():
+                if f":{port} " not in line:
+                    continue
+                m = re.search(r"pid=(\d+)", line)
+                if not m:
+                    continue
+                pid = int(m.group(1))
+                try:
+                    cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore")
+                except Exception:
+                    continue
+                if "llama-server" in cmd:
+                    try:
+                        os.kill(pid, 15)
+                        killed = True
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return killed
+
+
+class _LlamaServer:
+    """Common lifecycle for a llama-server child (TTS or translator): start on demand, kill on Stop."""
+    PORT = 0
+    LABEL = "starting llama-server…"
 
     def __init__(self):
         self.proc = None
         self._job = None
 
+    def HEALTH(self, timeout: float = 1.5) -> bool:
+        return False
+
+    def _args(self, ldir: Path) -> list:
+        raise NotImplementedError
+
     def ensure(self, log=print) -> bool:
-        if tts_healthy():
+        if self.HEALTH():
             return True
         if not (self.proc and self.proc.poll() is None):
             ldir = find_llama_dir()
             if ldir is None:
                 log(f"{LLAMA_BIN} not found — use 'Setup / Models…' to download the runtime")
                 return False
-            exe = ldir / LLAMA_BIN
-            build = detect_llama_build()
-            log("starting TTS server (llama-server · Qwen3-TTS 1.7B)…")
-            args = [str(exe), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
-                    "-ngl", "99", "-c", "2048" if build == "cpu" else "4096", "-np", "1",
-                    "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
-            if build == "cpu":      # CPU-only build: use all cores, smaller context to save RAM
-                args += ["-t", str(max(1, os.cpu_count() or 4))]
-            if IS_WIN:
-                self.proc = subprocess.Popen(
-                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                try:
-                    self._job = attach_kill_on_close_job(self.proc)
-                except Exception:
-                    self._job = None
-            else:
-                env = os.environ.copy()
-                libdirs = [str(ldir)]
-                if (ldir / "cudart").is_dir():
-                    libdirs.append(str(ldir / "cudart"))
-                if env.get("LD_LIBRARY_PATH"):
-                    libdirs.append(env["LD_LIBRARY_PATH"])
-                env["LD_LIBRARY_PATH"] = ":".join(libdirs)
-                try:
-                    if not os.access(exe, os.X_OK):
-                        exe.chmod(0o755)
-                except Exception:
-                    pass
-                self.proc = subprocess.Popen(
-                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env=env, preexec_fn=_linux_pdeathsig())
-                self._job = None
+            log(self.LABEL)
+            self.proc, self._job = _llama_popen(ldir, self._args(ldir), log)
         for _ in range(140):
-            if tts_healthy():
+            if self.HEALTH():
                 return True
             if self.proc and self.proc.poll() is not None:
                 return False
@@ -734,7 +854,7 @@ class TTSServer:
                 pass
 
     def stop(self, log=print) -> bool:
-        """Stop the TTS server — ours or one left running externally (llama-server on :8081)."""
+        """Stop our server or one left running externally (llama-server on self.PORT)."""
         killed = False
         if self.proc and self.proc.poll() is None:
             try:
@@ -742,47 +862,58 @@ class TTSServer:
                 killed = True
             except Exception:
                 pass
-        if IS_WIN:
-            try:
-                out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=5).stdout
-                for line in out.splitlines():
-                    parts = line.split()
-                    if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{TTS_PORT}"):
-                        pid = parts[4]
-                        tl = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                                            capture_output=True, text=True, timeout=5).stdout.lower()
-                        if "llama-server" in tl:
-                            subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=5)
-                            killed = True
-            except Exception:
-                pass
-        else:
-            try:
-                out = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True, timeout=5).stdout
-                for line in out.splitlines():
-                    if f":{TTS_PORT} " not in line:
-                        continue
-                    m = re.search(r"pid=(\d+)", line)
-                    if not m:
-                        continue
-                    pid = int(m.group(1))
-                    try:
-                        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore")
-                    except Exception:
-                        continue
-                    if "llama-server" in cmd:
-                        try:
-                            os.kill(pid, 15)
-                            killed = True
-                        except Exception:
-                            pass
-            except Exception:
-                pass
+        if _kill_llama_server_on_port(self.PORT):
+            killed = True
         for _ in range(20):
-            if not tts_healthy(0.5):
+            if not self.HEALTH(0.5):
                 break
             time.sleep(0.25)
         return killed
+
+
+class TTSServer(_LlamaServer):
+    """Starts llama-server (Qwen3-TTS) on demand; only kills what it started."""
+    PORT = TTS_PORT
+    LABEL = "starting TTS server (llama-server · Qwen3-TTS 1.7B)…"
+
+    def HEALTH(self, timeout: float = 1.5) -> bool:
+        return tts_healthy(timeout)
+
+    def _args(self, ldir: Path) -> list:
+        exe = ldir / LLAMA_BIN
+        build = detect_llama_build()
+        args = [str(exe), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
+                "-ngl", "99", "-c", "2048" if build == "cpu" else "4096", "-np", "1",
+                "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
+        if build == "cpu":      # CPU-only build: use all cores, smaller context to save RAM
+            args += ["-t", str(max(1, os.cpu_count() or 4))]
+        return args
+
+
+class MTTServer(_LlamaServer):
+    """Starts the Hy-MT3 translator llama-server on demand (only needed for non-English target languages)."""
+    PORT = MT_PORT
+    LABEL = "starting translator server (llama-server · Hy-MT3-1.8B)…"
+
+    def HEALTH(self, timeout: float = 1.5) -> bool:
+        return mt_healthy(timeout)
+
+    def ensure(self, log=print) -> bool:
+        if self.HEALTH():
+            return True
+        if not mt_model_ok():
+            log("translator model missing (Hy-MT3-1.8B-Q8_0.gguf) — press Start dubbing to download it")
+            return False
+        return super().ensure(log)
+
+    def _args(self, ldir: Path) -> list:
+        exe = ldir / LLAMA_BIN
+        build = detect_llama_build()
+        args = [str(exe), "-m", str(MT_MODEL), "-ngl", "99", "-c", "2048", "-np", "1",
+                "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
+        if build == "cpu":
+            args += ["-t", str(max(1, os.cpu_count() or 4))]
+        return args
 
 
 def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
@@ -1062,6 +1193,9 @@ class DubEngine:
             return
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
+        target_code = (cfg.get("target_lang") or "en").strip().lower()
+        target_name = TARGET_NAME_BY_CODE.get(target_code, "English")
+        whisper_task = "translate" if target_code == "en" else "transcribe"
         recent = []         # last emitted normalized texts -> duplicate/loop guard
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
@@ -1092,7 +1226,7 @@ class DubEngine:
             pending = None
             t1 = time.time()
             try:
-                segs, _info = wm.transcribe(audio, task="translate", language=lang_arg,
+                segs, _info = wm.transcribe(audio, task=whisper_task, language=lang_arg,
                                             condition_on_previous_text=False)
                 text = " ".join(s.text.strip() for s in segs).strip()
                 if lang == "auto" and _info is not None:
@@ -1120,7 +1254,21 @@ class DubEngine:
             if norm and any(norm == p or (len(norm) >= 24 and (norm in p or p in norm)) for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
-            body = {"input": text, "lang": "en"}
+            spoken = text
+            mt_t = 0.0
+            if whisper_task == "transcribe":
+                # non-English target: whisper gave the source transcript -> Hy-MT3 translates it
+                t_mt = time.time()
+                try:
+                    spoken = mt_translate(text, target_name)
+                except Exception as e:
+                    self.log(f"translator error: {e}")
+                    continue
+                if not spoken:
+                    continue
+                mt_t = time.time() - t_mt
+            t2b = time.time()
+            body = {"input": spoken, "lang": target_code}
             if self.ref_b64:
                 body["speaker_ref_b64"] = self.ref_b64
                 if self.ref_text:
@@ -1157,7 +1305,8 @@ class DubEngine:
             self.audio_q.put(au)
             recent.append(norm)
             del recent[:-3]
-            self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s → tts {t3 - t2:.1f}s | {text}")
+            mt_part = f" → mt {mt_t:.1f}s" if whisper_task == "transcribe" else ""
+            self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
     # ---- playback ----
     def _player(self):
@@ -1532,11 +1681,14 @@ class OpenDubApp(_TkStub):
         self._native_theme = ttk.Style(self).theme_use()
         self.v_dark = tk.BooleanVar(value=bool(self.cfg.get("dark", True)))
         self.server = TTSServer()
+        self.mt_server = MTTServer()
         self.engine = None
         self.engine_busy = False
         self._server_starting = False
         self._server_restarting = False
         self._server_lock = threading.Lock()
+        self._mt_lock = threading.Lock()
+        self._mt_restarting = False
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
         self._t0 = time.time()
         self._setup_thread = None
@@ -1866,6 +2018,7 @@ class OpenDubApp(_TkStub):
             "output": self.v_out.get(),
             "model": self.v_model.get(),
             "lang": self.v_lang.get().strip() or "AUTO",
+            "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "en"),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 0.5),
             "maxseg": fnum(self.v_maxseg, 5.0),
@@ -1991,8 +2144,15 @@ class OpenDubApp(_TkStub):
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
         ttk.Spinbox(e, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=5, sticky="w", padx=4, pady=(6, 0))
         self._thr_label()
+        ttk.Label(e, text="Target language:").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.v_target = tk.StringVar(value=next((lbl for code, lbl, _ in TARGET_LANGS
+                                                 if code == str(self.cfg.get("target_lang") or "en").lower()), "English"))
+        self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABELS, state="readonly", width=11)
+        self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
+        ttk.Label(e, text="English = whisper translate (one pass)  ·  others: whisper transcribe → Hy-MT3 → Qwen3-TTS",
+                  style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
-        self.lbl_engine_info.grid(row=2, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        self.lbl_engine_info.grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self._update_fit()
 
         # controls
@@ -2143,6 +2303,14 @@ class OpenDubApp(_TkStub):
                                      "Some downloads did not finish (network/firewall/disk?).\n\n"
                                      "Partial files are kept. Check the log, then click "
                                      "'Setup / Models…' to retry — no need to restart OpenDub.")
+                elif kind == "mt_done":
+                    if val:
+                        self._dialog("OpenDub — translator ready",
+                                     "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
+                    else:
+                        self._dialog("OpenDub — download failed",
+                                     "The translator model did not finish downloading.\n\n"
+                                     "Partial files are kept — press Start dubbing to retry.")
                 elif kind == "state":
                     self.lbl_state.config(text=val)
                 elif kind == "btn_idle":
@@ -2287,6 +2455,11 @@ class OpenDubApp(_TkStub):
         # fresh install: runtime/models not downloaded yet -> do nothing (Setup / first-run dialog handles it)
         if self._tts_components_ready():
             self._ensure_server()
+            try:
+                if (self.cfg.get("target_lang") or "en") != "en" and mt_model_ok():
+                    self._ensure_mt_server()
+            except Exception:
+                pass
 
     def _auto_toggled(self):
         try:
@@ -2308,8 +2481,26 @@ class OpenDubApp(_TkStub):
                 self._server_starting = False
                 self.ui_q.put(("server", tts_healthy()))
 
+    def _ensure_mt_server(self) -> bool:
+        """Start the Hy-MT3 translator server if needed (serialized across threads)."""
+        with self._mt_lock:
+            if mt_healthy():
+                return True
+            ok = self.mt_server.ensure(self._ui_log)
+            self._ui_log("translator server ready ✓" if ok else "translator server failed to start")
+            return ok
+
+    def _download_mt_worker(self):
+        ok = False
+        try:
+            ok = download_mt_model(self._ui_log)
+        except Exception as e:
+            self._ui_log(f"setup: translator download failed: {_short_err(e)}")
+        finally:
+            self.ui_q.put(("mt_done", ok))
+
     def _tts_watchdog(self):
-        """Keep the TTS server alive: if it dies while dubbing (or auto-start is on), restart it."""
+        """Keep the TTS server (and, when a non-English target is active, the translator) alive."""
         while True:
             time.sleep(3.0)
             try:
@@ -2317,24 +2508,35 @@ class OpenDubApp(_TkStub):
                     continue
                 if getattr(self, "_server_starting", False) or getattr(self, "_server_restarting", False):
                     continue
-                if self.engine is None and not getattr(self, "_auto_enabled", True):
-                    continue
-                if tts_healthy():
-                    continue
-                if not self._tts_components_ready():
-                    # runtime/models not installed yet (fresh setup) — nothing to restart
-                    continue
-                self._server_restarting = True
+                if not (self.engine is None and not getattr(self, "_auto_enabled", True)):
+                    if not tts_healthy() and self._tts_components_ready():
+                        self._server_restarting = True
+                        try:
+                            self._ui_log("TTS server stopped responding — restarting…")
+                            ok = self._ensure_server()
+                            self._ui_log("TTS server restarted" if ok else "TTS server restart failed — will retry")
+                            if not ok:
+                                time.sleep(8.0)
+                        finally:
+                            self._server_restarting = False
+                # translator server (non-English target): only needed while dubbing
                 try:
-                    self._ui_log("TTS server stopped responding — restarting…")
-                    ok = self._ensure_server()
-                    self._ui_log("TTS server restarted" if ok else "TTS server restart failed — will retry")
-                    if not ok:
-                        time.sleep(8.0)
-                finally:
-                    self._server_restarting = False
+                    need_mt = (self.engine is not None and (self.cfg.get("target_lang") or "en") != "en"
+                               and mt_model_ok())
+                except Exception:
+                    need_mt = False
+                if need_mt and not mt_healthy() and not getattr(self, "_mt_restarting", False):
+                    self._mt_restarting = True
+                    try:
+                        self._ui_log("translator server stopped responding — restarting…")
+                        ok = self._ensure_mt_server()
+                        if not ok:
+                            time.sleep(8.0)
+                    finally:
+                        self._mt_restarting = False
             except Exception:
                 self._server_restarting = False
+                self._mt_restarting = False
 
     def _server_btn_click(self):
         if getattr(self, "_server_starting", False):
@@ -2550,6 +2752,17 @@ class OpenDubApp(_TkStub):
         if not (st["llama"] and st["tts_model"] and st["tts_mmproj"]):
             self._dialog("OpenDub", "Models/runtime missing — click 'Setup / Models…' to download them.")
             return
+        tl = cfg.get("target_lang") or "en"
+        if tl != "en" and not mt_model_ok():
+            tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
+            if self._dialog(
+                    "OpenDub — translator model needed",
+                    f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                    "runs in the same llama.cpp runtime).\n\n"
+                    "Download it into models\\ now? When it finishes, press Start dubbing again.", yesno=True):
+                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                threading.Thread(target=self._download_mt_worker, daemon=True).start()
+            return
         label = cfg.get("voice_label") or ""
         if label == DEFAULT_VOICE_LABEL and not st["voice_ref"]:
             self._dialog("OpenDub", "Default voice reference missing — click 'Setup / Models…' or pick a custom clip.")
@@ -2581,6 +2794,12 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("state", "error: TTS server not running"))
                 self.ui_q.put(("btn_idle", True))
                 return
+            if (cfg.get("target_lang") or "en") != "en":
+                if not self._ensure_mt_server():
+                    self._ui_log("translator server not ready (Hy-MT3-1.8B) — target language unavailable")
+                    self.ui_q.put(("state", "error: translator not running"))
+                    self.ui_q.put(("btn_idle", True))
+                    return
             ref_b64 = None
             ref_text = ""
             label = cfg.get("voice_label") or ""
@@ -2622,6 +2841,10 @@ class OpenDubApp(_TkStub):
                 self.server.shutdown()
             except Exception:
                 pass
+        try:
+            self.mt_server.stop(lambda s: None)
+        except Exception:
+            pass
         self.destroy()
 
 
@@ -2657,11 +2880,11 @@ def main():
                     import venv as _venv
                     _venv.create(str(venv_dir), with_pip=True)
                 subprocess.run([str(venv_py), "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")],
-                               check=False)
+                               check=False, creationflags=NO_WINDOW)
                 messagebox.showinfo("OpenDub", f"Packages installed into .venv — {launcher} will use it automatically. Start OpenDub again.")
             else:
                 subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")],
-                               check=False)
+                               check=False, creationflags=NO_WINDOW)
                 messagebox.showinfo("OpenDub", "Install finished. Start OpenDub again.")
         except Exception as e:
             messagebox.showerror("OpenDub", f"pip failed: {e}")
@@ -2670,6 +2893,7 @@ def main():
     app = OpenDubApp()
     import atexit
     atexit.register(lambda: app.server.stop(lambda s: None))
+    atexit.register(lambda: app.mt_server.stop(lambda s: None))
     if not IS_WIN:
         import signal as _signal
 

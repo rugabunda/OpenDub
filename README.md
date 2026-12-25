@@ -9,7 +9,7 @@
 
 OpenDub listens to whatever is playing on your PC — a browser stream, a live video, a podcast, any application — and speaks an English dub in real time while the original audio is silent to you. 100% local and offline: no cloud, no API keys, no accounts.
 
-**Any language → English · live dubbing · voice cloning · Windows & Linux**
+**Any language → English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean or Chinese · live dubbing · voice cloning · Windows & Linux**
 
 ## Why OpenDub
 
@@ -38,10 +38,10 @@ stream app (browser / player / OBS / …) ─► loopback capture (16 kHz)
 
 ## Install & run
 
-Windows:
+Windows — double-click **`OpenDub.vbs`** (silent launch, no console window) or run `OpenDub.cmd`:
 
 ```bat
-OpenDub.cmd
+OpenDub.vbs
 ```
 
 Linux:
@@ -61,6 +61,8 @@ If Python packages are missing, the app offers to create a private virtual envir
 2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
 3. **▶ Start dubbing.**
 
+**Target language:** Engine → *Target language* — English (default; whisper translates directly, no extra model) or Spanish / French / German / Italian / Portuguese / Russian / Japanese / Korean / Chinese (Qwen3-TTS voices these). Non-English targets use the **Hy-MT3-1.8B** translator (Apache-2.0, ~1.82 GB, runs in the same llama.cpp runtime); the app offers to download it on first Start (or it lives in `models\Hy-MT3-1.8B-Q8_0.gguf`).
+
 In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink, auto-detected as **Voicemeeter Input** or **CABLE Input** (VB-CABLE, free — `vb-audio.com/Cable/`), restored on Stop; if neither is installed the app links to the download page or offers System loopback. On Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the English dub.
 
 ## Settings
@@ -69,7 +71,7 @@ In App mode the original is silenced while dubbing — on Windows the default ou
 |---|---|
 | Voice | dropdown: Native English default · any clip in `assets/voices/` · custom reference clip (3–30 s) + transcript · Preview voice |
 | Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device |
-| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · adaptive VAD floor · silence gap · max chunk length |
+| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · **target language** (English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap · max chunk length |
 | App | dark/light theme · auto-start TTS server · live level meter · timing log |
 
 ## Repo layout
@@ -77,7 +79,8 @@ In App mode the original is silenced while dubbing — on Windows the default ou
 | Path | What |
 |---|---|
 | `opendub.pyw` | the app (tkinter GUI + engine) |
-| `OpenDub.cmd` | Windows launcher (pythonw, no console) |
+| `OpenDub.vbs` | Windows launcher — silent start via pythonw, no console window (use this) |
+| `OpenDub.cmd` | Windows launcher for cmd users (also no console after start) |
 | `opendub.sh` | Linux launcher (python3 / `.venv`) |
 | `requirements.txt` | Python deps (Windows & Linux via environment markers) |
 | `scripts/procloop.py` | Windows per-process WASAPI loopback capture |
