@@ -29,7 +29,7 @@ OpenDub listens to audio playing on your computer, recognizes the speech, transl
 After the initial runtime and model downloads, speech processing stays on your machine: no cloud transcription, no cloud translation, no hosted TTS, no accounts, and no third-party API keys.
 
 <p align="center">
-  <img src="2026-12-25_16-55-10_mGGSHLAxZC.jpg" width="760" alt="OpenDub main window showing the Voice, Audio, and Engine panels">
+  <img src="assets/opendub-main-window.jpg" width="760" alt="OpenDub main window showing the Voice, Audio, and Engine panels">
 </p>
 
 ## What OpenDub does
