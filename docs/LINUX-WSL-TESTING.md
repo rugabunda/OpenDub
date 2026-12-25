@@ -194,6 +194,20 @@ cleaned by `atexit`.
    `~/.local/opt` or `/mnt/d/...`.
 10. **Config shared folder**: WSL and Windows both see `opendub-config.json`; use
     `OPENDUB_CONFIG` for Linux test runs so the Windows config isn't overwritten.
+11. **Root window stayed hidden after the splash on Linux**: Windows shows the main window from
+    `_fix_taskbar()` (withdraw + `after(20, deiconify)`), which returns early on Linux →
+    `_close_splash()` now calls `deiconify()`/`lift()` on non-Windows.
+12. **WSLg window forwarding was broken on this host (not an OpenDub issue)**: the Tk window
+    exists in Xwayland (`xwininfo -root -tree` → `0x600081 "OpenDub — Realtime Local Translation & Dubbing" 820x700`),
+    but `/mnt/wslg/weston.log` repeats `CreateWndow(): rdp_peer is not initalized`, the Windows
+    WSLg client `msrdc.exe /wslg` exits immediately (12 attempts in `/mnt/wslg/stderr.log`, no
+    `msrdc` process), and the same happens after `wsl --shutdown` + fresh boot. Consequence: no
+    Linux GUI window can appear on the Windows desktop here (same RDP channel that makes WSLg's
+    `RDPSink` fail to connect). Visual proof captured from the X server instead:
+    `xwd -display :0 -id 0x600081 -out win.xwd` (needs `x11-apps` + `libxkbfile1` extracted) →
+    decode with Pillow → `tmp/wsl-gui-window.png` (640×480; Xwayland root is capped because
+    Weston has no RDP peer). A real visible window needs a working WSLg (`wsl --update` /
+    repair) or an X server on Windows (e.g. VcXsrv with `DISPLAY` pointing at it).
 
 ## Not verified in WSL (needs a native Linux desktop)
 

@@ -1493,10 +1493,17 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
         self._splash_active = False
-        try:
-            self._fix_taskbar()
-        except Exception:
-            pass
+        if IS_WIN:
+            try:
+                self._fix_taskbar()
+            except Exception:
+                pass
+        else:
+            try:
+                self.deiconify()
+                self.lift()
+            except Exception:
+                pass
 
     def _fix_taskbar(self):
         if not IS_WIN:
