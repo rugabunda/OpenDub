@@ -1,112 +1,461 @@
-# OpenDub — Realtime Local Translation & Dubbing
+# OpenDub
 
-<p align="center"><img src="assets/splash.gif" width="560" alt="OpenDub splash screen"></p>
+<p align="center">
+  <img src="assets/splash.gif" width="520" alt="OpenDub splash screen">
+</p>
 
-**Free, local, real-time audio translation & dubbing for any app on Windows & Linux.**
+<p align="center">
+  <strong>Hear any app in your language. Live, on your machine, in a voice you choose.</strong><br>
+  Real-time audio capture → faster-whisper → translation → Qwen3-TTS voice cloning<br>
+  Windows &amp; Linux · 100 source languages · 10 spoken targets · no cloud APIs
+</p>
 
-<p align="center"><video src="assets/opendub-demo.mp4" controls width="560" title="OpenDub demo — live Arabic to English dubbing"></video></p>
-<p align="center"><sub>Demo — live Arabic → English dubbing · App (Mute and Dub Over) mode</sub></p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#capture-modes">Capture modes</a> ·
+  <a href="#voices-and-background-audio">Voices</a> ·
+  <a href="#performance-and-hardware">Performance</a> ·
+  <a href="#updating-and-syncing-an-installed-copy">Updating</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
 
-OpenDub listens to whatever is playing on your PC — a browser stream, a live video, a podcast, any application — and speaks a live dub in your chosen target language (default: Auto — your PC's language) while the original audio is silent to you. 100% local and offline: no cloud, no API keys, no accounts.
+<p align="center">
+  <video src="assets/opendub-demo.mp4" controls width="600" title="OpenDub demo — live Arabic to English dubbing"></video><br>
+  <sub>Live Arabic → English in <strong>App (Mute and Dub Over)</strong> mode · <a href="assets/opendub-demo.mp4">open the demo video</a></sub>
+</p>
 
-**Any language → English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean or Chinese · live dubbing · voice cloning · Windows & Linux**
+OpenDub listens to audio playing on your computer, recognizes the speech, translates it, and speaks the result through your speakers or headphones. It is a desktop GUI application built on **faster-whisper**, **llama.cpp** (Qwen3-TTS and Hy-MT3-1.8B) and **ONNX Runtime**.
 
-## Why OpenDub
+After the initial runtime and model downloads, speech processing stays on your machine: no cloud transcription, no cloud translation, no hosted TTS, no accounts, and no third-party API keys.
 
-- **Live dubbing for any application** — per-process audio capture (WASAPI process loopback on Windows, PulseAudio/PipeWire stream routing on Linux) latches onto a specific app (e.g. your browser); you hear only the dub.
-- **Real-time** — adaptive voice-activity chunking (9 s max chunk, 0.6 s silence gap by default) → `faster-whisper large-v3` (auto-detects 35+ source languages; translates directly to English, or transcribes → `Hy-MT3-1.8B` translator for Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese) → `Qwen3-TTS` speech. Short fragments are merged, repeated loops are suppressed, and a chunk Whisper's no-speech gate wrongly drops is retried once — chunks with no speech at all are logged as `no speech detected (skipped)`.
-- **Live controls** — switch capture mode / app / device or the target language while dubbing: applied in place, no restart and no model reload; the **Vol** (dub) and **Bg** (background bed) volume sliders apply instantly.
-- **Voices** — a bundled default voice plus 20 ready-made clips in `assets/voices/`, or **zero-shot voice cloning** from a 3–30 s clip + transcript. Every voice speaks every target language (the timbre is cloned; the language comes from Target language). Optional CPU voice modes: **Match voice to speaker gender** (a 0.64 MB offline classifier picks a male/female bank voice per chunk) and **Different voice per speaker** (polyvoice speaker diarization gives each speaker in the session a distinct voice).
-- **Background layer** — optional **Keep background music/noise (voices removed — App mode)** checkbox: an HT-Demucs vocals specialist (ONNX, CPU-only, ~158 MB) removes the original voices from the captured audio and plays the instrumental bed (music, ambience, noise) under the dub. First bed segment after ~9 s once the separator is loaded (7.8 s window + one model run), ~15 s on the first load (model load ~6 s), then continuous (5.85 s hop, ~0.3× realtime on CPU); applies live; App (Mute and Dub Over) mode only — System loopback logs a hint and stays dry. `keep_background_device: "cuda"` in `opendub-config.json` runs it on the GPU instead (needs `onnxruntime-gpu` + ~8 GB free VRAM; falls back to CPU when unavailable).
-- **100% local & open** — llama.cpp (CUDA / Vulkan / CPU) + faster-whisper + Qwen3-TTS; no internet after the one-time model download; the local TTS / translator servers are protected with a per-install API key.
-- **Simple** — one dark-themed desktop app for Windows & Linux, no CLI needed; interface in every Target language plus Arabic (**English, Español, Français, Deutsch, Italiano, Português, Русский, 日本語, 한국어, 中文, العربية** — language selector in the title bar, defaults to the OS UI language).
+## What OpenDub does
 
-## How it works
+- **Dubs applications, not just files.** Capture one specific process or system loopback, then listen to the dubbed speech on the output device you pick **in realtime.**
+- **Understands Whisper's 100 languages.** Use **Auto** source language, or choose from 34 explicit language presets in the dropdown.
+- **Speaks 10 target languages.** English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, and Chinese — plus **Auto**, which follows your PC's language when supported and otherwise falls back to English.
+- **Clones voices across languages.** Start from the bundled voice, 20 included reference clips, or your own 3–30 s clip. The reference supplies the timbre; **Target language** determines what language it speaks.
+- **Adapts to multiple speakers.** Optional CPU voice gender matching and session speaker diarization can choose different preset voices as speakers change.
+- **Keeps the atmosphere.** In App mode, an optional HT-Demucs vocals separator removes original speech and plays the remaining background music/noise bed underneath the dub.
+- **Changes most things live.** Retarget capture, change the dub language, adjust volumes, toggle source-language lock or speaker modes, and turn the background layer on or off without restarting the session.
+- **Fits your desktop.** Dark or light frameless interface in **11 UI languages**: all 10 dub languages plus Arabic. Every setting has a click-only **(i)** card explaining what it does — no hover popups.
 
+> **What OpenDub is not:** it is a chunk-based dubbing pipeline, not a word-by-word simultaneous interpreter or lip-sync system. It finishes an audio segment, transcribes/translates it, synthesizes speech, and plays it. Expect phrase-level delay shaped by speech pauses, chunk length, and synthesis speed. Same-language passthrough is also not implemented: English audio with an English target still runs Whisper → Qwen3-TTS.
+
+## Language support
+
+There are three independent language settings, which is worth keeping straight:
+
+| Layer | Supported languages | Notes |
+|---|---|---|
+| **Source speech** (`Source language`) | **Auto** (all 100 faster-whisper languages) or 34 named presets | Explicit selection skips language detection. Auto can lock to one language per session or follow language changes. |
+| **Dubbed speech** (`Target language`) | **Auto** + English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese | Qwen3-TTS speaks these 10 languages. Non-English targets use Tencent's **Hy-MT3-1.8B** translator. |
+| **Application interface** (title-bar selector) | English, Español, Français, Deutsch, Italiano, Português, Русский, 日本語, 한국어, 中文, العربية | Rebuilds the window live without changing the dub language, stopping capture, or clearing the log. Engine log lines, dialog bodies, and device names remain in their original form. |
+
+## How the pipeline works
+
+```text
+Audio source (16 kHz mono)
+  Windows: WASAPI process loopback (App) or endpoint loopback (System)
+  Linux:   PulseAudio / PipeWire monitor via parec
+        │
+        ▼
+Adaptive 20 ms voice-activity chunker
+  threshold = max(user floor, 0.22 × recent speech envelope)
+  2 s silence gap · 9 s maximum chunk (defaults)
+        │
+        ▼
+Bounded queue → fragment merge · stale-work dropping when behind · repetition / duplicate guards
+        │
+        ▼
+faster-whisper (large-v3 by default; CUDA float16, CPU int8 fallback)
+  ├─ Target = English:     Whisper task="translate" ───────────────┐
+  └─ Other 9 targets:      Whisper transcribe → Hy-MT3-1.8B ────────┤
+                                                                   ▼
+                                      Qwen3-TTS-12Hz-1.7B-Base Q8_0 (llama-server /tts)
+                                      zero-shot timbre cloning from selected reference clip
+                                                                   │
+                                                                   ▼
+                                      Selected playback device (+ optional HT-Demucs bed in App mode)
 ```
-stream app (browser / player / OBS / …) ─► loopback capture (16 kHz)
-    Windows: WASAPI process loopback · Linux: monitor of a muted private null sink
-    the original is silenced while dubbing — you hear only the dub
-  ─► VAD chunks ─► whisper large-v3 ─┬─ English target: translate
-                                     └─ other targets: transcribe ─► Hy-MT3-1.8B translator
-  ─► llama-server /tts (Qwen3-TTS 1.7B) ─► chosen output device: dub only
-```
+
+Engineering details that keep long sessions usable:
+
+- **Context and hallucination guards.** Whisper runs with `condition_on_previous_text=False`. A repetition filter collapses phrase/sentence loops and repeated word runs before translation, and recent duplicate transcripts are skipped.
+- **No-speech recovery.** Every chunk is padded by Whisper to its 30 s window, which can trip Whisper's no-speech gate on quiet, short, or dialect speech. An empty first result triggers one greedy retry with that gate disabled; genuinely non-speech chunks are logged and skipped.
+- **Graceful overload behavior.** If recognition and synthesis cannot keep up with the source, OpenDub drops stale waiting chunks instead of building an ever-growing multi-minute backlog. This keeps it following live audio, at the cost of skipping speech under sustained overload.
+- **Local server lifecycle.** OpenDub manages `llama-server` for TTS on port **8081** by default and, when needed, a second `llama-server` for Hy-MT3 on port **8082**. The translator starts when a non-English target is used and is stopped after a short delay when switching back to English to free memory/VRAM.
 
 ## Requirements
 
-- Windows 10 2004+ / 11 x64, or Linux with PulseAudio (or PipeWire's pulse layer): `pactl` / `pacat` / `parec`, i.e. the `pulseaudio-utils` package
-- NVIDIA GPU with a CUDA 12.x or 13.x driver — the app auto-detects the matching llama.cpp build: CUDA 13.5 (driver CUDA ≥ 13.5, compute ≥ 7.5) · CUDA 12.x · Vulkan (any GPU) · CPU-only (works, slower). ≥ 8 GB VRAM recommended (12 GB for whisper large-v3 + a non-English target)
-- 16 GB+ RAM (64 GB comfortable) · ~8 GB disk for models
-- Python 3.11 / 3.12 with Tk (`python3-tk` on Linux) — speaker diarization (`polyvoice`) needs Python 3.12
+### Operating systems and audio tools
 
-## Install & run
+- **Windows 10 2004+ / Windows 11, x64** (WASAPI loopback, process loopback, and `pycaw` device control).
+  - **App mode on Windows also requires an active virtual playback device**: **VB-CABLE** (`CABLE Input`) or **Voicemeeter** (`Voicemeeter Input`). VB-CABLE is free from [vb-audio.com/Cable](https://vb-audio.com/Cable/). Install its setup program **as administrator**, then **reboot**. System loopback does not need it.
+- **Linux** with PulseAudio or PipeWire's PulseAudio compatibility layer and the CLI tools `pactl`, `pacat`, and `parec` (typically the `pulseaudio-utils` package), plus `python3-tk` for the GUI.
+  - Linux support was exercised in **WSL2 (Ubuntu 24.04)**; real hardware sinks, browser stream routing, and A/V sync on a native Linux desktop still need broader testing. See [docs/LINUX-WSL-TESTING.md](docs/LINUX-WSL-TESTING.md).
+  - **WSL cannot capture audio from Windows-host applications.** Audio must play inside the Linux PulseAudio/PipeWire server that OpenDub is talking to.
 
-Windows — double-click **`OpenDub.vbs`** (silent launch, no console window) or run `OpenDub.cmd`:
+### Compute, Python, and storage
+
+| Component | Recommendation | Notes |
+|---|---|---|
+| **GPU** | NVIDIA GPU recommended | Setup auto-selects a prebuilt llama.cpp `b13705` runtime: **CUDA 13.5** (Turing+, compute capability ≥ 7.5, driver supporting CUDA ≥ 13.5), **CUDA 12.x** build (older NVIDIA GPUs or older drivers), **Vulkan** (AMD, Intel, older GPUs), or **CPU**. |
+| **VRAM** | **12 GB** comfortable; **8 GB** practical baseline | `large-v3` + Qwen3-TTS + Hy-MT3 fits comfortably on a 12 GB card. On 4–6 GB cards prefer `medium` or `small` and English targets. |
+| **AMD / Intel GPUs** | llama.cpp can use **Vulkan**; Whisper is the constraint | faster-whisper uses CTranslate2 (`cuda` then CPU fallback). CTranslate2 ROCm wheels expose AMD GPUs through the `"cuda"` device API, but AMD Whisper execution is **untested** in this project. Without a compatible Whisper GPU backend, Whisper runs on CPU. |
+| **CPU-only** | Works, but is not true real-time with `large-v3` | Use `small` (`int8` on CPU), lock the source language, and prefer English targets. The bounded queue prevents unlimited lag. |
+| **RAM / disk** | **16 GB+ RAM** (32–64 GB comfortable) · **10–12 GB free disk** | Core models and llama.cpp need roughly 6–8 GB installed; add ~1.9 GB for Hy-MT3 and headroom for archives and the Hugging Face cache. |
+| **Python** | **3.12** recommended (**3.11** also runs the app) with Tk | Python 3.12 is required for **speaker diarization** (`polyvoice==1.0.0`). Standard Windows Python includes Tk; on Debian/Ubuntu install `python3-tk`. |
+| **Git** | Optional, for updates and checkout sync | Needed only for `git fetch`/`pull` updates and git-aware file sync. |
+
+## Quick start
+
+### 1. Get the app and Python dependencies
+
+Run OpenDub either directly from a git checkout or from a plain copied app folder. It stores its models, runtimes, config, and temporary files relative to the folder containing `opendub.pyw`.
+
+**Recommended — isolated `.venv`:**
 
 ```bat
-OpenDub.vbs
+:: Windows (Command Prompt)
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-
-Linux:
 
 ```bash
-chmod +x opendub.sh
-./opendub.sh
+# Linux (Ubuntu/Debian: sudo apt install python3-tk pulseaudio-utils)
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-If Python packages are missing, the app offers to create a private virtual environment (`.venv` in the app folder) and install them there — or into your current Python — then restart. (Manual alternative: `pip install -r requirements.txt` — the file has per-platform markers; `OpenDub.cmd` / `opendub.sh` prefer `.venv` automatically.)
+`requirements.txt` uses platform markers for Windows audio packages, Linux NVIDIA CUDA/cuDNN libraries for CTranslate2, and Python ≥ 3.12 for `polyvoice`.
 
-1. **Setup / Models…** in the app downloads everything missing:
-   - llama.cpp runtime (`b13705`; auto-detected build — CUDA 13.5 / CUDA 12.x / Vulkan / CPU-only; ~0.03–0.37 GB on Windows, up to ~0.8 GB including the matching CUDA runtime on Linux) → `llama-cpp\` / `llama-cpp-linux\`
-   - Qwen3-TTS-12Hz-1.7B-Base Q8_0 + mmproj (~2.3 GB) → `models\`
-   - bundled default voice reference → `models\`
-   - whisper model (`Systran/faster-whisper-large-v3`, ~3 GB)
-   - optional voice modes: gender voice classifier (0.64 MB ONNX → `models\gender_classifier_200k.onnx`) and speaker diarization models (polyvoice, ~8.5 MB → `models\polyvoice\`)
-   - optional background layer: background voice remover — HT-Demucs FT vocals specialist ONNX (MIT, ~158 MB → `models\demucs\htdemucs_ft_vocals_fp16weights.onnx`)
-2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
-3. **▶ Start dubbing.**
+Launch the GUI:
 
-**Target language:** Engine → *Target language* — **Auto** (default: detects the PC's default language; falls back to English if it is not one of the voiced languages), English (whisper translates directly, no extra model) or Spanish / French / German / Italian / Portuguese / Russian / Japanese / Korean / Chinese (Qwen3-TTS voices these). Non-English targets use the **Hy-MT3-1.8B** translator (Apache-2.0, ~1.82 GB, runs in the same llama.cpp runtime); the app offers to download it on first Start (or it lives in `models\Hy-MT3-1.8B-Q8_0.gguf`). Switching the target while dubbing applies instantly, in place — no restart, no whisper reload.
+- **Windows:** double-click **`OpenDub.vbs`** (silent `pythonw` start, no console flash) or **`OpenDub.cmd`**. Both prefer `.venv\Scripts\pythonw.exe` and otherwise fall back to a Python on the machine/PATH.
+- **Linux:** run `chmod +x opendub.sh` once, then `./opendub.sh`.
 
-In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink, auto-detected as **Voicemeeter Input** or **CABLE Input** (VB-CABLE, free — `vb-audio.com/Cable/`), restored on Stop; if neither is installed the app links to the download page or offers System loopback. On Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the dub.
+If core Python packages are missing when the app starts, OpenDub offers to create `.venv` and install `requirements.txt` into it (or install into the current interpreter), then asks you to relaunch.
 
-While dubbing, changes apply live without pressing Stop: switching capture mode / app / device re-targets the capture in place, and changing the target language switches the running dub in place (same whisper model, no reload) — non-English targets start the Hy-MT3 translator automatically, and switching back to English stops it after a moment to free its VRAM. Only one instance runs at a time (a second launch asks first).
+### 2. Prepare Windows App mode (if you want original audio muted)
 
-## Settings
+If you plan to use **App (Mute and Dub Over)** on Windows:
 
-| Group | Options |
+1. Install [VB-CABLE](https://vb-audio.com/Cable/) (or Voicemeeter) using an administrator account, then reboot.
+2. Confirm an output named **CABLE Input** or **Voicemeeter Input** is active in Windows sound devices.
+3. In OpenDub, click **Refresh** in the Audio panel.
+
+You can skip this and choose **System loopback** immediately, understanding that the original audio stays audible and capture pauses while the dub plays.
+
+### 3. Download models and runtimes
+
+Click **Setup / Models…**. Downloads retry with backoff, resume interrupted direct-file downloads where supported, and can be cancelled and resumed later.
+
+| Component | Approximate download | Location | Required? |
+|---|---:|---|---|
+| llama.cpp `b13705` runtime (auto-detected CUDA / Vulkan / CPU build) | ~27–374 MB on Windows; up to ~0.65 GB download / ~0.8 GB extracted on Linux CUDA | `llama-cpp/` (Windows), `llama-cpp-linux/` (Linux, matching `cudart` included) | Yes |
+| Qwen3-TTS-12Hz-1.7B-Base `Q8_0` backbone + `mmproj` | ~2.1 GiB combined | `models/` | Yes |
+| faster-whisper model for the selected Whisper size (`large-v3`, `medium`, or `small`) | ~3.1 GB / ~1.5 GB / ~0.5 GB | Hugging Face cache (`HF_HOME` respected) | Yes — one model |
+| Default voice reference | Bundled in `assets/`, copied to `models/` if needed | `assets/zen-default-voice-ref.wav` | Bundled |
+| Gender classifier (`syntropicsignal-ai/gender-voice-classifier`) | ~0.64 MB | `models/gender_classifier_200k.onnx` | Optional (gender matching) |
+| polyvoice speaker-diarization models | ~8.5 MB | `models/polyvoice/` | Optional (diarization; Python 3.12) |
+| HT-Demucs FT vocals ONNX (background separator) | ~158 MB | `models/demucs/` | Optional (Keep background) |
+
+**Separate first-use download:** `Hy-MT3-1.8B-Q8_0.gguf` (~1.9 GB download) is **not** fetched by Setup / Models. When you choose a non-English target and press **Start dubbing**, OpenDub offers to download it into `models/`. After that download finishes, press **Start dubbing** again. Selecting a Whisper size that is not in the Hugging Face cache yet also downloads that model when Whisper is first loaded; running Setup with that size selected first avoids surprises.
+
+### 4. Choose input, output, and language
+
+1. **Audio → Capture mode:** choose **App (Mute and Dub Over)** and pick the browser/player that is currently producing audio, or choose **System loopback**.
+2. **Play dub to:** explicitly select your real headphones or speakers. Do **not** select the silent virtual cable here.
+3. **Engine → Target language:** pick a target (or leave **Auto** for your PC's language). Leave **Source language = Auto** with **Lock** on unless you know the source language or expect frequent language switches.
+4. Click **▶ Start dubbing**. Press **■ Stop** or close the window cleanly to restore routing and release devices.
+
+## Capture modes
+
+Understanding where the original sound goes prevents most first-run surprises.
+
+| | **App (Mute and Dub Over)** — default | **System loopback** — fallback |
+|---|---|---|
+| What is captured | **Windows:** per-process WASAPI loopback of the chosen process tree.<br>**Linux:** monitor of a private `OpenDub` null sink fed by the chosen PID's streams. | **Windows:** WASAPI loopback of the selected output endpoint.<br>**Linux:** monitor source of the selected PulseAudio sink. |
+| What happens to original sound | **Windows:** default playback across all three Windows audio roles moves to `Voicemeeter Input` or `CABLE Input`, so the original stream plays into a silent sink. The dub itself is rendered directly to **Play dub to**.<br>**Linux:** only the target app's streams are moved into the `OpenDub` null sink; streams belonging to other apps keep their original sinks. | The original audio continues to play normally. The dub plays alongside it (or to a separate output device you select in **Play dub to**). |
+| Feedback handling | Process/null-sink capture does not listen to the dub's real output endpoint, so it does not transcribe its own dub. | OpenDub deliberately resets capture while its own dub is playing (`playing` guard). It avoids dubbing itself, but speech in the source during dub playback is not captured in this mode. |
+| Side effects & limits | On Windows, other apps that follow the system default output also become silent until Stop. The source app must follow default-device changes, and DRM, exclusive-mode, or elevated audio can refuse process capture. | Original speech is audible under the dub, capture is post-volume, and phrases spoken while the dub is playing are skipped. Choose headphones in **Play dub to** if you want the dub separate from room audio. |
+| Cleanup | Restores saved default devices (Windows) or moves streams back and unloads the null sink (Linux) on Stop / clean close. On Windows, startup also repairs a stuck silent-sink default using the remembered `last_out_id`. | No device switching required. |
+
+**Rules of thumb:**
+
+- Want to *replace* the original voice in your headphones? Use **App mode**.
+- Want zero virtual-cable setup or want to monitor speakers while dubbing to headphones? Use **System loopback**.
+- On Linux, click **Refresh** and start playing audio in the target app before selecting it — App mode lists active PulseAudio sink inputs, not installed programs.
+
+## Voices and background audio
+
+### Voices and cloning
+
+- **Default voice (bundled):** clones the bundled reference clip with its known transcript. It is the out-of-the-box voice.
+- **20 preset clips (`assets/voices/`):** ready-to-use references, listed in the dropdown by readable names such as `Female 03` or `Male 06 · Australian`. Drop your own 3–30 s `*.wav` files into that folder to extend the bank.
+- **Custom reference clip:** choose **Custom reference clip…**, browse to a clean 3–30 s recording (file picker accepts WAV, MP3, FLAC, M4A, OGG), and optionally enter its exact transcript. A matching transcript improves cloning fidelity; presets work without one.
+- **Preview voice** synthesizes a short sample in the currently selected **Target language**. Every voice can speak every target language: Qwen3-TTS transfers timbre, not the spoken language.
+- **Changing the Voice dropdown or reference clip applies on the next dub** (Stop → Start). Live speaker/gender controls below can override the per-chunk voice during a running session.
+
+### Speaker-aware voice selection (CPU, live-toggleable)
+
+- **Match voice to speaker gender:** classifies each chunk with a tiny 40-MFCC ONNX classifier and selects an appropriate male/female preset-bank voice, keeping your chosen voice when its gender already fits. Low-confidence classifications do not force a change.
+- **Different voice per speaker (diarization):** `polyvoice` tracks speakers across the session and assigns a persistent bank voice to each speaker, choosing a gender-compatible voice on first detection when confident. It labels anonymous speakers within the session (`speaker 2 detected … → voice …`, `→ spk 2`); it does not identify real people. Requires Python 3.12 and the polyvoice models.
+
+> **Known limitation — speaker voices can wobble:** neither gender matching nor diarization is flawless yet. Both make decisions from short, independently processed chunks rather than a continuous speaker stream, so quiet speech, overlapping voices, background music, unusual pitch, or very brief utterances can confuse them. Gender matching may occasionally pick the wrong bank voice for a chunk, and diarization may briefly split one person into multiple anonymous speakers or reassign a voice — which can look like the voice switching sporadically in the middle of a stream. Treat both modes as best-effort enhancements rather than guarantees, and turn them off when you want one consistent voice. Improving speaker-tracking stability and moving to stronger models over time is ongoing work.
+
+### Keep background music/noise (voices removed)
+
+Available when **Keep background music/noise (voices removed — App mode)** is on and capture is in **App mode**:
+
+- Uses the **HT-Demucs FT vocals specialist ONNX** model to estimate vocals and computes an instrumental/residual bed (`mix − vocals`) so music, room tone, and ambience remain under the translated speech.
+- Runs **on CPU by default** (8 ONNX threads) with streaming overlap-add (7.8 s analysis windows, 5.85 s hops). Expect the first bed segment after roughly **9–15 s** (longer on first model load), then a continuous stream.
+- **Bg** controls bed playback volume live; **Vol** controls dub volume independently. Both are 0–100%.
+- **Optional GPU mode:** set `"keep_background_device": "cuda"` in `opendub-config.json` while OpenDub is closed, and ensure a CUDA-enabled ONNX Runtime (`onnxruntime-gpu`) is installed. GPU mode needs about **8 GB of free VRAM** and automatically falls back to CPU when unavailable.
+- Separation is source-dependent: heavy reverb, overlapping vocals, or speech-like sound effects can leave artifacts. Toggle it off live if a stream sounds better without it.
+
+## Settings reference
+
+### What applies live vs. on the next dub
+
+**Applies live while dubbing (no Whisper reload or capture restart):**
+
+- Capture mode, App to capture, and Loopback device (re-targets capture in place)
+- Target language (reuses the loaded Whisper model; starts/stops Hy-MT3 as needed)
+- Lock (when Source language is Auto)
+- Vol, Bg, Keep background music/noise, Match voice to speaker gender, Different voice per speaker, Collapse repeated text
+
+**Applies to the next dub (Stop → Start):**
+
+- Voice dropdown, custom clip/transcript, Whisper model size, explicit Source language
+- VAD floor, Max chunk, and Silence gap
+
+### Engine controls
+
+| Control | Default | How it works |
+|---|---|---|
+| **Whisper** | `large-v3` | `large-v3` (best quality), `medium` (balanced), or `small` (fastest, CPU-friendly). OpenDub tries CUDA `float16` first and falls back to CPU `int8` if CUDA initialization fails. Changing size applies on the next dub. |
+| **Source language** | `Auto` | Auto uses Whisper's full 100-language capability; the dropdown also lists 34 explicit language presets. Picking an explicit language avoids per-chunk detection and passes that language directly to Whisper. |
+| **Lock** | On (Auto only) | **On:** once Auto gets a confident detection (`p ≥ 0.80`, chunk ≥ 1.5 s), it keeps that language for the session and skips further language-detection passes. **Off:** runs `detect_language` before every chunk and switches only on strong evidence (`p ≥ 0.95` and ≥ 2.5 s) or two consecutive agreeing chunks (`p ≥ 0.90` and ≥ 2.0 s). Switching is only possible at chunk boundaries. Disabled when Source is an explicit language. |
+| **Target language** | `Auto` | Auto resolves to the PC's UI language when it is one of the 10 targets, otherwise English. English uses Whisper's one-pass translate task. The other nine transcribe with Whisper, translate text with Hy-MT3-1.8B, and synthesize with Qwen3-TTS. |
+| **VAD floor** | `0.003` (UI 0.001–0.03) | Minimum RMS voice-activity threshold. Lower catches quieter speech; higher rejects more music and background noise. The threshold automatically rises with louder recent speech, so there is no separate "Auto" mode. |
+| **Max chunk (s)** | `9` (UI 2–15) | Maximum length before a chunk is flushed even without silence. Larger gives fuller context but higher worst-case latency; smaller gives quicker turns but more fragmented sentences. |
+| **Silence gap (s)** | `2.0` (UI 0.2–2.0) | Quiet duration that ends a speech chunk. Smaller values respond sooner after a pause but split clauses more often; 2.0 s favors coherent phrases. Older saved defaults of 0.5 s or 0.6 s migrate to 2.0 s on load; custom values are preserved. |
+| **Collapse repeated text** | On | Collapses Whisper loop hallucinations (e.g. `X. X. X.` → `X.`, periodic sentence patterns, and repeated word runs; a single repeated word needs ≥ 4 repetitions so emphasis like “no no” survives). |
+
+### Window, theme, and server options
+
+- **UI selector (title bar):** switches among 11 languages immediately, preserving the log and any running dub. Target-language names in the dropdown are localized too.
+- **Dark mode:** switches the full Tk palette, including **(i)** info cards and buttons. Click an **(i)** to open its card; click the same **(i)**, click anywhere else, press **Esc**, or move/resize the window to close it.
+- **auto-start server:** starts the local Qwen3-TTS server automatically at launch once runtime/model files are present and keeps it healthy in the background. You can also use **Start TTS server** manually.
+- **Window and instance behavior:** frameless custom title bar (drag header, double-click to maximize), resize grip, position/size memory (centered on first run; default 820×930, minimum 780×620), atomic config writes, and a single-instance lock per app folder. Starting a second instance warns and asks before continuing.
+
+## Performance and hardware
+
+### What source-language detection costs
+
+faster-whisper's language detector **is Whisper**: it runs the audio encoder on a 30 s-padded window and reads language-token probabilities. In locked mode, subsequent chunks pass an explicit language to `transcribe` and avoid detection. With **Lock off**, OpenDub calls `detect_language` and then transcribes, paying an extra encoder pass per chunk.
+
+Measured warm on an **RTX 3080 Ti 12 GB**, `large-v3` CUDA `float16`, 2.2–9 s real chunks:
+
+- **Locked:** ~0.23–0.70 s Whisper step per chunk.
+- **Unlocked Auto:** ~0.32–0.84 s per chunk — **~0.06–0.15 s (about 0.1 s) extra encoder work per chunk** (standalone warm detection ~99–102 ms regardless of chunk length).
+- **Accuracy on clean test clips:** 25/25 Arabic/English detections correct at `p ≥ 0.99`.
+- **CPU cost per 5 s chunk is much higher:** `small` `int8` went from ~1.21 s to ~2.10 s (**+0.88 s**); `large-v3` went from ~5.84 s to ~10.14 s (**+4.25 s**). Keep **Lock ON** on CPU.
+
+The slow *first* transcription after launch is model loading plus CUDA/cuDNN warm-up, not recurring detection cost. Unlocked Auto still makes only one language decision per chunk: a 4.2 s Arabic + 4.2 s English segment was detected as Arabic (`p = 0.98`) and its English half was not translated. Use locked Auto for single-language streams and expect language switching to lag or miss brief code-switching inside one chunk.
+
+### Whisper model sizes
+
+App inference precision is fixed to CUDA `float16` with CPU `int8` fallback. Figures below are model-weight footprints (`model.bin` / parameter count), not total process VRAM once activations, TTS, and MT models are loaded.
+
+| Model | Parameters | `float16` / `bfloat16` weights | `int8` weights (CPU) | Character |
+|---|---:|---:|---:|---|
+| `large-v3` (default) | 1.55 B | 3.09 GB | ~1.6 GB | Best accuracy; heavy for CPU real-time |
+| `medium` | 769 M | 1.53 GB | ~0.8 GB | Balanced for 4–6 GB GPUs |
+| `small` | 244 M | 0.48 GB | ~0.25 GB | Fastest; first-run auto-pick when no NVIDIA GPU is reported and `large-v3` is not yet cached |
+
+CTranslate2 supports `bfloat16` at the same weight size as `float16` and `float32` at roughly double (~6.2 GB for `large-v3`); there is no `bf32` mode. `float32` and `bfloat16` were **not benchmarked here** (VRAM limits on the 12 GB test GPU). An anecdotal report of ~2× `float32` throughput on an unlocked GPU is unverified and hardware-specific — treat `float16` as the tested default and benchmark on your own card if you experiment.
+
+### Choosing settings for your machine
+
+| Hardware situation | Whisper setting | Practical advice |
+|---|---|---|
+| **NVIDIA GPU ≥ 8 GB VRAM** (12 GB ideal) | `large-v3` (`float16` on CUDA) | Keep source **Lock ON**. English target is the lightest path (no Hy-MT3). Non-English targets add Hy-MT3 plus its KV cache/context overhead; close other GPU-heavy apps if you hit OOM. |
+| **NVIDIA GPU 4–6 GB VRAM** | `medium`, else `small` (`float16`) | Prefer **English** target on tight cards. Consider `cpu` or `vulkan` llama.cpp build only if you understand the latency trade-off; faster-whisper still prefers CUDA when it can initialize. |
+| **CPU-only machine** | `small` (`int8`) | Keep **Lock ON**, use English target, and consider lowering Silence gap for more responsive but shorter segments. `large-v3` on CPU is slower than live speech. |
+| **AMD GPU (untested here)** | Try `small` / `medium`, source locked | llama.cpp TTS/MT can use **Vulkan** even when Whisper falls back to CPU. Whisper GPU offload requires a ROCm-capable CTranslate2 build (`device="cuda"`); timings are unverified. |
+
+**Keeping TTS memory bounded:** OpenDub launches `llama-server` with one parallel slot (`-np 1`) and context `-c 4096` (2048 for the CPU build), rather than llama.cpp's multi-slot default that can multiply KV-cache memory and starve Whisper.
+
+## Privacy and local networking
+
+- **Audio and transcripts never leave the machine** for recognition, translation, separation, or speech synthesis. Those run in local processes.
+- **Network access happens only for setup and updates:** downloading model/runtime files from GitHub or Hugging Face, and checking/pulling updates if a git `origin` remote is configured.
+- **Auto-update is off by default, but update *checks* still run** ~3 s after launch and every 4 hours. With Auto-update off they only report status; with Auto-update on they apply available updates. A check runs `git fetch` only when the resolved source checkout has an `origin` remote. Remove `origin` or run from a non-git folder if you want strictly local-only startup.
+- **Local HTTP servers use a random per-install bearer key** stored in `tmp/api_key` (permissions `0600` on Linux), passed to `llama-server` via `--api-key`. It is *not* a cloud API key and does not incur charges.
+- By default `llama-server` binds to `127.0.0.1`. On WSL with mirrored networking it binds `0.0.0.0` so cross-boundary loopback clients work (and the bearer key protects it). Do not expose ports 8081/8082 directly to an untrusted network.
+
+## Configuration
+
+Settings live in **`opendub-config.json`** next to `opendub.pyw` (git-ignored) and are written atomically. Set environment variable **`OPENDUB_CONFIG`** to use a different config path — useful when sharing one app folder between Windows and WSL.
+
+Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running instance writes its in-memory settings on change and exit.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `target_lang` | `"auto"` | `"auto"` or one of `"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"` |
+| `lang` / `lang_lock` | `"AUTO"` / `true` | Source language code (uppercase, e.g. `"AR"`, `"EN"`) or Auto; whether Auto locks after detection |
+| `model` | `"large-v3"` | `"large-v3"`, `"medium"`, or `"small"` |
+| `threshold` / `silence` / `maxseg` | `0.003` / `2.0` / `9.0` | VAD floor, silence gap (s), and maximum chunk length (s) |
+| `volume` / `background_volume` | `100` / `100` | Dub and background-bed playback volume (0–100) |
+| `voice_label`, `ref_path`, `ref_text` | default voice / empty | Selected voice label, custom reference file, and optional custom transcript |
+| `gender_match` / `speaker_voices` | `false` / `false` | Per-chunk gender voice matching / session speaker voice assignment |
+| `collapse_repeats` | `true` | Whisper repetition-loop guard |
+| `keep_background` / `keep_background_device` | `false` / `"cpu"` | Music/noise bed in App mode; set device to `"cuda"` to opt into GPU separation |
+| `ui_lang` / `dark` | `"auto"` / `true` | UI code (`"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"`, `"ar"`, or `"auto"`) and dark theme |
+| `auto_server` | `true` | Auto-start and watch the local TTS server |
+| `auto_update` | `false` | Automatically install updates found by the periodic checker |
+| `update_repo` / `update_target` | `""` / `""` | Optional explicit source git checkout and installed folder for update/sync operations |
+
+Useful environment overrides:
+
+| Variable | Purpose |
 |---|---|
-| Voice | dropdown: **Default voice (bundled)** · any clip in `assets/voices/` (`Female 03`, `Male 06 · Australian`, …) · custom reference clip (3–30 s) + transcript · Preview voice — any voice works with every target language (timbre cloned, language follows Target language) · checkboxes: **Match voice to speaker gender** (per chunk: male/female bank voice matched to the speaker, keeps your chosen voice if its gender fits) · **Different voice per speaker (diarization)** (each speaker detected by polyvoice in the session gets its own bank voice, gender-matched on first detection; log shows `speaker N detected (…) → voice …` and `→ spk N`) — both apply live |
-| Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Vol** (dub) and **Bg** (background bed) volume sliders, stacked under the level meter (0–100 %, both apply live while dubbing; `volume` / `background_volume` in config) · checkbox **Keep background music/noise (voices removed — App mode)**: HT-Demucs vocals specialist ONNX on CPU (8 threads) removes the original voices and plays the music/noise bed under the dub; first bed after ~9–15 s (longer on the first load while the model loads), then continuous; logs `background separator ready (demucs vocals, cpu)`; live toggle; `keep_background_device: "cuda"` in the config opts into CUDA when ~8 GB VRAM is free (auto-falls back to CPU) |
-| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+ named languages, or Auto = all whisper languages) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS; the 10 voiced target names + Auto are shown in the selected UI language — config still stores the language codes) · adaptive VAD floor · silence gap (default 0.6 s) · max chunk length (default 9 s) · checkbox **Collapse repeated text (Whisper loop guard)** (default ON; collapses repeated sentences/phrase loops in Whisper output — e.g. `X. X. X.` → `X.` — before MT/TTS, logs `whisper repetition collapsed (N repeated)`; toggle live if a repeat is ever wanted; `collapse_repeats` in config) |
-| App | UI language selector in the title bar: **English, Español, Français, Deutsch, Italiano, Português, Русский, 日本語, 한국어, 中文, العربية** — all 10 Target languages plus Arabic (default = OS UI language; config `ui_lang`: `"auto"` / `"en"` / `"es"` / `"fr"` / `"de"` / `"it"` / `"pt"` / `"ru"` / `"ja"` / `"ko"` / `"zh"` / `"ar"`; string tables in `scripts/ui_i18n.py`; switching rebuilds the interface in place — log text and a running dubbing session are kept; the selected UI language also localizes the Target language dropdown names; engine log lines, dialogs' body text and voice/device/source-language names stay in their original form) · dark/light theme · auto-start TTS server · live level meter + Vol (dub) and Bg (background) volume sliders · timing log · remembers window position & size (centered on first launch) · single-instance guard · live config saved atomically (`opendub-config.json`) |
+| `OPENDUB_CONFIG` | Alternate `opendub-config.json` path |
+| `OPENDUB_TTS_PORT` / `OPENDUB_MT_PORT` | Override local TTS (default 8081) and translator (default TTS port + 1) ports |
+| `OPENDUB_LLAMA_BUILD` | Force llama.cpp build family (`cuda-13.5`, `cuda-12.4`, `vulkan`, `cpu`) for selection/download parameters |
+| `HF_HOME` | Hugging Face cache directory (WSL auto-detects the Windows user cache when possible) |
+| `OPENDUB_INSTALL_DIR` | Default target folder for `scripts/sync_installed.py` and update target resolution |
+| `OPENDUB_UPDATE_REPO` | Alternate source git checkout for update checks |
+| `OPENDUB_PULSE_ROOT` | Linux root containing user-extracted `usr/bin/pactl`, `pacat`, `parec` and libraries |
 
-## Repo layout
+## Updating and syncing an installed copy
 
-| Path | What |
+OpenDub can run **directly from a git checkout** (common for development) or from a **plain installed folder** that holds models, config, and outputs while code comes from a separate git checkout (useful so git operations never touch gigabytes of local models).
+
+### 1. Sync files from a source checkout to an installed folder
+
+`scripts/sync_installed.py` copies only git-tracked or non-ignored app files (falling back to known app paths if git is unavailable) and skips unchanged files. It uses atomic file replacement and **never copies or deletes your models, runtimes, outputs, temp files, or local config**. It is additive — files removed from the source are not deleted from the target.
+
+The target folder must already be an OpenDub folder (it must contain `opendub.pyw`); source and target must not be the same or nested inside one another.
+
+```bash
+# Preview first (recommended)
+python scripts/sync_installed.py /path/to/installed --dry-run
+
+# Sync to an explicit installed folder
+python scripts/sync_installed.py /path/to/installed
+```
+
+If you omit `target`, it uses `OPENDUB_INSTALL_DIR` or the built-in workstation default `D:\AI\Audio\Zen-Audio`. Logs go to `tmp/sync-installed.log` in the source checkout. A successful sync writes **`.opendub-build.json`** into the target with `source_repo`, short commit, branch, tracked-dirty flag, and timestamp so the installed copy can find its source checkout later.
+
+> `Sync-Installed.vbs` on this workstation is a **local, git-ignored** convenience launcher that runs `scripts/sync_installed.py` with no arguments (so it uses the default target). A fresh clone does not include it; use the Python command above with an explicit target on other machines.
+
+### 2. In-app update controls (bottom footer)
+
+The footer shows status, **Check for updates** / **Install update**, **Auto-update**, and an **(i)** card.
+
+- **Source checkout resolution:** `update_repo` in config → `OPENDUB_UPDATE_REPO` → the app's own folder if it is a git checkout → `source_repo` from `.opendub-build.json`.
+- **Target resolution:** `update_target` / `OPENDUB_INSTALL_DIR` (when it points at a valid separate install) → the running folder when the app runs from a plain install (not its source checkout) → the default workstation install if the app is running from source and that folder exists.
+- **What a check does:**
+  - dry-runs a file sync to count local source files that differ from the installed copy;
+  - if the source checkout has an `origin` remote and an attached branch, runs `git fetch --quiet --no-tags origin <branch>` and counts commits behind and ahead.
+  - Without an `origin` remote, it checks local file differences only. A checkout with no remote can be linked with `git remote add origin <url>`.
+- **What Install does:**
+  - if behind on `origin/<branch>`, runs `git pull --ff-only --no-edit` **only if tracked source files are clean and HEAD is not detached**;
+  - then syncs changed app files into the target folder (if a target is resolved), leaving models, runtimes, and config untouched.
+- **Automatic checks:** ~3 s after launch and every 4 hours. With **Auto-update off** (default) they only check; with **Auto-update on** they run the install path automatically. Turning Auto-update on also triggers an immediate update pass.
+- **Restart required:** Python code is loaded at process start. After syncing or pulling new code, **restart OpenDub** to run it. Any local edits you made directly to tracked app files in the installed target can be overwritten by a sync — make code changes in the source checkout instead.
+
+Command-line equivalents:
+
+```bash
+python scripts/updater.py check  --repo /path/to/source --target /path/to/installed
+python scripts/updater.py update --repo /path/to/source --target /path/to/installed
+python scripts/updater.py check --json
+```
+
+For a packaged end-user release without source checkouts, a GitHub Releases version manifest plus release archive would be a better fit than git pull; the current updater intentionally targets checkout-based deployments.
+
+## Troubleshooting
+
+| Symptom | What is happening / what to do |
 |---|---|
-| `opendub.pyw` | the app (tkinter GUI + engine) |
-| `OpenDub.vbs` | Windows launcher — silent start via pythonw, no console window (use this) |
-| `OpenDub.cmd` | Windows launcher for cmd users (also no console after start) |
-| `opendub.sh` | Linux launcher (python3 / `.venv`) |
-| `requirements.txt` | Python deps (Windows & Linux via environment markers) |
-| `scripts/procloop.py` | Windows per-process WASAPI loopback capture |
-| `scripts/pulse.py` | Linux audio backend (PulseAudio via `pactl`/`pacat`/`parec`) |
-| `scripts/speaker_gender.py` | tiny offline gender classifier (ONNX, 0.64 MB; pure numpy/scipy 40-MFCC front end) |
-| `scripts/speaker_diarize.py` | session-level speaker tracker (polyvoice; anchor-probe rolling identity across chunks) |
-| `scripts/background_sep.py` | background music/noise bed: HT-Demucs vocals specialist (ONNX, CPU, `device="cuda"` opt-in) + streaming overlap-add `BedStreamer` |
-| `scripts/ui_i18n.py` | UI translations: selector languages `UI_LANGS`, 67-string tables for 10 languages + Arabic, localized target-language names, `_t()` / `set_ui_lang()` |
-| `scripts/` | dev & benchmark helpers (file dubbing, live-dub CLI, whisper tests, clip recorder, splash GIF renderer) — not needed by the app |
-| `assets/` | bundled default voice reference, splash GIF, demo clip (`opendub-demo.mp4`), 20 voice clips (`voices/`) |
-| `models/`, `llama-cpp/`, `llama-cpp-linux/` | auto-downloaded, git-ignored |
-| `docs/STATE-2026-12-24.md` | historical engineering record (pre-rename era: tests, measurements, caveats) |
-| `docs/LINUX-WSL-TESTING.md` | how Linux support was built & tested in WSL2 (reproducible steps) |
-| `docs/FIX-PLAN-2026-12-25.md` | code-review findings & fix plan (Phases 1–3) with verification records |
-| `docs/FUTURE-WORK-2026-12-25.md` | future work: source-language re-detection; research findings + implementation notes for gender matching, speaker diarization and the background music/noise layer (vocal-removal research + benchmarks) |
+| App mode prompts for a silent output device, or refuses to Start | Windows App mode needs an active `CABLE Input` (VB-CABLE) or `Voicemeeter Input` endpoint. Install VB-CABLE **as administrator and reboot**, click **Refresh**, or switch to **System loopback**. |
+| Your browser/player does not appear under **App to capture** | The list comes from live audio sessions, not installed apps. Start playing sound in the app, click **Refresh**, and reopen the dropdown. |
+| You hear no dub, or only silence | Set **Play dub to** explicitly to real headphones/speakers (when left blank, Windows fallback looks for an endpoint with `Speakers` in its name — never pick the virtual cable). Check **Vol**. Confirm the TTS server indicator is ready. |
+| Original audio stays loud in System loopback, or phrases disappear | That is expected in System loopback: original sound is not muted, and OpenDub suppresses loopback capture while its own dub is playing. Switch to **App mode** for clean dub-only listening. |
+| App mode silences other Windows apps | Windows default output is moved to the silent sink across console/multimedia/communications roles. Apps pinned to a specific non-default device may still play. Click **Stop** or close OpenDub cleanly to restore defaults. |
+| Audio stays silent after force-killing OpenDub | Reopen OpenDub — startup tries to restore a default output stuck on `CABLE Input` / `Voicemeeter Input` using the remembered `last_out_id` — or manually set Windows default output back to your speakers/headphones. Always prefer **Stop** or the window **✕** button. |
+| Dub never catches up on a CPU | OpenDub intentionally drops stale queued chunks when processing is slower than realtime. Use Whisper `small`, **Lock ON**, English target, and turn off CPU-heavy optional modes (gender/diarization/background separation). |
+| Second language in mixed audio gets ignored | Whisper uses one language per chunk. Unlocked Auto switches only between chunks with confidence gating. Short code-switching inside a single segment cannot be split reliably; lock to the dominant language for cleaner results. |
+| Non-English target asks for a ~1.9 GB download | `Hy-MT3-1.8B-Q8_0.gguf` is downloaded on first non-English use. Accept, wait for the log to report completion, then press **Start dubbing** again. |
+| Speaker diarization is off or logs a package warning | Diarization needs **Python 3.12** (`polyvoice==1.0.0` in `requirements.txt`) and the polyvoice model files downloaded by **Setup / Models…**. Recreate `.venv` with Python 3.12 if you created it with 3.11. |
+| Background bed is silent or takes a while to start | It runs only in **App mode**, needs the ~158 MB Demucs ONNX model from Setup, and starts after a 7.8 s window plus one inference (~9–15 s initially on CPU). Check **Bg** volume and the log's `background separator` messages. |
+| Whisper suddenly falls back to CPU | CUDA initialization failed (driver/cuDNN/VRAM problem). Read the `whisper CUDA failed (...)` log line. Free VRAM, update NVIDIA drivers, or use a smaller Whisper model. On AMD, GPU Whisper requires a ROCm-compatible CTranslate2 build and is untested here. |
+| UI is correct language but logs/dialogs are English | Intended: widget labels, checkboxes, info cards, and target names are localized; log lines, dialog bodies, device names, and voice labels are not. |
+| Linux errors mention `pactl`, `parec`, or `pacat` | Install `pulseaudio-utils` (or ensure PipeWire's pulse tools are in PATH) and verify a PulseAudio-compatible server is running. For user-extracted tools, point `OPENDUB_PULSE_ROOT` at the root containing `usr/bin/...`. |
+| Running in WSL beside Windows | Give WSL its own `OPENDUB_CONFIG` path so the two OS instances do not overwrite one config file. Remember that WSL captures Linux audio streams, not audio playing on the Windows desktop. |
 
-## License
+## Project layout and development
 
-App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT), gender voice classifier (MIT), polyvoice (MIT), HT-Demucs (MIT).
+OpenDub is **GUI-first**; there is no large public CLI flag surface on `opendub.pyw`. The main entry point also supports `--selftest`, which opens the GUI, prints device/server/theme diagnostics after ~4.5 s, and closes cleanly:
+
+```bash
+python opendub.pyw --selftest
+```
+
+| Path | Role |
+|---|---|
+| `opendub.pyw` | The application: frameless Tk GUI, config, download manager, local `llama-server` supervision, VAD, Whisper/MT/TTS worker, audio routing, playback, background bed, info cards, updater UI |
+| `OpenDub.vbs` / `OpenDub.cmd` | Windows launchers preferring `.venv` (silent `pythonw` start) |
+| `opendub.sh` | Linux launcher preferring `.venv/bin/python3` |
+| `requirements.txt` | Cross-platform Python dependencies with OS and Python-version markers |
+| `scripts/procloop.py` | Windows per-process WASAPI loopback via COM (`ProcessLoopback`, 16 kHz mono float) |
+| `scripts/pulse.py` | Linux PulseAudio/PipeWire backend via `pactl` JSON, `pacat`, `parec` (including `module-null-sink` routing) |
+| `scripts/speaker_gender.py` | Offline ONNX gender classifier with a pure NumPy/SciPy 40-MFCC front end |
+| `scripts/speaker_diarize.py` | Session speaker tracker built on polyvoice embeddings/clustering |
+| `scripts/background_sep.py` | HT-Demucs vocals ONNX wrapper and streaming overlap-add `BedStreamer` |
+| `scripts/ui_i18n.py` | `UI_LANGS` (11 languages), localized string tables, target-language labels, `_t()` / `set_ui_lang()` |
+| `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer |
+| `scripts/updater.py` | Local diff + `origin` fetch checker and clean fast-forward updater |
+| `assets/` | Bundled default reference clip and transcript, 20 preset voice clips (`voices/`), splash GIF, demo video (`opendub-demo.mp4`) |
+| `models/`, `llama-cpp/`, `llama-cpp-linux/` | Downloaded model weights and runtimes (git-ignored; Whisper weights live in the Hugging Face cache) |
+| `tmp/`, `outputs/`, `_clips/` | Local temp/runtime locks and key, outputs, and recording scratch space (git-ignored) |
+
+### Developer scripts (standalone helpers, not imported by the GUI)
+
+These scripts were written as engineering harnesses. Some carry legacy defaults or machine-specific paths — inspect them before running on a new machine:
+
+- `scripts/live-dub.py` — Windows WASAPI live Arabic → English test loop (defaults `silence=0.5`, `maxseg=8`, direct loopback capture rather than App-mode muting).
+- `scripts/dub-file.py` — legacy Arabic → English file dubbing script; hard-codes `LLAMA_BIN` (`D:\AI\Audio\Qwen3-Omni\...`) and `FFMPEG` (`C:\FFmpeg\bin\ffmpeg.exe`) and runs Whisper's `translate` task. Edit those paths before using elsewhere.
+- `scripts/test-whisper-ar.py`, `scripts/test-whisper-quality.py`, `scripts/test-audio-routing.py` — recognition and audio-routing checks.
+- `scripts/win-clip-recorder.pyw`, `scripts/make_splash_gif.py` — voice reference and splash asset tools.
+
+## Documentation
+
+- [Linux & WSL2 testing record](docs/LINUX-WSL-TESTING.md) — Linux audio design, reproducible WSL2 setup, pitfalls, and remaining native-Linux verification gaps.
+- [Code-review fix plan](docs/FIX-PLAN-2026-12-25.md) — review findings, applied fixes, and verification evidence.
+- [Future work & feature research](docs/FUTURE-WORK-2026-12-25.md) — source-language re-detection research and implementation/measurement notes for gender matching, diarization, and background separation (source re-detection is now implemented).
+- [Historical state record (2026-12-24)](docs/STATE-2026-12-24.md) — pre-rename Zen-Audio engineering log. Useful for benchmark provenance, but old defaults and names in it are historical; use this README for current behavior.
+
+## License and credits
+
+**OpenDub application code: [AGPL-3.0-or-later](LICENSE).** Supplemental warranty and liability terms are in [NOTICE](NOTICE). The copyright holder may publish future releases under revised license terms at any time; rights already granted for a published release are not altered. A separate commercial license may be available from the copyright holder for organizations that cannot comply with AGPLv3 obligations. Models, runtimes, and optional external audio drivers retain their own licenses and terms:
+
+| Component | License / terms | Source |
+|---|---|---|
+| llama.cpp | MIT | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) |
+| faster-whisper / CTranslate2 / Whisper models | MIT | [SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Systran models](https://huggingface.co/Systran) |
+| Qwen3-TTS 1.7B Base (GGUF and weights) | Apache-2.0 | [ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF](https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF) |
+| Hy-MT3-1.8B (Tencent, GGUF) | Apache-2.0 | [tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| Gender voice classifier | MIT | [syntropicsignal-ai/gender-voice-classifier](https://huggingface.co/syntropicsignal-ai/gender-voice-classifier) |
+| polyvoice speaker diarization | MIT | [polyvoice on PyPI](https://pypi.org/project/polyvoice/) |
+| HT-Demucs vocals ONNX | MIT | [StemSplitio/htdemucs-ft-vocals-onnx](https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx) · [upstream Demucs](https://github.com/facebookresearch/demucs) |
+| VB-CABLE / Voicemeeter (optional, not bundled) | VB-Audio's own freeware/donationware terms | [vb-audio.com](https://vb-audio.com/Cable/) |
+
+**Voice and consent notice:** voice cloning can reproduce a person's vocal timbre. Use custom reference recordings only with the speaker's permission and in compliance with applicable publicity, privacy, and impersonation laws. You are responsible for how cloned speech and third-party model weights are used and distributed.
 
 ---
 
@@ -128,7 +477,7 @@ App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT),
 
 **简体中文** — Windows 与 Linux 实时翻译与配音。免费、完全本地的实时翻译和配音应用（任何语言 → 英语），适用于任何应用：捕获浏览器或播放器的音频，用声音克隆实时配音。无需云端，无需 API。
 
-**繁體中文** — Windows 與 Linux 即時翻譯與配音。免費、完全本機的即時翻譯和配音應用（任何語言 → 英語），適用於任何應用程式：擷取瀏覽器或播放器的音訊，以語音克隆即時配音。無需雲端，無需 API。
+**繁體中文** — Windows 與 Linux 即時翻譯與配音。免費、完全本機的即時翻譯和配音應用（任何語言 → 英語），適用於任何應用程式：擷取瀏覽器或播放器的音訊，以語音複製即時配音。無需雲端，無需 API。
 
 **日本語** — Windows・Linux 向けのリアルタイム翻訳・吹き替えアプリ。無料・完全ローカルで、あらゆるアプリの音声をリアルタイム翻訳＆音声クローンでライブ吹き替え（あらゆる言語 → 英語）。クラウド不要、API 不要。
 
@@ -152,12 +501,10 @@ App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT),
 
 **Українська** — Застосунок для перекладу та дубляжу в реальному часі для Windows та Linux. Безкоштовний, повністю локальний: перекладає звук будь-якої програми наживо та дублює з клонуванням голосу (будь-яка мова → англійська). Без хмари, без API.
 
-**Tiếng Việt** — Ứng dụng dịch và lồng tiếng thời gian thực cho Windows và Linux. Miễn phí, hoàn toàn cục bộ: dịch trực tiếp âm thanh của mọi ứng dụng và lồng tiếng với nhân bản giọng nói (mọi ngôn ngữ → tiếng Anh). Không đám mây, không API.
+**Tiếng Việt** — Ứng dụng dịch và lồng tiếng thời gian thực cho Windows và Linux. Miễn phí, hoàn toàn cục bộ: dịch trực tiếp âm thanh của mọi ứng dụng và lồng tiếng với nhân bản giọng nói (bất kỳ ngôn ngữ nào → tiếng Anh). Không đám mây, không API.
 
 **ไทย** — แอปแปลและพากย์เสียงแบบเรียลไทม์สำหรับ Windows และ Linux ฟรีและทำงานในเครื่องทั้งหมด: แปลเสียงของทุกแอปแบบสดและพากย์ด้วยการโคลนเสียง (ทุกภาษา → อังกฤษ) ไม่ต้องใช้คลาวด์ ไม่ต้องใช้ API
 
 **Ελληνικά** — Εφαρμογή μετάφρασης και μεταγλώττισης σε πραγματικό χρόνο για Windows και Linux. Δωρεάν, πλήρως τοπική: μεταφράζει ζωντανά τον ήχο οποιασδήποτε εφαρμογής και μεταγλωττίζει με κλωνοποίηση φωνής (οποιαδήποτε γλώσσα → Αγγλικά). Χωρίς cloud, χωρίς API.
-
-**עברית** — אפליקציית תרגום ודיבוב בזמן אמת ל-Windows וללינוקס. חינמית, מקומית לחלוטין: מתרגמת אודיו של כל אפליקציה בשידור חי ומדבבת עם שיבוט קול (כל שפה → אנגלית). בלי ענן, בלי API.
 
 **Svenska** — App för realtidsöversättning och dubbning för Windows och Linux. Gratis och helt lokal: översätter ljud från valfri app i realtid och dubbning med röstkloning (valfritt språk → engelska). Ingen molntjänst, inget API.

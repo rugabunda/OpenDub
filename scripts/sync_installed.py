@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Sync this OpenDub checkout into the installed copy (default: D:\\AI\\Audio\\Zen-Audio).
+
+Copies only app files tracked / not-ignored by git; models, llama-cpp runtimes, outputs,
+tmp and opendub-config.json in the installed folder are left untouched. Files whose
+contents already match are skipped. Writes a short log to tmp/sync-installed.log and a
+.opendub-build.json marker in the target (source repo + commit, used by the updater).
+Intended to be started detached by Sync-Installed.vbs.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import filecmp
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DEFAULT_TARGET = Path(r"D:\AI\Audio\Zen-Audio")
+LOG_FILE = REPO / "tmp" / "sync-installed.log"
+BUILD_FILE = ".opendub-build.json"
+SKIP_PARTS = {".git", ".venv", "__pycache__", "tmp", "models", "llama-cpp",
+              "llama-cpp-linux", "outputs", "_clips"}
+FALLBACK_ROOTS = ["opendub.pyw", "OpenDub.vbs", "OpenDub.cmd", "opendub.sh",
+                  "requirements.txt", "README.md", ".gitignore", "assets", "docs", "scripts"]
+
+
+def _say(msg: str, log: list[str]) -> None:
+    log.append(msg)
+    try:
+        if sys.stdout is not None:
+            print(msg, flush=True)
+    except Exception:
+        pass
+
+
+def _write_log(lines: list[str]) -> None:
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            for line in lines:
+                f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def _gui_error(msg: str) -> None:
+    """Show a native error box only when launched hidden (no console)."""
+    if sys.stdout is not None:
+        return
+    try:
+        ctypes.windll.user32.MessageBoxW(0, msg, "OpenDub sync", 0x10)
+    except Exception:
+        pass
+
+
+def _skip(rel: str) -> bool:
+    parts = Path(rel).parts
+    if any(p in SKIP_PARTS for p in parts):
+        return True
+    low = rel.lower()
+    return low.endswith((".pyc", ".pyo", ".log"))
+
+
+def _list_repo_files(repo: Path) -> list[str]:
+    """Tracked + untracked non-ignored files from git; fallback to the app dirs."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            check=True, capture_output=True, timeout=20,
+        ).stdout
+        files = [p.decode("utf-8", "replace") for p in out.split(b"\0") if p]
+        if files:
+            return sorted({p.replace("\\", "/") for p in files if not _skip(p.replace("\\", "/"))})
+    except Exception:
+        pass
+    files: list[str] = []
+    for root in FALLBACK_ROOTS:
+        p = repo / root
+        if p.is_file():
+            files.append(root)
+        elif p.is_dir():
+            for f in p.rglob("*"):
+                if f.is_file():
+                    rel = f.relative_to(repo).as_posix()
+                    if not _skip(rel):
+                        files.append(rel)
+    return sorted(set(files))
+
+
+def _atomic_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + dst.name + ".", suffix=".sync-tmp", dir=str(dst.parent))
+    os.close(fd)
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
+def _atomic_write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
+def _git_out(repo: Path, *args: str) -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def write_build_marker(repo: Path, target: Path) -> dict:
+    """Record source checkout + commit in the installed copy (for the update checker)."""
+    build = {
+        "source_repo": str(repo),
+        "commit": _git_out(repo, "rev-parse", "--short=12", "HEAD"),
+        "branch": _git_out(repo, "rev-parse", "--abbrev-ref", "HEAD"),
+        "dirty": bool(_git_out(repo, "status", "--porcelain", "--untracked-files=no")),
+        "synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    try:
+        _atomic_write_json(target / BUILD_FILE, build)
+    except Exception:
+        pass
+    return build
+
+
+def sync_tree(repo: Path, target: Path, dry_run: bool = False, write_build: bool = True) -> dict:
+    """Copy repo app files to target; returns dict(changed, unchanged, errors, ...)."""
+    repo = Path(repo).resolve()
+    target = Path(target).resolve()
+    if target == repo or repo in target.parents or target in repo.parents:
+        return {"ok": False, "error": f"refusing to sync into/from the same tree: repo={repo} target={target}",
+                "changed": [], "unchanged": 0, "errors": [], "dry_run": dry_run}
+    if not target.is_dir() or not (target / "opendub.pyw").is_file():
+        return {"ok": False, "error": f"install folder not found or not an OpenDub install: {target}",
+                "changed": [], "unchanged": 0, "errors": [], "dry_run": dry_run}
+
+    files = _list_repo_files(repo)
+    changed: list[str] = []
+    errors: list[str] = []
+    unchanged = 0
+    for rel in files:
+        src = repo / rel
+        if not src.is_file():
+            continue
+        dst = target / rel
+        try:
+            if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
+                unchanged += 1
+                continue
+            changed.append(rel)
+            if not dry_run:
+                _atomic_copy(src, dst)
+        except Exception as e:
+            errors.append(f"{rel}: {e}")
+
+    build = None
+    if not dry_run and write_build:
+        build = write_build_marker(repo, target)
+    return {"ok": not errors, "error": "", "changed": changed, "unchanged": unchanged,
+            "errors": errors, "dry_run": dry_run, "build": build, "repo": str(repo), "target": str(target)}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Sync this OpenDub checkout into the installed copy.")
+    ap.add_argument("target", nargs="?", default=None,
+                    help=f"install folder (default: {DEFAULT_TARGET}; or env OPENDUB_INSTALL_DIR)")
+    ap.add_argument("--dry-run", action="store_true", help="list changes without copying")
+    a = ap.parse_args()
+
+    target = Path(a.target or os.environ.get("OPENDUB_INSTALL_DIR") or DEFAULT_TARGET).expanduser().resolve()
+    repo = REPO.resolve()
+    lines = [f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] sync -> {target}"]
+    res = sync_tree(repo, target, dry_run=a.dry_run)
+    if res.get("error"):
+        _say("ERROR: " + str(res["error"]), lines)
+        _write_log(lines)
+        _gui_error(str(res["error"]))
+        return 1
+    changed, errors, unchanged = res["changed"], res["errors"], res["unchanged"]
+    verb = "would update" if a.dry_run else "updated"
+    head = f"{verb} {len(changed)}, unchanged {unchanged}" + (f", errors {len(errors)}" if errors else "")
+    _say(head, lines)
+    for rel in changed:
+        _say("  " + rel, lines)
+    for e in errors:
+        _say("  ERROR " + e, lines)
+    if changed and not a.dry_run:
+        _say("Restart OpenDub to load the changes.", lines)
+    _write_log(lines)
+    if errors:
+        _gui_error("Sync finished with errors:\n" + "\n".join(errors[:8]))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

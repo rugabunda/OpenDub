@@ -7,25 +7,37 @@ by the projects' own cards/benchmarks (or by the shared research summaries) — 
 here**; accuracy numbers were measured on different datasets and protocols and are not directly comparable.
 Verify links, license and accuracy before shipping.
 
-## 1. Source-language re-detection while dubbing
+## 1. Source-language re-detection while dubbing — IMPLEMENTED
 
-Current behaviour (`opendub.pyw::DubEngine._worker`): with source language **AUTO**, the first confident
-chunk (probability ≥ 0.80, chunk ≥ 1.5 s) sets `lang_arg = det` and logs
-`auto language detected: X (…, locked for this session)`. "Session" = one Start → Stop run; `lang_arg` is a
-worker-local variable and `lang` stays `auto` in the config, so the next Start detects again. Once locked,
-`language=lang_arg` is passed explicitly, so faster-whisper does not re-detect — the existing
-`auto language corrected` branch (`det != lang_arg`) can never fire and is effectively dead code.
+> **Implemented 2026-12-25** (`opendub.pyw`): Engine **Lock** checkbox right beside Source language
+> (`lang_lock` config, default true; disabled/dimmed unless Source language = Auto). ON = first
+> confident chunk (p ≥ 0.80, chunk ≥ 1.5 s) sets `lang_arg` and logs
+> `auto language detected: X (…, locked for this session)`; `language=lang_arg` stops re-detection.
+> OFF = worker calls `wm.detect_language(audio=audio)` before each transcribe (extra encoder pass);
+> switches only when p ≥ 0.95 and chunk ≥ 2.5 s, or when two consecutive chunks agree at p ≥ 0.90 and
+> ≥ 2.0 s; logs `source language switched: ar → en (0.98)`. Toggle applies live (ON locks the current
+> language). Click-only themed **(i)** buttons beside settings open wordwrapped info cards (the 2 s
+> hover popup idea was dropped per user preference); strings live in `scripts/ui_i18n.py`
+> (`_INFO_EN` / `_INFO_T`, merged into `UI_STRINGS`).
 
-Proposed UI: a checkbox beside the source-language dropdown — **"Lock source language (detect once)"**,
-**default ON** (today's behaviour). OFF = per-chunk detection.
-
-- Cost of OFF: `language=None` makes faster-whisper run `detect_language` (one extra encoder pass,
-  `faster_whisper/transcribe.py:942`) before encoding again for transcribing (`:1190`) — roughly +0.1–0.3 s
-  per chunk on GPU, more on CPU.
-- Do not switch on every raw detection: short/music/mixed chunks mis-detect. Switch only when the new
-  language's probability is ≥ ~0.95, the chunk is ≥ ~2.5 s, and preferably two consecutive chunks agree;
-  log `source language switched: ar → en (0.98)`.
-- Alternative without a checkbox: AUTO = follow the audio, an explicit language = locked.
+Measured 2026-12-25 (RTX 3080 Ti 12 GB, faster-whisper 1.2.1 / CTranslate2 4.9.5, `large-v3`
+CUDA `float16`, warm; real Arabic/English clips sliced to 2.2–9 s; compare `language=ar/en` vs
+`language=None` per chunk, `reps=5` medians, `condition_on_previous_text=False`):
+- Detection is Whisper itself: `detect_language` encodes the 30 s-padded chunk (~99–102 ms GPU);
+  `transcribe(language=None)` encodes again, so auto-detect totals **0.32–0.84 s** vs locked
+  **0.23–0.70 s** → **+63–145 ms/chunk** (median ~+95 ms). 25/25 per language detected correctly
+  (p ≥ 0.99 on clean clips). The slow first detection after Start is model load + process-wide
+  CUDA/cuDNN warmup, not per-chunk.
+- CPU (`int8`, 5 s chunk, locked → auto): `small` 1.21 s → 2.10 s (**+0.88 s**; detect-only 0.90 s);
+  `large-v3` 5.84 s → 10.14 s (**+4.25 s**; detect-only 4.21 s). Unlocked per-chunk is GPU-only.
+- Mixed 4.2 s Arabic + 4.2 s English chunk with `language=None` → detected `ar` at 0.98 and dropped
+  the English half: per-chunk auto switches only at chunk boundaries; keep the confidence gate.
+- Model footprints (CTranslate2 `model.bin`): `large-v3` 3.087 GB (fp16, 1.55 B params),
+  `medium` 1.528 GB, `small` 0.484 GB; `bfloat16` same size as fp16, no `bf32`, `float32` ~6.2 GB.
+  App runs CUDA `float16`, CPU `int8`. `float32`/`bfloat16` not benchmarked (VRAM limit in this
+  environment); speed is machine-dependent — a user report claims ~2× `float32` speed on an unlocked
+  card, so note that when advising other hardware. English target still uses Whisper translate en→en
+  → TTS; no source==target passthrough (leave as-is).
 
 ## 2. Speaker gender detection (small offline classifier) — findings shared 2026-12-25 — IMPLEMENTED
 

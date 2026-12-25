@@ -665,9 +665,10 @@ DEFAULTS = {
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
+    "lang_lock": True,         # source Auto: detect once and lock for the session; False = re-detect per chunk (GPU-friendly)
     "target_lang": "auto",     # output language: auto = this PC's default language; en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
-    "silence": 0.6,            # silence gap (s) that ends a chunk
+    "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
@@ -679,6 +680,9 @@ DEFAULTS = {
     "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
     "ui_lang": "auto",         # app UI language: "auto" (OS UI language) | en + all 10 target languages + ar (scripts/ui_i18n.py)
     "auto_server": True,
+    "auto_update": False,      # check at startup + every 4 h and install updates automatically
+    "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
+    "update_target": "",       # optional installed folder override (default: auto-detect)
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
 }
@@ -1997,6 +2001,7 @@ class DubEngine:
             return
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
+        switch_candidate = None     # unlocked Auto: first confident chunk proposing a language switch
         recent = []         # last emitted normalized texts -> duplicate/loop guard
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
@@ -2108,8 +2113,38 @@ class DubEngine:
                     if not self.stop_ev.is_set():
                         self.log("translator server not ready — chunk skipped")
                     continue
+            lock_now = (lang != "auto") or bool(self.cfg.get("lang_lock", True))
+            use_language = lang_arg
+            if lang == "auto" and not lock_now:
+                # Unlocked Auto: detect on every chunk (one extra Whisper encoder pass). Switch only on
+                # strong evidence or two agreeing chunks, so short/noisy/music chunks do not flap.
+                try:
+                    det, det_p, _ = wm.detect_language(audio=audio)
+                    det = str(det or "").strip().lower()
+                    det_p = float(det_p or 0.0)
+                except Exception:
+                    det, det_p = "", 0.0
+                if det:
+                    if lang_arg is None:
+                        lang_arg = det
+                        self.log(f"auto language detected: {det} (confidence {det_p:.2f}, unlocked — follows audio)")
+                    elif det != lang_arg:
+                        strong = det_p >= 0.95 and dur >= 2.5
+                        pair = det_p >= 0.90 and dur >= 2.0 and switch_candidate == det
+                        if strong or pair:
+                            old = lang_arg
+                            lang_arg = det
+                            switch_candidate = None
+                            self.log(f"source language switched: {old} → {det} (confidence {det_p:.2f})")
+                        elif det_p >= 0.90 and dur >= 2.0:
+                            switch_candidate = det
+                        else:
+                            switch_candidate = None
+                    else:
+                        switch_candidate = None
+                use_language = lang_arg
             try:
-                segs, _info = wm.transcribe(audio, task=whisper_task, language=lang_arg,
+                segs, _info = wm.transcribe(audio, task=whisper_task, language=use_language,
                                             condition_on_previous_text=False)
                 text = " ".join(s.text.strip() for s in segs).strip()
                 if lang == "auto" and _info is not None:
@@ -2121,12 +2156,12 @@ class DubEngine:
                     if lang_arg is None:
                         if det and prob >= 0.80 and dur >= 1.5:
                             lang_arg = det
-                            self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
+                            if lock_now:
+                                self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
+                            else:
+                                self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, unlocked — follows audio)")
                         elif det:
                             self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
-                    elif det and det != lang_arg and prob >= 0.95 and dur >= 2.5:
-                        self.log(f"auto language corrected: {det} (confidence {prob:.2f}, was {lang_arg})")
-                        lang_arg = det
                 if not text:
                     # faster-whisper pads every chunk to Whisper's 30 s window and skips the whole window
                     # when no_speech_prob > 0.6 AND avg_logprob < -1.0 — short/dialect chunks with a quiet
@@ -3011,6 +3046,77 @@ else:
 
 UI_FAMILY = "Segoe UI" if IS_WIN else "DejaVu Sans"
 MONO_FAMILY = "Consolas" if IS_WIN else "DejaVu Sans Mono"
+INFO_WRAP = 320          # px wordwrap width for the click-only info cards
+
+# (title, body) for the little click-only (i) info cards; English strings are i18n keys (_t).
+INFO_TIPS = {
+    "wmodel": ("Whisper model",
+               "Speech recognition model. large-v3 = best quality (~3 GB VRAM), medium = balanced, "
+               "small = fastest / CPU-friendly. Applied on next dub."),
+    "srclang": ("Source language:",
+                "Language spoken in the audio. Auto lets Whisper detect any of its 100 languages "
+                "(the dropdown lists 35 common shortcuts); pick one explicitly to skip detection. "
+                "Applied on next dub."),
+    "lock": ("Lock",
+             "On: Auto detects the source language once and keeps it for the whole session (fast, stable). "
+             "Off: follows the audio and re-detects on every chunk — handles streams that switch languages, "
+             "costs ~0.1 s extra per chunk on GPU (much more on CPU). Applies only when Source language is Auto."),
+    "maxseg": ("Max chunk (s):",
+               "Longest audio sent to Whisper at once. Larger = more context but more latency; "
+               "smaller = faster replies, choppier phrases. Default 9 s."),
+    "vad": ("VAD floor:",
+            "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and "
+            "background noise. The threshold also rises automatically with louder audio."),
+    "silence": ("Silence gap (s):",
+                "Quiet time that ends a chunk and sends it to transcription. Smaller = lower latency, "
+                "more fragments; larger = fuller phrases."),
+    "target": ("Target language:",
+               "Language you hear in the dub. Auto = your PC's language (English if not voiced). "
+               "English uses Whisper translate directly; other targets use whisper transcribe → Hy-MT3 → "
+               "Qwen3-TTS. Switches live."),
+    "collapse": ("Collapse repeated text (Whisper loop guard)",
+                 "Collapses Whisper repetition loops (e.g. 'X. X. X.' → 'X.') before translation and TTS. "
+                 "Keep on to avoid repeated dubbing on music or noise."),
+    "capture": ("Capture mode:",
+                "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) "
+                "captures only the chosen app and silences the original — you hear only the dub."),
+    "loopdev": ("Loopback device:",
+                "Audio input device OpenDub listens to (a system loopback or monitor source). "
+                "Refresh rescans devices."),
+    "appcap": ("App to capture:",
+               "The running app whose audio is captured (and muted in App mode), e.g. your browser or player."),
+    "dubout": ("Play dub to:",
+               "Output device for the dubbed speech. Pick a separate device or headphones if you don't "
+               "want the original to leak."),
+    "bg": ("Keep background music/noise (voices removed — App mode)",
+           "App mode only: removes voices with HT-Demucs and plays the music/noise bed under the dub. "
+           "First bed appears after ~9–15 s. Runs on the CPU by default; GPU mode is optional and needs "
+           "~8 GB of free graphics-card memory (set in opendub-config.json)."),
+    "voice": ("Voice:",
+              "Timbre for the dub. Presets and cloned reference clips work with every target language — "
+              "the spoken language follows Target language."),
+    "gender": ("Match voice to speaker gender",
+               "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
+               "speaker; keeps your chosen voice if its gender fits."),
+    "diar": ("Different voice per speaker (diarization)",
+             "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
+             "gender-matched on first detection."),
+    "customref": ("Custom reference clip",
+                  "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
+                  "Used when 'Custom reference clip…' is selected; a matching transcript improves results."),
+    "vol": ("Vol", "Dub playback volume (0–100%). Applies live while dubbing."),
+    "bgvol": ("Bg", "Background music/noise bed volume (0–100%) when Keep background is on. Applies live."),
+    "uilang": ("UI:", "Interface language. Rebuilds the window live; does not change the dubbing language."),
+    "autostart": ("auto-start server",
+                  "Starts the local Qwen3-TTS server automatically at launch and keeps it available for dubbing."),
+    "dark": ("Dark mode", "Switches between the dark and light interface theme."),
+    "updates": ("Updates",
+                "Checks the source git checkout for changed app files and, if it has a git remote, for new "
+                "commits on origin. Install runs git pull --ff-only only when the checkout is clean, then "
+                "syncs changed app files into this folder — models, config and outputs stay untouched. "
+                "Auto-update does this at startup and every 4 hours; restart OpenDub to apply new code. "
+                "Set update_repo in opendub-config.json if the source checkout is elsewhere."),
+}
 
 
 if tk is None:
@@ -3061,12 +3167,23 @@ class OpenDubApp(_TkStub):
             # CPU-only / VM: large-v3 is too heavy -> start with whisper small automatically
             self.cfg["model"] = "small"
             self._cpu_auto_small = True
+        self._update_busy = False
+        self._update_available = False
+        self._update_applied = False
+        self._info_map = {}
+        self._info_btns = set()
+        self._tip_win = None
+        self._info_anchor = None
+        self.bind("<ButtonPress-1>", self._info_root_click, add="+")
+        self.bind("<Escape>", lambda _e: self._info_hide(), add="+")
+        self.bind("<Configure>", self._info_root_configure, add="+")
         self._build_ui()
         if self._cpu_auto_small:
             self._ui_log("no NVIDIA GPU detected — whisper auto-selected: small (CPU-friendly)")
         self._apply_theme()
         self._make_frameless()
         self._show_splash()
+        self.after(3000, self._auto_update_tick)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(80, self._pump)
         self.after(120, self._refresh_devices)
@@ -3118,8 +3235,13 @@ class OpenDubApp(_TkStub):
                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
         st.configure("TBar.TFrame", background=P["bg"])
         st.configure("TBar.TButton", background=P["bg"], foreground=P["fg"], bordercolor=P["bg"],
-                     padding=(8, 3), font=(UI_FAMILY, 10))
+                     padding=(5, 3), font=(UI_FAMILY, 10))
         st.map("TBar.TButton", background=[("active", P["btn_act"])])
+        st.configure("Info.TButton", background=P["bg"], foreground=P["dim"], bordercolor=P["bg"],
+                     lightcolor=P["bg"], darkcolor=P["bg"], padding=(0, 0), borderwidth=0,
+                     font=(UI_FAMILY, 8, "bold"))
+        st.map("Info.TButton", background=[("active", P["btn_act"]), ("pressed", P["trough"])],
+               foreground=[("active", P["head"])])
         st.configure("TEntry", fieldbackground=P["field"], foreground=P["fg"], insertcolor=P["fg"])
         st.map("TEntry", fieldbackground=[("readonly", P["field"])])
         st.configure("TCombobox", fieldbackground=P["field"], foreground=P["fg"], arrowcolor=P["fg"], background=P["btn"])
@@ -3138,6 +3260,127 @@ class OpenDubApp(_TkStub):
                            selectbackground=P["sel"], highlightbackground=P["bord"])
         self.lbl_server.configure(bg=P["bg"])
         self._pal = P
+        self._info_hide()
+
+    # ---------- themed click-only info cards ----------
+    def _info_forget(self, btn):
+        try:
+            self._info_map.pop(btn, None)
+            self._info_btns.discard(btn)
+            if getattr(self, "_info_anchor", None) is btn:
+                self._info_hide()
+        except Exception:
+            pass
+
+    def _info_btn(self, parent, title, body):
+        """Small clickable (i) button: opens a themed wordwrapped card; no hover popups."""
+        b = ttk.Button(parent, text="(i)", style="Info.TButton", width=0, takefocus=False,
+                       command=lambda: None)
+        if not hasattr(self, "_info_map"):
+            self._info_map = {}
+        if not hasattr(self, "_info_btns"):
+            self._info_btns = set()
+        self._info_map[b] = (title, body)
+        self._info_btns.add(b)
+        b.configure(command=lambda w=b: self._info_toggle(w))
+        b.bind("<Destroy>", lambda _e, w=b: self._info_forget(w), add="+")
+        return b
+
+    def _lbl_info(self, parent, text, title, body, style=None):
+        f = ttk.Frame(parent)
+        kw = {"style": style} if style else {}
+        ttk.Label(f, text=_t(text), **kw).pack(side="left")
+        self._info_btn(f, title, body).pack(side="left", padx=(2, 0))
+        return f
+
+    def _info_root_click(self, event):
+        try:
+            if event.widget in getattr(self, "_info_btns", ()):
+                return
+            self._info_hide()
+        except Exception:
+            pass
+
+    def _info_root_configure(self, event):
+        try:
+            if event.widget is self:
+                self._info_hide()
+        except Exception:
+            pass
+
+    def _info_toggle(self, btn):
+        if getattr(self, "_info_anchor", None) is btn and getattr(self, "_tip_win", None) is not None:
+            self._info_hide()
+        else:
+            self._info_show(btn)
+
+    def _info_hide(self):
+        top = getattr(self, "_tip_win", None)
+        self._tip_win = None
+        self._info_anchor = None
+        if top is not None:
+            try:
+                top.destroy()
+            except Exception:
+                pass
+
+    def _info_show(self, btn):
+        info = getattr(self, "_info_map", {}).get(btn)
+        if not info:
+            return
+        try:
+            if not btn.winfo_exists() or not btn.winfo_viewable():
+                return
+        except Exception:
+            return
+        self._info_hide()
+        title, body = info
+        P = getattr(self, "_pal", None) or dict(bg="#1e1e22", fg="#e8e8ea", field="#2c2c34",
+                                                bord="#3c3c46", head="#9fd0ff", accent="#2f6fed")
+        try:
+            top = tk.Toplevel(self)
+            top.withdraw()
+            top.overrideredirect(True)
+            try:
+                top.attributes("-topmost", True)
+            except Exception:
+                pass
+            top.configure(bg=P["bord"])
+            card = tk.Frame(top, bg=P["field"])
+            card.pack(fill="both", expand=True, padx=1, pady=1)
+            tk.Frame(card, bg=P["accent"], width=4).pack(side="left", fill="y")
+            inner = tk.Frame(card, bg=P["field"])
+            inner.pack(side="left", fill="both", expand=True, padx=12, pady=10)
+            hdr = tk.Frame(inner, bg=P["field"])
+            hdr.pack(fill="x")
+            tk.Label(hdr, text="i", bg=P["accent"], fg="#ffffff", font=(UI_FAMILY, 8, "bold"),
+                     width=2, height=1).pack(side="left")
+            tk.Label(hdr, text=_t(title), bg=P["field"], fg=P["head"],
+                     font=(UI_FAMILY, 10, "bold"), justify="left", anchor="w",
+                     wraplength=INFO_WRAP).pack(side="left", padx=(8, 0))
+            tk.Label(inner, text=_t(body), bg=P["field"], fg=P["fg"], font=(UI_FAMILY, 9),
+                     justify="left", anchor="w", wraplength=INFO_WRAP).pack(fill="x", pady=(7, 0))
+            top.bind("<ButtonPress-1>", lambda _e: self._info_hide(), add="+")
+            top.update_idletasks()
+            tw, th = top.winfo_reqwidth(), top.winfo_reqheight()
+            sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
+            bx, by = btn.winfo_rootx(), btn.winfo_rooty()
+            bw, bh = btn.winfo_width(), btn.winfo_height()
+            x = bx
+            y = by + bh + 8
+            if x + tw > sw - 8:
+                x = sw - tw - 8
+            if y + th > sh - 8:
+                y = by - th - 8
+            x = max(8, min(x, sw - tw - 8))
+            y = max(8, min(y, sh - th - 8))
+            top.geometry(f"+{int(x)}+{int(y)}")
+            top.deiconify()
+            top.lift()
+            self._tip_win = top
+            self._info_anchor = btn
+        except Exception:
+            self._info_hide()
 
     def _dialog(self, title, message, yesno=False, ok_text=None, extra=None):
         """Themed modal dialog (follows dark/light theme). Returns True=OK, False=Cancel,
@@ -3389,14 +3632,18 @@ class OpenDubApp(_TkStub):
             cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
         if abs(_as_float(cfg.get("maxseg"), 9.0) - 5.0) < 1e-9 or abs(_as_float(cfg.get("maxseg"), 9.0) - 8.0) < 1e-9:
             cfg["maxseg"] = 9.0        # migrate old max-chunk defaults (5 s / 8 s) to the new 9 s default
-        if abs(_as_float(cfg.get("silence"), 0.6) - 0.5) < 1e-9:
-            cfg["silence"] = 0.6       # migrate old silence-gap default (0.5 s) to the new 0.6 s default
+        if abs(_as_float(cfg.get("silence"), DEFAULTS["silence"]) - 0.5) < 1e-9 or abs(_as_float(cfg.get("silence"), DEFAULTS["silence"]) - 0.6) < 1e-9:
+            cfg["silence"] = 2.0       # migrate old silence-gap defaults (0.5 s / 0.6 s) to the new 2 s default
         for k in ("threshold", "silence", "maxseg", "minseg"):
             cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
+        cfg["auto_update"] = bool(cfg.get("auto_update", False))
+        cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
+        cfg["update_target"] = str(cfg.get("update_target") or "").strip()
         cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
         cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
         ul = str(cfg.get("ui_lang") or "auto").strip().lower()
         cfg["ui_lang"] = ul if (ul == "auto" or ul in UI_LANG_LABEL_BY_CODE) else "auto"
+        cfg["lang_lock"] = bool(cfg.get("lang_lock", True))
         return cfg
 
     def _collect_cfg(self):
@@ -3423,14 +3670,18 @@ class OpenDubApp(_TkStub):
             "output": self.v_out.get(),
             "model": self.v_model.get(),
             "lang": LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO"),
+            "lang_lock": bool(self.v_lang_lock.get()),
             "target_lang": target_ui_code(self.v_target.get()),
             "threshold": round(float(self.v_thr.get()), 4),
-            "silence": fnum(self.v_silence, 0.6),
+            "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
             "volume": int(round(fnum(self.v_volume, 100.0))),
             "background_volume": int(round(max(0.0, min(100.0, fnum(self.v_bgvol, 100.0))))),
             "minseg": _as_float(self.cfg.get("minseg"), 0.8),
             "auto_server": bool(self.v_auto.get()),
+            "auto_update": bool(self.v_auto_update.get()),
+            "update_repo": self.cfg.get("update_repo", ""),
+            "update_target": self.cfg.get("update_target", ""),
             "dark": bool(self.v_dark.get()),
             "last_out_id": self.cfg.get("last_out_id", ""),
             "win_geom": self._win_geom_now(),
@@ -3457,7 +3708,10 @@ class OpenDubApp(_TkStub):
 
     # ---------- UI ----------
     def _build_ui(self):
-        frm = ttk.Frame(self, padding=(14, 8, 14, 12))
+        self._info_hide()
+        self._info_map = {}
+        self._info_btns = set()
+        frm = ttk.Frame(self, padding=(14, 6, 14, 8))
         frm.pack(fill="both", expand=True)
 
         hdr = ttk.Frame(frm)
@@ -3469,13 +3723,14 @@ class OpenDubApp(_TkStub):
         tbox = ttk.Frame(hdr)
         tbox.pack(side="right", anchor="n")
         langbox = ttk.Frame(hdr)
-        langbox.pack(side="right", anchor="n", padx=(0, 12), pady=(5, 0))
+        langbox.pack(side="right", anchor="n", padx=(0, 8), pady=(5, 0))
         ttk.Label(langbox, text=_t("UI:"), style="Sub.TLabel").pack(side="left", padx=(0, 4))
         self.v_uilang = tk.StringVar(value=UI_LANG_LABEL_BY_CODE.get(self._ui_lang, "English"))
         self.cb_uilang = ttk.Combobox(langbox, textvariable=self.v_uilang, values=[lbl for _, lbl in UI_LANGS],
                                       state="readonly", width=10)
         self.cb_uilang.pack(side="left")
         self.cb_uilang.bind("<<ComboboxSelected>>", self._on_ui_lang_change)
+        self._info_btn(langbox, *INFO_TIPS["uilang"]).pack(side="left", padx=(2, 0))
         ttk.Button(tbox, text="—", style="TBar.TButton", width=3, command=self._win_min).pack(side="left")
         ttk.Button(tbox, text="▢", style="TBar.TButton", width=3, command=self._win_max).pack(side="left")
         ttk.Button(tbox, text="✕", style="TBar.TButton", width=3, command=self._on_close).pack(side="left")
@@ -3490,8 +3745,10 @@ class OpenDubApp(_TkStub):
         self.lbl_server.pack(side="left")
         self.v_auto = tk.BooleanVar(value=bool(self.cfg.get("auto_server", True)))
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
-        ttk.Checkbutton(top, text=_t("auto-start server"), variable=self.v_auto, command=self._auto_toggled).pack(side="left", padx=12)
-        ttk.Checkbutton(top, text=_t("Dark mode"), variable=self.v_dark, command=self._theme_toggled).pack(side="left", padx=4)
+        ttk.Checkbutton(top, text=_t("auto-start server"), variable=self.v_auto, command=self._auto_toggled).pack(side="left", padx=(8, 0))
+        self._info_btn(top, *INFO_TIPS["autostart"]).pack(side="left", padx=(1, 2))
+        ttk.Checkbutton(top, text=_t("Dark mode"), variable=self.v_dark, command=self._theme_toggled).pack(side="left")
+        self._info_btn(top, *INFO_TIPS["dark"]).pack(side="left", padx=(1, 0))
         self.btn_server = ttk.Button(top, text=_t("Start TTS server"), command=self._server_btn_click)
         self.btn_server.pack(side="right")
         ttk.Button(top, text=_t("Setup / Models…"), command=self._setup_models).pack(side="right", padx=(0, 6))
@@ -3503,7 +3760,7 @@ class OpenDubApp(_TkStub):
         self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p != "custom"}
         labels = [lbl for lbl, _ in self.voice_choices]
         self.v_voice = tk.StringVar()
-        ttk.Label(v, text=_t("Voice:")).grid(row=0, column=0, sticky="w")
+        self._lbl_info(v, "Voice:", *INFO_TIPS["voice"]).grid(row=0, column=0, sticky="w")
         self.cb_voice = ttk.Combobox(v, textvariable=self.v_voice, values=labels, state="readonly", width=44)
         self.cb_voice.grid(row=0, column=1, sticky="we", padx=4)
         ttk.Button(v, text=_t("▶ Preview voice"), command=self._preview_voice).grid(row=0, column=2, sticky="e")
@@ -3519,10 +3776,13 @@ class OpenDubApp(_TkStub):
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
                         command=self._on_voice_mode_change).pack(side="left")
+        self._info_btn(vmf, *INFO_TIPS["gender"]).pack(side="left", padx=(1, 0))
         ttk.Checkbutton(vmf, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
                         command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
-        ttk.Label(v, text=_t("Custom clip (3–30 s) — used when “Custom reference clip…” is selected:"),
-                  style="Hint.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self._info_btn(vmf, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
+        self._lbl_info(v, "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
+                       *INFO_TIPS["customref"], style="Hint.TLabel").grid(
+                           row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
         ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
         ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
@@ -3534,7 +3794,7 @@ class OpenDubApp(_TkStub):
         # audio
         a = ttk.LabelFrame(frm, text=_t("Audio"), padding=10)
         a.pack(fill="x", pady=4)
-        ttk.Label(a, text=_t("Capture mode:")).grid(row=0, column=0, sticky="w")
+        self._lbl_info(a, "Capture mode:", *INFO_TIPS["capture"]).grid(row=0, column=0, sticky="w")
         mf = ttk.Frame(a)
         mf.grid(row=0, column=1, sticky="w", padx=4)
         self.v_mode = tk.StringVar(value=self.cfg.get("capture_mode", "app"))
@@ -3542,13 +3802,13 @@ class OpenDubApp(_TkStub):
                         command=self._on_capture_change).pack(side="left")
         ttk.Radiobutton(mf, text=_t("App (Mute and Dub Over)"), variable=self.v_mode, value="app",
                         command=self._on_capture_change).pack(side="left", padx=(10, 0))
-        ttk.Label(a, text=_t("Loopback device:")).grid(row=1, column=0, sticky="w")
+        self._lbl_info(a, "Loopback device:", *INFO_TIPS["loopdev"]).grid(row=1, column=0, sticky="w")
         self.v_cap = tk.StringVar(value=self.cfg.get("capture", ""))
         self.cb_cap = ttk.Combobox(a, textvariable=self.v_cap, values=list(getattr(self, "cap_map", {})),
                                    state="readonly", width=56)
         self.cb_cap.grid(row=1, column=1, sticky="we", padx=4)
         self.cb_cap.bind("<<ComboboxSelected>>", self._on_capture_change)
-        ttk.Label(a, text=_t("App to capture:")).grid(row=2, column=0, sticky="w")
+        self._lbl_info(a, "App to capture:", *INFO_TIPS["appcap"]).grid(row=2, column=0, sticky="w")
         apid = int(self.cfg.get("app_pid") or 0)
         prev_app = getattr(self, "_app_label_snap", "") or ""
         if not prev_app and apid:
@@ -3558,15 +3818,18 @@ class OpenDubApp(_TkStub):
                                    state="readonly", width=56)
         self.cb_app.grid(row=2, column=1, sticky="we", padx=4)
         self.cb_app.bind("<<ComboboxSelected>>", self._on_capture_change)
-        ttk.Label(a, text=_t("Play dub to:")).grid(row=3, column=0, sticky="w")
+        self._lbl_info(a, "Play dub to:", *INFO_TIPS["dubout"]).grid(row=3, column=0, sticky="w")
         self.v_out = tk.StringVar(value=self.cfg.get("output", ""))
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, values=list(getattr(self, "out_map", {})),
                                    state="readonly", width=56)
         self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
         ttk.Button(a, text=_t("Refresh"), command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
-        ttk.Checkbutton(a, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
-                        command=self._on_background_change).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        bgf = ttk.Frame(a)
+        bgf.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(bgf, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
+                        command=self._on_background_change).pack(side="left")
+        self._info_btn(bgf, *INFO_TIPS["bg"]).pack(side="left", padx=(2, 0))
         self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel", wraplength=740, justify="left")
         self.lbl_sink_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self._update_sink_hint()
@@ -3575,44 +3838,68 @@ class OpenDubApp(_TkStub):
         # engine
         e = ttk.LabelFrame(frm, text=_t("Engine"), padding=10)
         e.pack(fill="x", pady=4)
-        ttk.Label(e, text="Whisper:").grid(row=0, column=0, sticky="w")
+        top = ttk.Frame(e)
+        top.pack(fill="x")
+        left = ttk.Frame(top)
+        left.pack(side="left", anchor="n")
+        lr0 = ttk.Frame(left)
+        lr0.pack(anchor="w")
+        self._lbl_info(lr0, "Whisper:", *INFO_TIPS["wmodel"]).pack(side="left")
         self.v_model = tk.StringVar(value=self.cfg["model"] if self.cfg["model"] in WHISPER_INFO else "large-v3")
-        self.cb_model = ttk.Combobox(e, textvariable=self.v_model, values=["large-v3", "medium", "small"], state="readonly", width=9)
-        self.cb_model.grid(row=0, column=1, sticky="w", padx=4)
+        self.cb_model = ttk.Combobox(lr0, textvariable=self.v_model, values=["large-v3", "medium", "small"], state="readonly", width=9)
+        self.cb_model.pack(side="left", padx=4)
         self.cb_model.bind("<<ComboboxSelected>>", lambda *_: self._update_fit())
-        ttk.Label(e, text=_t("Source language:")).grid(row=0, column=2, sticky="w", padx=(12, 0))
+        self._lbl_info(lr0, "Source language:", *INFO_TIPS["srclang"]).pack(side="left", padx=(12, 0))
         cur_lang = str(self.cfg["lang"]).strip().upper()
         self.v_lang = tk.StringVar(value=LANG_NAMES.get(cur_lang if cur_lang in LANGS else "AUTO", "Auto"))
-        ttk.Combobox(e, textvariable=self.v_lang, values=LANG_LABELS, state="readonly", width=11).grid(row=0, column=3, sticky="w", padx=4)
-        ttk.Label(e, text=_t("Max chunk (s):")).grid(row=0, column=4, sticky="w", padx=(12, 0))
-        self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
-        ttk.Spinbox(e, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=5, sticky="w", padx=4)
-        ttk.Label(e, text=_t("VAD floor:")).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.cb_lang = ttk.Combobox(lr0, textvariable=self.v_lang, values=LANG_LABELS, state="readonly", width=11)
+        self.cb_lang.pack(side="left", padx=4)
+        self.cb_lang.bind("<<ComboboxSelected>>", self._on_src_lang_change)
+        self.v_lang_lock = tk.BooleanVar(value=bool(self.cfg.get("lang_lock", True)))
+        self.chk_lang_lock = ttk.Checkbutton(lr0, text=_t("Lock"), variable=self.v_lang_lock,
+                                             command=self._on_lang_lock_change)
+        self.chk_lang_lock.pack(side="left", padx=(4, 0))
+        self._info_btn(lr0, *INFO_TIPS["lock"]).pack(side="left", padx=(1, 0))
+        lr1 = ttk.Frame(left)
+        lr1.pack(anchor="w", pady=(4, 0))
+        self._lbl_info(lr1, "VAD floor:", *INFO_TIPS["vad"]).pack(side="left")
         self.v_thr = tk.DoubleVar(value=float(self.cfg["threshold"]))
-        ttk.Scale(e, from_=0.001, to=0.03, variable=self.v_thr, length=180, command=lambda *_: self._thr_label()).grid(row=1, column=1, columnspan=2, sticky="we", padx=4, pady=(6, 0))
-        self.lbl_thr = ttk.Label(e, text="")
-        self.lbl_thr.grid(row=1, column=3, sticky="w", pady=(6, 0))
-        ttk.Label(e, text=_t("Silence gap (s):")).grid(row=1, column=4, sticky="w", padx=(12, 0), pady=(6, 0))
-        self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
-        ttk.Spinbox(e, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=5, sticky="w", padx=4, pady=(6, 0))
+        ttk.Scale(lr1, from_=0.001, to=0.03, variable=self.v_thr, length=170, command=lambda *_: self._thr_label()).pack(side="left", padx=4)
+        self.lbl_thr = ttk.Label(lr1, text="")
+        self.lbl_thr.pack(side="left")
         self._thr_label()
-        ttk.Label(e, text=_t("Target language:")).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        # right column: Max chunk on top, Silence gap directly beneath (spinboxes aligned)
+        right = ttk.Frame(top)
+        right.pack(side="left", anchor="n", padx=(14, 0))
+        self._lbl_info(right, "Max chunk (s):", *INFO_TIPS["maxseg"]).grid(row=0, column=0, sticky="w")
+        self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
+        ttk.Spinbox(right, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=1, sticky="w", padx=(4, 0))
+        self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
+        ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(4, 0))
+        r2 = ttk.Frame(e)
+        r2.pack(anchor="w", fill="x", pady=(6, 0))
+        self._lbl_info(r2, "Target language:", *INFO_TIPS["target"]).pack(side="left")
         cur_t = str(self.cfg.get("target_lang") or "auto").lower()
         cur_tlbl = AUTO_TARGET_LABEL if cur_t == "auto" else next((lbl for code, lbl, _ in TARGET_LANGS if code == cur_t), "English")
         self.v_target = tk.StringVar(value=_ui_target_label(cur_tlbl))
-        self.cb_target = ttk.Combobox(e, textvariable=self.v_target,
+        self.cb_target = ttk.Combobox(r2, textvariable=self.v_target,
                                       values=[_ui_target_label(l) for l in TARGET_LABEL_VALUES],
                                       state="readonly", width=18 if current_ui_lang() != "en" else 15)
-        self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
+        self.cb_target.pack(side="left", padx=4)
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        ttk.Label(e, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
-                  style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
-        self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
-        self.lbl_engine_info.grid(row=4, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        ttk.Label(r2, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
+                  style="Hint.TLabel", wraplength=400, justify="left").pack(side="left", padx=(8, 0))
+        colf = ttk.Frame(e)
+        colf.pack(anchor="w", pady=(4, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
-        ttk.Checkbutton(e, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
-                        command=self._on_collapse_change).grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
+                        command=self._on_collapse_change).pack(side="left")
+        self._info_btn(colf, *INFO_TIPS["collapse"]).pack(side="left", padx=(2, 0))
+        self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
+        self.lbl_engine_info.pack(anchor="w", pady=(4, 0))
         self._update_fit()
+        self._update_lang_lock_state()
 
         # controls
         bar = ttk.Frame(frm)
@@ -3631,6 +3918,7 @@ class OpenDubApp(_TkStub):
         txt = ttk.Frame(right)
         txt.grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt, text=_t("Vol"), style="Hint.TLabel").pack(side="left")
+        self._info_btn(txt, *INFO_TIPS["vol"]).pack(side="left", padx=(1, 0))
         self.lbl_volume = ttk.Label(txt, text="", width=5, anchor="e")
         self.lbl_volume.pack(side="left", padx=(4, 0))
         self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
@@ -3639,6 +3927,7 @@ class OpenDubApp(_TkStub):
         txt_bg = ttk.Frame(right)
         txt_bg.grid(row=2, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt_bg, text=_t("Bg"), style="Hint.TLabel").pack(side="left")
+        self._info_btn(txt_bg, *INFO_TIPS["bgvol"]).pack(side="left", padx=(1, 0))
         self.lbl_bgvol = ttk.Label(txt_bg, text="", width=5, anchor="e")
         self.lbl_bgvol.pack(side="left", padx=(4, 0))
         self.v_bgvol = tk.DoubleVar(value=float(self.cfg.get("background_volume", 100)))
@@ -3646,10 +3935,20 @@ class OpenDubApp(_TkStub):
                   command=self._on_bg_volume).grid(row=2, column=1, sticky="we", pady=(2, 0))
         self._vol_label()
 
-        # log
+        # log + footer (update controls left, resize grip right)
         lg = ttk.Frame(frm)
-        self.grip = ttk.Label(frm, text="◢", style="Hint.TLabel", cursor="size_nw_se" if IS_WIN else "sizing")
-        self.grip.pack(side="bottom", anchor="e", pady=(2, 0))
+        foot = ttk.Frame(frm)
+        foot.pack(side="bottom", fill="x")
+        self.lbl_update = ttk.Label(foot, text=_t("Updates: idle"), style="Hint.TLabel", anchor="w")
+        self.lbl_update.pack(side="left")
+        self.btn_update = ttk.Button(foot, text=_t("Check for updates"), command=self._on_update_click)
+        self.btn_update.pack(side="left", padx=(6, 0))
+        self.v_auto_update = tk.BooleanVar(value=bool(self.cfg.get("auto_update", False)))
+        ttk.Checkbutton(foot, text=_t("Auto-update"), variable=self.v_auto_update,
+                        command=self._on_auto_update_toggle).pack(side="left", padx=(10, 0))
+        self._info_btn(foot, *INFO_TIPS["updates"]).pack(side="left", padx=(1, 0))
+        self.grip = ttk.Label(foot, text="◢", style="Hint.TLabel", cursor="size_nw_se" if IS_WIN else "sizing")
+        self.grip.pack(side="right")
         self.grip.bind("<ButtonPress-1>", self._resize_start)
         self.grip.bind("<B1-Motion>", self._resize_drag)
         lg.pack(fill="both", expand=True)
@@ -3869,6 +4168,8 @@ class OpenDubApp(_TkStub):
                 self._dialog("OpenDub — download failed",
                              "The translator model did not finish downloading.\n\n"
                              "Partial files are kept — press Start dubbing to retry.")
+        elif kind == "update":
+            self._on_update_result(val[0], val[1])
         elif kind == "state":
             self.lbl_state.config(text=_t(str(val)))
         elif kind == "btn_idle":
@@ -4023,6 +4324,136 @@ class OpenDubApp(_TkStub):
             self._ui_log("background layer: off")
         self._save_cfg()
 
+    def _on_lang_lock_change(self, *_):
+        """Source-language Lock toggled: save and apply to a live engine (Auto source only)."""
+        self.cfg["lang_lock"] = bool(self.v_lang_lock.get())
+        if self.engine is not None:
+            try:
+                self.engine.cfg["lang_lock"] = self.cfg["lang_lock"]
+            except Exception:
+                pass
+        self._ui_log("source language lock: on — Auto detects once and stays locked"
+                     if self.cfg["lang_lock"] else
+                     "source language lock: off — Auto re-detects every chunk (GPU recommended)")
+        self._save_cfg()
+
+    def _update_lang_lock_state(self, *_):
+        """Lock only applies to Auto; disable it (and dim it) when an explicit source language is chosen."""
+        try:
+            auto = LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO") == "AUTO"
+            if auto:
+                self.chk_lang_lock.state(["!disabled"])
+            else:
+                self.chk_lang_lock.state(["disabled"])
+        except Exception:
+            pass
+
+    def _on_src_lang_change(self, *_):
+        self._update_lang_lock_state()
+        self._save_cfg()
+
+    # ---------- updates (source git checkout -> installed copy) ----------
+    def _set_update_status(self, text):
+        try:
+            self.lbl_update.config(text=_t(text))
+        except Exception:
+            pass
+
+    def _on_auto_update_toggle(self, *_):
+        self.cfg["auto_update"] = bool(self.v_auto_update.get())
+        self._ui_log("auto-update: on — checks at startup / every 4 h and installs updates"
+                     if self.cfg["auto_update"] else "auto-update: off")
+        self._save_cfg()
+        if self.cfg["auto_update"] and not getattr(self, "_update_busy", False):
+            self._start_update_task(apply=True)
+
+    def _on_update_click(self, *_):
+        if getattr(self, "_update_busy", False):
+            return
+        apply = bool(getattr(self, "_update_available", False)) and not bool(getattr(self, "_update_applied", False))
+        self._start_update_task(apply=apply)
+
+    def _start_update_task(self, apply=False):
+        if getattr(self, "_closing", False) or getattr(self, "_update_busy", False):
+            return
+        self._update_busy = True
+        self._update_applied = False
+        self._set_update_status("Checking for updates…")
+        try:
+            self.btn_update.config(state="disabled")
+        except Exception:
+            pass
+        repo = str(self.cfg.get("update_repo") or "")
+        target = str(self.cfg.get("update_target") or "")
+
+        def work():
+            try:
+                import updater
+                res = updater.update(ROOT, repo, target) if apply else updater.check(ROOT, repo, target)
+            except Exception as e:
+                res = {"ok": False, "available": False, "applied": False,
+                       "error": str(e), "detail": f"update check failed: {e}"}
+            self.ui_q.put(("update", (res, bool(apply))))
+
+        threading.Thread(target=work, daemon=True, name="opendub-update").start()
+
+    def _on_update_result(self, res, apply=False):
+        self._update_busy = False
+        try:
+            self.btn_update.config(state="normal")
+        except Exception:
+            pass
+        ok = bool(res.get("ok"))
+        avail = bool(res.get("available"))
+        applied = bool(res.get("applied"))
+        err = str(res.get("error") or "")
+        detail = str(res.get("detail") or err or "")
+        if applied:
+            self._update_available = False
+            self._update_applied = True
+            self._set_update_status("Updated — restart OpenDub")
+            btn = "Check for updates"
+        elif avail:
+            self._update_available = True
+            self._update_applied = False
+            self._set_update_status("Update available")
+            btn = "Install update"
+        elif ok and not err and not res.get("warning"):
+            self._update_available = False
+            self._update_applied = False
+            self._set_update_status("Up to date")
+            btn = "Check for updates"
+        elif "no update source" in err.lower():
+            self._update_available = False
+            self._update_applied = False
+            self._set_update_status("No update source")
+            btn = "Check for updates"
+        else:
+            self._update_available = False
+            self._update_applied = False
+            self._set_update_status("Update failed")
+            btn = "Check for updates"
+        try:
+            self.btn_update.config(text=_t(btn))
+        except Exception:
+            pass
+        if detail:
+            self._ui_log("update: " + detail)
+
+    def _auto_update_tick(self):
+        if getattr(self, "_closing", False):
+            return
+        if not getattr(self, "_update_busy", False):
+            try:
+                auto = bool(self.v_auto_update.get())
+            except Exception:
+                auto = False
+            self._start_update_task(apply=auto)
+        try:
+            self.after(4 * 60 * 60 * 1000, self._auto_update_tick)
+        except Exception:
+            pass
+
     def _on_collapse_change(self, *_):
         """Whisper repetition guard toggled: save and apply to a live engine."""
         self.cfg["collapse_repeats"] = bool(self.v_collapse.get())
@@ -4067,6 +4498,7 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
         try:
+            self._info_hide()
             self._app_label_snap = self.v_app.get()
             for c in self.winfo_children():
                 c.destroy()
@@ -4785,6 +5217,10 @@ class OpenDubApp(_TkStub):
         if getattr(self, "_closing", False):
             return
         self._closing = True
+        try:
+            self._info_hide()
+        except Exception:
+            pass
         try:
             self._save_cfg()
         except Exception:

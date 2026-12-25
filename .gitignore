@@ -12,5 +12,6 @@ __pycache__/
 /outputs/
 /tmp/
 /opendub-config.json
+/Sync-Installed.vbs
 /.venv/
 *.log
