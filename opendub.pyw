@@ -154,7 +154,7 @@ DEFAULTS = {
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
-    "threshold": 0.012,
+    "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 0.5,
     "maxseg": 5.0,
     "minseg": 0.8,
@@ -727,6 +727,7 @@ class DubEngine:
             silent_blocks = 0
             run = 0
             in_speech = False
+            lvl = 0.0          # adaptive VAD speech-level envelope
             threshold = float(cfg["threshold"])
             silence = float(cfg["silence"])
             maxseg = float(cfg["maxseg"])
@@ -739,13 +740,16 @@ class DubEngine:
                     speech, pre, in_speech, silent_blocks, run = [], [], False, 0, 0
                     continue
                 rms = float(np.sqrt(np.mean(x16 ** 2)))
+                # adaptive VAD: threshold follows recent speech peaks (quiet/gentle voices still register)
+                lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
+                thr = max(threshold, lvl * 0.22)
                 if self.on_rms:
                     self.on_rms(min(1.0, rms / 0.25))
                 if not in_speech:
                     pre.append(x16)
                     if len(pre) > 10:
                         pre.pop(0)
-                    if rms > threshold:
+                    if rms > thr:
                         run += 1
                         if run >= 3:
                             in_speech = True
@@ -755,7 +759,7 @@ class DubEngine:
                         run = 0
                 else:
                     speech.append(x16)
-                    silent_blocks = silent_blocks + 1 if rms < threshold else 0
+                    silent_blocks = silent_blocks + 1 if rms < thr else 0
                     dur = sum(len(s) for s in speech) / 16000
                     if silent_blocks * 0.02 >= silence or dur >= maxseg:
                         seg = np.concatenate(speech).astype(np.float32)
@@ -790,6 +794,7 @@ class DubEngine:
             silent_blocks = 0
             run = 0
             in_speech = False
+            lvl = 0.0          # adaptive VAD speech-level envelope
             pending = np.zeros(0, dtype=np.float32)
             while not self.stop_ev.is_set():
                 a = cap.read()
@@ -805,13 +810,16 @@ class DubEngine:
                 for i in range(0, n, 320):
                     x16 = blocks[i:i + 320]
                     rms = float(np.sqrt(np.mean(x16 ** 2)))
+                    # adaptive VAD: threshold follows recent speech peaks (quiet/gentle voices still register)
+                    lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
+                    thr = max(threshold, lvl * 0.22)
                     if self.on_rms:
                         self.on_rms(min(1.0, rms / 0.25))
                     if not in_speech:
                         pre.append(x16)
                         if len(pre) > 10:
                             pre.pop(0)
-                        if rms > threshold:
+                        if rms > thr:
                             run += 1
                             if run >= 3:
                                 in_speech = True
@@ -821,7 +829,7 @@ class DubEngine:
                             run = 0
                     else:
                         speech.append(x16)
-                        silent_blocks = silent_blocks + 1 if rms < threshold else 0
+                        silent_blocks = silent_blocks + 1 if rms < thr else 0
                         dur = sum(len(s) for s in speech) / 16000
                         if silent_blocks * 0.02 >= silence or dur >= maxseg:
                             seg = np.concatenate(speech).astype(np.float32)
@@ -1117,6 +1125,8 @@ class OpenDubApp(tk.Tk):
                 cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
+        if abs(float(cfg.get("threshold", 0.003)) - 0.012) < 1e-9:
+            cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
         return cfg
 
     def _collect_cfg(self):
@@ -1250,9 +1260,9 @@ class OpenDubApp(tk.Tk):
         ttk.Label(e, text="Max chunk (s):").grid(row=0, column=4, sticky="w", padx=(12, 0))
         self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
         ttk.Spinbox(e, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=5, sticky="w", padx=4)
-        ttk.Label(e, text="VAD threshold:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(e, text="VAD floor:").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.v_thr = tk.DoubleVar(value=float(self.cfg["threshold"]))
-        ttk.Scale(e, from_=0.004, to=0.06, variable=self.v_thr, length=180, command=lambda *_: self._thr_label()).grid(row=1, column=1, columnspan=2, sticky="we", padx=4, pady=(6, 0))
+        ttk.Scale(e, from_=0.001, to=0.03, variable=self.v_thr, length=180, command=lambda *_: self._thr_label()).grid(row=1, column=1, columnspan=2, sticky="we", padx=4, pady=(6, 0))
         self.lbl_thr = ttk.Label(e, text="")
         self.lbl_thr.grid(row=1, column=3, sticky="w", pady=(6, 0))
         ttk.Label(e, text="Silence gap (s):").grid(row=1, column=4, sticky="w", padx=(12, 0), pady=(6, 0))

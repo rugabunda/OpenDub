@@ -56,7 +56,7 @@ While dubbing in App mode the default output is switched to a silent sink (resto
 |---|---|
 | Voice | dropdown: Native English default · any clip in `assets/voices/` · custom reference clip (3–30 s) + transcript · Preview voice |
 | Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device |
-| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · VAD threshold · silence gap · max chunk length |
+| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · adaptive VAD floor · silence gap · max chunk length |
 | App | dark/light theme · auto-start TTS server · live level meter · timing log |
 
 ## Repo layout
