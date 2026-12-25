@@ -15,7 +15,7 @@ OpenDub listens to whatever is playing on your PC — a browser stream, a live v
 
 - **Live dubbing for any application** — per-process audio capture (WASAPI process loopback on Windows, PulseAudio/PipeWire stream routing on Linux) latches onto a specific app (e.g. your browser); you hear only the English dub.
 - **Real-time** — voice-activity chunking → `faster-whisper large-v3` translation (any of 35+ source languages, or auto-detect → English) → `Qwen3-TTS` speech; typically ~1–3 s behind the source.
-- **Voices** — natural native-English voice out of the box, or **zero-shot voice cloning** from a 3–30 s clip + transcript.
+- **Voices** — a bundled default voice plus 20 ready-made clips in `assets/voices/`, or **zero-shot voice cloning** from a 3–30 s clip + transcript. Every voice speaks every target language (the timbre is cloned; the language comes from Target language).
 - **100% local & open** — llama.cpp (CUDA) + faster-whisper + Qwen3-TTS; no internet after the one-time model download.
 - **Simple** — one dark-themed desktop app for Windows & Linux, no CLI needed.
 
@@ -71,7 +71,7 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 
 | Group | Options |
 |---|---|
-| Voice | dropdown: Native English default · any clip in `assets/voices/` · custom reference clip (3–30 s) + transcript · Preview voice |
+| Voice | dropdown: **Default voice (bundled)** · any clip in `assets/voices/` (`Female 03`, `Male 06 · Australian`, …) · custom reference clip (3–30 s) + transcript · Preview voice — any voice works with every target language (timbre cloned, language follows Target language) |
 | Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Dub volume** slider (0–100 %, applies live while dubbing) |
 | Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap · max chunk length |
 | App | dark/light theme · auto-start TTS server · live level meter · timing log · remembers window position & size (centered on first launch) |

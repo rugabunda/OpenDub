@@ -100,8 +100,45 @@ DEFAULT_REF = MODELS_DIR / "zen-default-voice-ref.wav"
 DEFAULT_REF_TEXT = ("The Minister of Interior said that the city is witnessing a rise in temperature levels "
                     "this week and advised residents to drink plenty of water and avoid going out in the open.")
 VOICES_DIR = ASSETS_DIR / "voices"
-DEFAULT_VOICE_LABEL = "Native English — default (bundled)"
+# Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
+# every target language (the language comes from Target language, not from the voice label).
+DEFAULT_VOICE_LABEL = "Default voice (bundled)"
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
+VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
+LEGACY_VOICE_LABELS = {"Native English — default (bundled)": DEFAULT_VOICE_LABEL}
+
+
+def voice_display_label(stem: str) -> str:
+    """'male_06_australian' -> 'Male 06 · Australian'; 'female_03' -> 'Female 03'."""
+    parts = [p for p in str(stem).split("_") if p]
+    if not parts:
+        return str(stem)
+    head = [parts[0].capitalize()]
+    rest = []
+    for p in parts[1:]:
+        if p.isdigit():
+            head.append(p)
+        else:
+            rest.append(p.capitalize())
+    s = " ".join(head)
+    if rest:
+        s += " · " + " ".join(rest)
+    return s
+
+
+def _voice_label_aliases() -> dict:
+    """Old saved voice labels -> current display labels (config compatibility)."""
+    al = dict(LEGACY_VOICE_LABELS)
+    try:
+        if VOICES_DIR.is_dir():
+            for f in VOICES_DIR.glob("*.wav"):
+                old = f.stem.replace("_", " ")
+                new = voice_display_label(f.stem)
+                if old != new:
+                    al[old] = new
+    except Exception:
+        pass
+    return al
 
 
 def list_voice_choices():
@@ -110,7 +147,7 @@ def list_voice_choices():
     try:
         if VOICES_DIR.is_dir():
             for f in sorted(VOICES_DIR.glob("*.wav")):
-                out.append((f.stem.replace("_", " "), str(f)))
+                out.append((voice_display_label(f.stem), str(f)))
     except Exception:
         pass
     out.append((CUSTOM_VOICE_LABEL, "custom"))
@@ -2289,17 +2326,19 @@ class OpenDubApp(_TkStub):
         self.cb_voice.grid(row=0, column=1, sticky="we", padx=4)
         ttk.Button(v, text="▶ Preview voice", command=self._preview_voice).grid(row=0, column=2, sticky="e")
         sel = self.cfg.get("voice_label") or ""
+        sel = _voice_label_aliases().get(sel, sel)
         if sel not in labels:
             sel = CUSTOM_VOICE_LABEL if self.cfg.get("voice_mode") in ("clone", "custom") else DEFAULT_VOICE_LABEL
         self.v_voice.set(sel)
+        ttk.Label(v, text=VOICE_HINT, style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         ttk.Label(v, text="Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
-                  style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+                  style="Hint.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
-        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=2, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
-        ttk.Button(v, text="Browse…", command=self._pick_ref).grid(row=2, column=2, sticky="e", pady=(2, 2))
+        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=3, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
+        ttk.Button(v, text="Browse…", command=self._pick_ref).grid(row=3, column=2, sticky="e", pady=(2, 2))
         self.v_reftext = tk.StringVar(value=self.cfg["ref_text"])
-        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=3, column=0, columnspan=2, sticky="we", padx=(0, 4))
-        ttk.Label(v, text="transcript (optional)", style="Hint.TLabel").grid(row=3, column=2, sticky="w", padx=(4, 0))
+        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4))
+        ttk.Label(v, text="transcript (optional)", style="Hint.TLabel").grid(row=4, column=2, sticky="w", padx=(4, 0))
         v.columnconfigure(1, weight=1)
 
         # audio
