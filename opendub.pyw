@@ -648,6 +648,7 @@ DEFAULTS = {
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
+    "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
     "auto_server": True,
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
@@ -869,24 +870,24 @@ def _alnum_key(s: str) -> str:
 def collapse_repeats(text: str):
     """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
     model loops the same sentence 13x). Returns (cleaned_text, removed_count).
-      - periodic sentence loop: 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 3x)
-      - consecutive identical sentences: 'A. A. A.' -> 'A.'
-      - word-level loop without punctuation: 'thank you thank you thank you' -> 'thank you'
-        (a single word needs >= 4 repeats, a multi-word unit >= 3)
+      - periodic sentence loop: 'A. B. A. B.' / 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 2x)
+      - consecutive identical sentences: 'A. A.' / 'A. A. A.' -> 'A.'
+      - word-level loop without punctuation: 'thank you thank you' -> 'thank you'
+        (repeated >= 2x; a single word needs >= 4x so emphasis like 'no no' survives)
     """
     t = (text or "").strip()
     if not t:
         return t, 0
     removed = 0
-    # word-level loop: the whole text is a short unit repeated >= 3x (single word >= 4x)
+    # word-level loop: the whole text is a short unit repeated >= 2x (single word >= 4x)
     words = t.split()
     n = len(words)
-    if n >= 3:
-        for u in range(1, min(9, n // 3 + 1)):
+    if n >= 2:
+        for u in range(1, min(9, n // 2 + 1)):
             if n % u:
                 continue
             k = n // u
-            if k < (4 if u == 1 else 3):
+            if k < (4 if u == 1 else 2):
                 continue
             unit = [_alnum_key(w) for w in words[:u]]
             if any(unit) and all(_alnum_key(words[i]) == unit[i % u] for i in range(n)):
@@ -898,9 +899,10 @@ def collapse_repeats(text: str):
     if not parts:
         return t, removed
     keys = [_alnum_key(p) for p in parts]
-    if len(parts) >= 3:
-        for u in range(1, len(parts) // 3 + 1):
-            if len(parts) % u == 0 and keys == keys[:u] * (len(parts) // u) and any(keys[:u]):
+    if len(parts) >= 2:
+        for u in range(1, len(parts) // 2 + 1):
+            if (len(parts) % u == 0 and len(parts) // u >= 2
+                    and keys == keys[:u] * (len(parts) // u) and any(keys[:u])):
                 removed += len(parts) - u
                 parts = parts[:u]
                 keys = keys[:u]
@@ -2105,9 +2107,10 @@ class DubEngine:
             if not text:
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
-            text, n_rep = collapse_repeats(text)     # Whisper loop hallucination on music/noisy chunks
-            if n_rep:
-                self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
+            if self.cfg.get("collapse_repeats", True):
+                text, n_rep = collapse_repeats(text)     # Whisper loop hallucination on music/noisy chunks
+                if n_rep:
+                    self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
             # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.
@@ -2934,7 +2937,7 @@ class OpenDubApp(_TkStub):
         super().__init__()
         self.withdraw()
         self.title("OpenDub — Realtime Local Translation & Dubbing")
-        self.geometry("820x880")
+        self.geometry("820x910")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
         self._restore_geom()
@@ -3116,7 +3119,7 @@ class OpenDubApp(_TkStub):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(self.cfg.get("win_geom") or "").strip())
         if not m:
-            w, h = min(820, sw), min(880, sh)      # tall enough for the whole layout incl. the log box
+            w, h = min(820, sw), min(910, sh)      # tall enough for the whole layout incl. the log box
             self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - 20)}")
             return
         w, h, x, y = (int(v) for v in m.groups())
@@ -3320,6 +3323,7 @@ class OpenDubApp(_TkStub):
             "speaker_voices": bool(self.v_diar.get()),
             "keep_background": bool(self.v_bg.get()),
             "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
+            "collapse_repeats": bool(self.v_collapse.get()),
             "capture": self.v_cap.get(),
             "capture_mode": self.v_mode.get(),
             "app_pid": int(self.app_map.get(self.v_app.get(), 0) or 0),
@@ -3494,7 +3498,10 @@ class OpenDubApp(_TkStub):
         ttk.Label(e, text="Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS",
                   style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
-        self.lbl_engine_info.grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        self.lbl_engine_info.grid(row=4, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
+        ttk.Checkbutton(e, text="Collapse repeated text (Whisper loop guard)", variable=self.v_collapse,
+                        command=self._on_collapse_change).grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self._update_fit()
 
         # controls
@@ -3868,6 +3875,18 @@ class OpenDubApp(_TkStub):
             self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9 s)")
         else:
             self._ui_log("background layer: off")
+        self._save_cfg()
+
+    def _on_collapse_change(self, *_):
+        """Whisper repetition guard toggled: save and apply to a live engine."""
+        self.cfg["collapse_repeats"] = bool(self.v_collapse.get())
+        if self.engine is not None:
+            try:
+                self.engine.cfg["collapse_repeats"] = self.cfg["collapse_repeats"]
+            except Exception:
+                pass
+        self._ui_log("repetition guard: on (repeated sentences collapsed)" if self.cfg["collapse_repeats"]
+                     else "repetition guard: off (Whisper output passed through as-is)")
         self._save_cfg()
 
     def _pick_ref(self):
