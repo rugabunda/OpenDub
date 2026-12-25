@@ -1510,6 +1510,8 @@ class OpenDubApp(_TkStub):
         self._server_lock = threading.Lock()
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
         self._t0 = time.time()
+        self._setup_thread = None
+        self._setup_cancel = None
         self.ui_q = queue.Queue()
         self.cap_map = {}
         self.out_map = {}
@@ -2094,6 +2096,18 @@ class OpenDubApp(_TkStub):
                     if not sel:
                         sel = next(iter(self.app_map), "")
                     self.v_app.set(sel)
+                elif kind == "setup_done":
+                    ok, cancelled = val
+                    if cancelled:
+                        self._ui_log("setup: download cancelled — run 'Setup / Models…' again to resume")
+                    elif ok:
+                        self._dialog("OpenDub — setup complete",
+                                     "All components are ready.\n\nIf 'auto-start server' is on, the TTS server starts automatically.")
+                    else:
+                        self._dialog("OpenDub — download failed",
+                                     "Some downloads did not finish (network/firewall/disk?).\n\n"
+                                     "Partial files are kept. Check the log, then click "
+                                     "'Setup / Models…' to retry — no need to restart OpenDub.")
                 elif kind == "state":
                     self.lbl_state.config(text=val)
                 elif kind == "btn_idle":
@@ -2358,27 +2372,58 @@ class OpenDubApp(_TkStub):
             if confirm:
                 self._dialog("OpenDub — models", "All components present:\n\n" + "\n".join(lines))
             return
+        if self._setup_thread is not None and self._setup_thread.is_alive():
+            choice = self._dialog(
+                "OpenDub — download in progress",
+                "A download is already running.\n\nKeep waiting, or cancel it and retry from 'Setup / Models…'.",
+                yesno=True, ok_text="Keep waiting", extra=("Cancel download", "cancel"))
+            if choice == "cancel" and self._setup_cancel is not None:
+                self._setup_cancel.set()
+                self._ui_log("setup: cancelling download…")
+            return
         if confirm:
             wlines = "\n".join(f"  {k}: {v['dl']} download, ~{v['vram'] / 1024:.0f} GB VRAM — {v['note']}"
                                for k, v in WHISPER_INFO.items())
             info = WHISPER_INFO.get(model, WHISPER_INFO["large-v3"])
+            if IS_WIN:
+                lsize = {"cuda-13.5": "~0.22 GB", "cuda-12.4": "~0.37 GB", "vulkan": "~0.03 GB", "cpu": "~0.03 GB"}
+            else:
+                lsize = {"cuda-13.5": "~0.65 GB", "cuda-12.4": "~0.8 GB", "vulkan": "~0.03 GB", "cpu": "~0.024 GB"}
+            parts = []
+            if not st.get("llama"):
+                parts.append(f"llama.cpp runtime ({lsize.get(detect_llama_build(), '~0.2 GB')})")
+            if not st.get("tts_model"):
+                parts.append("Qwen3-TTS backbone (1.72 GB)")
+            if not st.get("tts_mmproj"):
+                parts.append("mmproj (0.42 GB)")
+            if not st.get("voice_ref"):
+                parts.append("voice reference (copied from bundled assets)")
+            if not st.get("whisper"):
+                parts.append(f"whisper {model} ({info['dl']})")
             ans = self._dialog(
                 "OpenDub — download models",
                 "Components:\n\n" + "\n".join(lines) +
                 f"\n\nWhisper (chosen in Engine dropdown): {model} — {info['dl']}\n" + wlines +
-                "\n\nDownload the missing ones now?\n(TTS model ~2.3 GB · llama.cpp runtime 25–220 MB depending on GPU/CPU)",
+                "\n\nWill download only the missing items:\n  • " + "\n  • ".join(parts) +
+                "\n\n(already-present components are skipped)  Download now?",
                 yesno=True)
             if not ans:
                 return
         self._ui_log("setup: checking/downloading missing components…")
+        cancel = threading.Event()
+        self._setup_cancel = cancel
 
         def run():
+            ok = False
             try:
-                setup_missing(model, self._ui_log)
+                ok = setup_missing(model, self._ui_log, cancel=cancel)
             except Exception as e:
-                self._ui_log(f"setup failed: {e}")
+                self._ui_log(f"setup failed: {_short_err(e)}")
+            finally:
+                self.ui_q.put(("setup_done", (ok, cancel.is_set())))
 
-        threading.Thread(target=run, daemon=True).start()
+        self._setup_thread = threading.Thread(target=run, daemon=True)
+        self._setup_thread.start()
 
     def _preview_voice(self):
         # snapshot Tk state on the UI thread (Tk calls from worker threads can hang)
