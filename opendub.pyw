@@ -2377,19 +2377,22 @@ class OpenDubApp(_TkStub):
         self.btn_toggle.pack(side="left")
         self.lbl_state = ttk.Label(bar, text="idle")
         self.lbl_state.pack(side="left", padx=12)
-        # voice level meter with the dub volume slider fitted right beneath it (same right-hand block)
+        # voice level meter with the dub volume slider fitted right beneath it: the slider stretches to the
+        # exact width of the meter, and the % label has a fixed 5-char column so "100%" is never clipped
         right = ttk.Frame(bar)
         right.pack(side="right")
-        self.meter = ttk.Progressbar(right, length=190, maximum=100)
+        self.meter = ttk.Progressbar(right, length=230, maximum=100)
         self.meter.pack(side="top", fill="x")
         vrow = ttk.Frame(right)
         vrow.pack(side="top", fill="x", pady=(2, 0))
-        ttk.Label(vrow, text="Vol", style="Hint.TLabel").pack(side="left", padx=(0, 4))
+        # row order: "Vol  100%  [==== slider ====]" — slider stretches to the meter's right edge
+        ttk.Label(vrow, text="Vol", style="Hint.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 4))
+        self.lbl_volume = ttk.Label(vrow, text="", width=5, anchor="e")
+        self.lbl_volume.grid(row=0, column=1, sticky="w", padx=(0, 4))
         self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
-        ttk.Scale(vrow, from_=0, to=100, variable=self.v_volume, length=130,
-                  command=self._on_volume).pack(side="left")
-        self.lbl_volume = ttk.Label(vrow, text="", width=4)
-        self.lbl_volume.pack(side="right")
+        ttk.Scale(vrow, from_=0, to=100, variable=self.v_volume, length=1,
+                  command=self._on_volume).grid(row=0, column=2, sticky="we")
+        vrow.columnconfigure(2, weight=1)
         self._vol_label()
 
         # log
