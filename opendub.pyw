@@ -106,6 +106,116 @@ VOICES_DIR = ASSETS_DIR / "voices"
 DEFAULT_VOICE_LABEL = "Default voice (bundled)"
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
 VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
+
+# ---- UI language (app interface: English / العربية; "auto" = Windows UI language) ----
+UI_LANGS = (("en", "English"), ("ar", "العربية"))
+UI_LANG_LABEL_BY_CODE = dict(UI_LANGS)
+UI_LANG_CODE_BY_LABEL = {lbl: code for code, lbl in UI_LANGS}
+_UI_LANG = "en"
+
+
+def _system_ui_lang() -> str:
+    """Arabic when the Windows UI language is Arabic (LCID primary language 0x01); English otherwise."""
+    try:
+        if IS_WIN:
+            import ctypes
+            if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x01:
+                return "ar"
+        else:
+            for k in ("LANG", "LC_ALL", "LC_MESSAGES"):
+                if str(os.environ.get(k, "")).lower().startswith("ar"):
+                    return "ar"
+    except Exception:
+        pass
+    return "en"
+
+
+# English → Arabic for the app UI (labels, buttons, checkboxes, section titles, hints, states).
+# Engine log lines, dialogs, language/voice/device names stay as-is.
+_UI_AR = {
+    "Realtime Local Translation & Dubbing": "ترجمة ودبلجة محلية فورية",
+    "UI:": "الواجهة:",
+    "○ TTS server …": "○ خادم TTS …",
+    "◌ TTS server loading…": "◌ جارٍ تحميل خادم TTS…",
+    "● TTS server ready": "● خادم TTS جاهز",
+    "○ TTS server not running": "○ خادم TTS غير مشغّل",
+    "Starting…": "جارٍ البدء…",
+    "Start TTS server": "تشغيل خادم TTS",
+    "Stop TTS server": "إيقاف خادم TTS",
+    "auto-start server": "تشغيل الخادم تلقائيًا",
+    "Dark mode": "الوضع الداكن",
+    "Setup / Models…": "الإعداد / النماذج…",
+    "Voice": "الأصوات",
+    "Voice:": "الصوت:",
+    "▶ Preview voice": "▶ معاينة الصوت",
+    "Any voice speaks every target language — the timbre is cloned, the language follows Target language.":
+        "أي صوت يتحدّث كل اللغات الهدف — يُستنسخ جرس الصوت واللغة تتبع اللغة الهدف.",
+    "Match voice to speaker gender": "مطابقة الصوت مع جنس المتحدّث",
+    "Different voice per speaker (diarization)": "صوت مختلف لكل متحدّث (تمييز المتحدثين)",
+    "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:":
+        "مقطع مخصّص (3–30 ث) — يُستخدم عند اختيار «مقطع مرجعي مخصّص…»:",
+    "Browse…": "استعراض…",
+    "transcript (optional)": "النص المكتوب (اختياري)",
+    "Audio": "الصوت",
+    "Capture mode:": "وضع الالتقاط:",
+    "System loopback": "التقاط صوت النظام (Loopback)",
+    "App (Mute and Dub Over)": "تطبيق (كتم الأصل والدبلجة فوقه)",
+    "Loopback device:": "جهاز Loopback:",
+    "App to capture:": "التطبيق المطلوب التقاطه:",
+    "Play dub to:": "تشغيل الدبلجة على:",
+    "Refresh": "تحديث",
+    "OK": "موافق",
+    "Cancel": "إلغاء",
+    "Cancel download": "إلغاء التنزيل",
+    "Keep waiting": "متابعة الانتظار",
+    "Open download page": "فتح صفحة التنزيل",
+    "Use System loopback instead": "استخدام التقاط صوت النظام بدلًا من ذلك",
+    "Keep System loopback": "الإبقاء على التقاط صوت النظام",
+    "loading…": "جارٍ التحميل…",
+    "Keep background music/noise (voices removed — App mode)":
+        "إبقاء موسيقى/ضجيج الخلفية (بدون الأصوات — وضع التطبيق)",
+    "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
+        "وضع التطبيق: صوت الأصل ← منفذ صامت '{name}' أثناء الدبلجة — تسمع الدبلجة فقط.",
+    "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
+        "وضع التطبيق: لا يوجد منفذ صامت — ثبّت VB-CABLE (مجاني، vb-audio.com/Cable) أو Voicemeeter، أو استخدم التقاط صوت النظام (Loopback).",
+    "App mode: the app's stream → private silent OpenDub sink — you hear only the dub.":
+        "وضع التطبيق: صوت التطبيق ← منفذ OpenDub الصامت — تسمع الدبلجة فقط.",
+    "Engine": "المحرّك",
+    "Source language:": "لغة المصدر:",
+    "Max chunk (s):": "أقصى طول للمقطع (ث):",
+    "VAD floor:": "حدّ VAD:",
+    "Silence gap (s):": "فجوة الصمت (ث):",
+    "Target language:": "اللغة الهدف:",
+    "Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS":
+        "تلقائي = لغة الحاسوب · الإنجليزية: ترجمة Whisper · غيرها: نسخ → Hy-MT3 → Qwen3-TTS",
+    "Collapse repeated text (Whisper loop guard)": "دمج النص المكرّر (حارس تكرار Whisper)",
+    "▶  Start dubbing": "▶  بدء الدبلجة",
+    "■  Stop": "■  إيقاف",
+    "Vol": "الصوت",
+    "Bg": "الخلفية",
+    "idle": "خامل",
+    "starting…": "جارٍ البدء…",
+    "listening — dubbing live": "يستمع — الدبلجة مباشرة",
+    "closing…": "جارٍ الإغلاق…",
+    "error": "خطأ",
+    "error: TTS server not running": "خطأ: خادم TTS غير مشغّل",
+    "error: translator not running": "خطأ: المترجم غير مشغّل",
+}
+
+
+def set_ui_lang(code: str) -> str:
+    """Select the UI language ('en' / 'ar'; 'auto' -> system UI language). Returns the active code."""
+    global _UI_LANG
+    c = str(code or "auto").strip().lower()
+    if c == "auto":
+        c = _system_ui_lang()
+    _UI_LANG = "ar" if c == "ar" else "en"
+    return _UI_LANG
+
+
+def _t(s: str) -> str:
+    """Translate an English UI string for the current UI language (falls back to English)."""
+    return _UI_AR.get(s, s) if _UI_LANG == "ar" else s
 LEGACY_VOICE_LABELS = {"Native English — default (bundled)": DEFAULT_VOICE_LABEL}
 
 
@@ -650,6 +760,7 @@ DEFAULTS = {
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
     "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
+    "ui_lang": "auto",         # app UI language: "auto" (Windows UI language) | "en" | "ar" (العربية)
     "auto_server": True,
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
@@ -2952,10 +3063,11 @@ class OpenDubApp(_TkStub):
     def __init__(self):
         super().__init__()
         self.withdraw()
-        self.title("OpenDub — Realtime Local Translation & Dubbing")
         self.geometry("820x910")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
+        self._ui_lang = set_ui_lang(self.cfg.get("ui_lang", "auto"))
+        self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
         self._restore_geom()
         self._native_theme = ttk.Style(self).theme_use()
         self.v_dark = tk.BooleanVar(value=bool(self.cfg.get("dark", True)))
@@ -3077,9 +3189,9 @@ class OpenDubApp(_TkStub):
         top.configure(bg=P["bg"])
         fr = tk.Frame(top, bg=P["bg"], highlightbackground=P["bord"], highlightthickness=1)
         fr.pack(fill="both", expand=True)
-        tk.Label(fr, text=title, bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 10, "bold"),
+        tk.Label(fr, text=_t(title), bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 10, "bold"),
                  anchor="w").pack(fill="x", padx=14, pady=(12, 2))
-        tk.Label(fr, text=message, bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 9),
+        tk.Label(fr, text=_t(message), bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 9),
                  justify="left", anchor="w", wraplength=540).pack(fill="both", expand=True, padx=14, pady=(4, 12))
         btns = tk.Frame(fr, bg=P["bg"])
         btns.pack(fill="x", padx=14, pady=(0, 12))
@@ -3094,12 +3206,12 @@ class OpenDubApp(_TkStub):
             top.destroy()
 
         if extra is not None:
-            ttk.Button(btns, text=extra[0], command=lambda: close(extra[1])).pack(side="left")
+            ttk.Button(btns, text=_t(extra[0]), command=lambda: close(extra[1])).pack(side="left")
         if yesno:
-            ttk.Button(btns, text="Cancel", command=lambda: close(False)).pack(side="right")
-            ttk.Button(btns, text=ok_text or "OK", style="Accent.TButton", command=lambda: close(True)).pack(side="right", padx=(0, 8))
+            ttk.Button(btns, text=_t("Cancel"), command=lambda: close(False)).pack(side="right")
+            ttk.Button(btns, text=_t(ok_text or "OK"), style="Accent.TButton", command=lambda: close(True)).pack(side="right", padx=(0, 8))
         else:
-            ttk.Button(btns, text=ok_text or "OK", style="Accent.TButton", command=lambda: close(True)).pack(side="right")
+            ttk.Button(btns, text=_t(ok_text or "OK"), style="Accent.TButton", command=lambda: close(True)).pack(side="right")
         top.bind("<Escape>", lambda e: close(False))
         top.bind("<Return>", lambda e: close(True))
         top.update_idletasks()
@@ -3180,8 +3292,8 @@ class OpenDubApp(_TkStub):
                        highlightbackground="#2c3a55")
         cv.pack()
         cv.create_text(W // 2, 104, text="OpenDub", fill="#7cc0ff", font=(UI_FAMILY, 34, "bold"))
-        cv.create_text(W // 2, 150, text="Realtime Local Translation & Dubbing", fill="#9aa4b8", font=(UI_FAMILY, 12))
-        cv.create_text(W // 2, 240, text="loading…", fill="#5c6478", font=(UI_FAMILY, 9))
+        cv.create_text(W // 2, 150, text=_t("Realtime Local Translation & Dubbing"), fill="#9aa4b8", font=(UI_FAMILY, 12))
+        cv.create_text(W // 2, 240, text=_t("loading…"), fill="#5c6478", font=(UI_FAMILY, 9))
         n, bw, gap = 21, 8, 4
         x0 = (W - (n * bw + (n - 1) * gap)) // 2
         bars = [cv.create_rectangle(x0 + i * (bw + gap), 198, x0 + i * (bw + gap) + bw, 198,
@@ -3322,6 +3434,8 @@ class OpenDubApp(_TkStub):
             cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
         cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
         cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
+        ul = str(cfg.get("ui_lang") or "auto").strip().lower()
+        cfg["ui_lang"] = ul if ul in ("auto", "en", "ar") else "auto"
         return cfg
 
     def _collect_cfg(self):
@@ -3341,6 +3455,7 @@ class OpenDubApp(_TkStub):
             "keep_background": bool(self.v_bg.get()),
             "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
             "collapse_repeats": bool(self.v_collapse.get()),
+            "ui_lang": self.cfg.get("ui_lang", "auto"),
             "capture": self.v_cap.get(),
             "capture_mode": self.v_mode.get(),
             "app_pid": int(self.app_map.get(self.v_app.get(), 0) or 0),
@@ -3388,10 +3503,18 @@ class OpenDubApp(_TkStub):
         hdr.pack(fill="x")
         lbl_title = ttk.Label(hdr, text="OpenDub", style="Title.TLabel")
         lbl_title.pack(side="left")
-        lbl_sub = ttk.Label(hdr, text="Realtime Local Translation & Dubbing", style="Sub.TLabel")
+        lbl_sub = ttk.Label(hdr, text=_t("Realtime Local Translation & Dubbing"), style="Sub.TLabel")
         lbl_sub.pack(side="left", padx=(10, 0), pady=(6, 0))
         tbox = ttk.Frame(hdr)
         tbox.pack(side="right", anchor="n")
+        langbox = ttk.Frame(hdr)
+        langbox.pack(side="right", anchor="n", padx=(0, 12), pady=(5, 0))
+        ttk.Label(langbox, text=_t("UI:"), style="Sub.TLabel").pack(side="left", padx=(0, 4))
+        self.v_uilang = tk.StringVar(value=UI_LANG_LABEL_BY_CODE.get(self._ui_lang, "English"))
+        self.cb_uilang = ttk.Combobox(langbox, textvariable=self.v_uilang, values=[lbl for _, lbl in UI_LANGS],
+                                      state="readonly", width=8)
+        self.cb_uilang.pack(side="left")
+        self.cb_uilang.bind("<<ComboboxSelected>>", self._on_ui_lang_change)
         ttk.Button(tbox, text="—", style="TBar.TButton", width=3, command=self._win_min).pack(side="left")
         ttk.Button(tbox, text="▢", style="TBar.TButton", width=3, command=self._win_max).pack(side="left")
         ttk.Button(tbox, text="✕", style="TBar.TButton", width=3, command=self._on_close).pack(side="left")
@@ -3402,79 +3525,79 @@ class OpenDubApp(_TkStub):
 
         top = ttk.Frame(frm)
         top.pack(fill="x", pady=(6, 2))
-        self.lbl_server = tk.Label(top, text="○ TTS server …", anchor="w")
+        self.lbl_server = tk.Label(top, text=_t("○ TTS server …"), anchor="w")
         self.lbl_server.pack(side="left")
         self.v_auto = tk.BooleanVar(value=bool(self.cfg.get("auto_server", True)))
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
-        ttk.Checkbutton(top, text="auto-start server", variable=self.v_auto, command=self._auto_toggled).pack(side="left", padx=12)
-        ttk.Checkbutton(top, text="Dark mode", variable=self.v_dark, command=self._theme_toggled).pack(side="left", padx=4)
-        self.btn_server = ttk.Button(top, text="Start TTS server", command=self._server_btn_click)
+        ttk.Checkbutton(top, text=_t("auto-start server"), variable=self.v_auto, command=self._auto_toggled).pack(side="left", padx=12)
+        ttk.Checkbutton(top, text=_t("Dark mode"), variable=self.v_dark, command=self._theme_toggled).pack(side="left", padx=4)
+        self.btn_server = ttk.Button(top, text=_t("Start TTS server"), command=self._server_btn_click)
         self.btn_server.pack(side="right")
-        ttk.Button(top, text="Setup / Models…", command=self._setup_models).pack(side="right", padx=(0, 6))
+        ttk.Button(top, text=_t("Setup / Models…"), command=self._setup_models).pack(side="right", padx=(0, 6))
 
         # voice
-        v = ttk.LabelFrame(frm, text="Voice", padding=10)
+        v = ttk.LabelFrame(frm, text=_t("Voice"), padding=10)
         v.pack(fill="x", pady=(8, 4))
         self.voice_choices = list_voice_choices()
         self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p != "custom"}
         labels = [lbl for lbl, _ in self.voice_choices]
         self.v_voice = tk.StringVar()
-        ttk.Label(v, text="Voice:").grid(row=0, column=0, sticky="w")
+        ttk.Label(v, text=_t("Voice:")).grid(row=0, column=0, sticky="w")
         self.cb_voice = ttk.Combobox(v, textvariable=self.v_voice, values=labels, state="readonly", width=44)
         self.cb_voice.grid(row=0, column=1, sticky="we", padx=4)
-        ttk.Button(v, text="▶ Preview voice", command=self._preview_voice).grid(row=0, column=2, sticky="e")
+        ttk.Button(v, text=_t("▶ Preview voice"), command=self._preview_voice).grid(row=0, column=2, sticky="e")
         sel = self.cfg.get("voice_label") or ""
         sel = _voice_label_aliases().get(sel, sel)
         if sel not in labels:
             sel = CUSTOM_VOICE_LABEL if self.cfg.get("voice_mode") in ("clone", "custom") else DEFAULT_VOICE_LABEL
         self.v_voice.set(sel)
-        ttk.Label(v, text=VOICE_HINT, style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        ttk.Label(v, text=_t(VOICE_HINT), style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
         self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         vmf = ttk.Frame(v)
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(vmf, text="Match voice to speaker gender", variable=self.v_gender,
+        ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
                         command=self._on_voice_mode_change).pack(side="left")
-        ttk.Checkbutton(vmf, text="Different voice per speaker (diarization)", variable=self.v_diar,
+        ttk.Checkbutton(vmf, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
                         command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
-        ttk.Label(v, text="Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
+        ttk.Label(v, text=_t("Custom clip (3–30 s) — used when “Custom reference clip…” is selected:"),
                   style="Hint.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
         ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
-        ttk.Button(v, text="Browse…", command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
+        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
         self.v_reftext = tk.StringVar(value=self.cfg["ref_text"])
         ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4))
-        ttk.Label(v, text="transcript (optional)", style="Hint.TLabel").grid(row=5, column=2, sticky="w", padx=(4, 0))
+        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=5, column=2, sticky="w", padx=(4, 0))
         v.columnconfigure(1, weight=1)
 
         # audio
-        a = ttk.LabelFrame(frm, text="Audio", padding=10)
+        a = ttk.LabelFrame(frm, text=_t("Audio"), padding=10)
         a.pack(fill="x", pady=4)
-        ttk.Label(a, text="Capture mode:").grid(row=0, column=0, sticky="w")
+        ttk.Label(a, text=_t("Capture mode:")).grid(row=0, column=0, sticky="w")
         mf = ttk.Frame(a)
         mf.grid(row=0, column=1, sticky="w", padx=4)
         self.v_mode = tk.StringVar(value=self.cfg.get("capture_mode", "app"))
-        ttk.Radiobutton(mf, text="System loopback", variable=self.v_mode, value="loopback",
+        ttk.Radiobutton(mf, text=_t("System loopback"), variable=self.v_mode, value="loopback",
                         command=self._on_capture_change).pack(side="left")
-        ttk.Radiobutton(mf, text="App (Mute and Dub Over)", variable=self.v_mode, value="app",
+        ttk.Radiobutton(mf, text=_t("App (Mute and Dub Over)"), variable=self.v_mode, value="app",
                         command=self._on_capture_change).pack(side="left", padx=(10, 0))
-        ttk.Label(a, text="Loopback device:").grid(row=1, column=0, sticky="w")
+        ttk.Label(a, text=_t("Loopback device:")).grid(row=1, column=0, sticky="w")
         self.v_cap = tk.StringVar()
         self.cb_cap = ttk.Combobox(a, textvariable=self.v_cap, state="readonly", width=56)
         self.cb_cap.grid(row=1, column=1, sticky="we", padx=4)
         self.cb_cap.bind("<<ComboboxSelected>>", self._on_capture_change)
-        ttk.Label(a, text="App to capture:").grid(row=2, column=0, sticky="w")
+        ttk.Label(a, text=_t("App to capture:")).grid(row=2, column=0, sticky="w")
         self.v_app = tk.StringVar()
         self.cb_app = ttk.Combobox(a, textvariable=self.v_app, state="readonly", width=56)
         self.cb_app.grid(row=2, column=1, sticky="we", padx=4)
         self.cb_app.bind("<<ComboboxSelected>>", self._on_capture_change)
-        ttk.Label(a, text="Play dub to:").grid(row=3, column=0, sticky="w")
+        ttk.Label(a, text=_t("Play dub to:")).grid(row=3, column=0, sticky="w")
         self.v_out = tk.StringVar()
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, state="readonly", width=56)
         self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
-        ttk.Button(a, text="Refresh", command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
+        ttk.Button(a, text=_t("Refresh"), command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
-        ttk.Checkbutton(a, text="Keep background music/noise (voices removed — App mode)", variable=self.v_bg,
+        ttk.Checkbutton(a, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
                         command=self._on_background_change).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel")
         self.lbl_sink_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
@@ -3483,51 +3606,51 @@ class OpenDubApp(_TkStub):
         self.app_map = {}
 
         # engine
-        e = ttk.LabelFrame(frm, text="Engine", padding=10)
+        e = ttk.LabelFrame(frm, text=_t("Engine"), padding=10)
         e.pack(fill="x", pady=4)
         ttk.Label(e, text="Whisper:").grid(row=0, column=0, sticky="w")
         self.v_model = tk.StringVar(value=self.cfg["model"] if self.cfg["model"] in WHISPER_INFO else "large-v3")
         self.cb_model = ttk.Combobox(e, textvariable=self.v_model, values=["large-v3", "medium", "small"], state="readonly", width=9)
         self.cb_model.grid(row=0, column=1, sticky="w", padx=4)
         self.cb_model.bind("<<ComboboxSelected>>", lambda *_: self._update_fit())
-        ttk.Label(e, text="Source language:").grid(row=0, column=2, sticky="w", padx=(12, 0))
+        ttk.Label(e, text=_t("Source language:")).grid(row=0, column=2, sticky="w", padx=(12, 0))
         cur_lang = str(self.cfg["lang"]).strip().upper()
         self.v_lang = tk.StringVar(value=LANG_NAMES.get(cur_lang if cur_lang in LANGS else "AUTO", "Auto"))
         ttk.Combobox(e, textvariable=self.v_lang, values=LANG_LABELS, state="readonly", width=11).grid(row=0, column=3, sticky="w", padx=4)
-        ttk.Label(e, text="Max chunk (s):").grid(row=0, column=4, sticky="w", padx=(12, 0))
+        ttk.Label(e, text=_t("Max chunk (s):")).grid(row=0, column=4, sticky="w", padx=(12, 0))
         self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
         ttk.Spinbox(e, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=5, sticky="w", padx=4)
-        ttk.Label(e, text="VAD floor:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(e, text=_t("VAD floor:")).grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.v_thr = tk.DoubleVar(value=float(self.cfg["threshold"]))
         ttk.Scale(e, from_=0.001, to=0.03, variable=self.v_thr, length=180, command=lambda *_: self._thr_label()).grid(row=1, column=1, columnspan=2, sticky="we", padx=4, pady=(6, 0))
         self.lbl_thr = ttk.Label(e, text="")
         self.lbl_thr.grid(row=1, column=3, sticky="w", pady=(6, 0))
-        ttk.Label(e, text="Silence gap (s):").grid(row=1, column=4, sticky="w", padx=(12, 0), pady=(6, 0))
+        ttk.Label(e, text=_t("Silence gap (s):")).grid(row=1, column=4, sticky="w", padx=(12, 0), pady=(6, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
         ttk.Spinbox(e, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=5, sticky="w", padx=4, pady=(6, 0))
         self._thr_label()
-        ttk.Label(e, text="Target language:").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(e, text=_t("Target language:")).grid(row=2, column=0, sticky="w", pady=(6, 0))
         cur_t = str(self.cfg.get("target_lang") or "auto").lower()
         self.v_target = tk.StringVar(value=AUTO_TARGET_LABEL if cur_t == "auto" else
                                      next((lbl for code, lbl, _ in TARGET_LANGS if code == cur_t), "English"))
         self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABEL_VALUES, state="readonly", width=15)
         self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        ttk.Label(e, text="Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS",
+        ttk.Label(e, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
                   style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
         self.lbl_engine_info.grid(row=4, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
-        ttk.Checkbutton(e, text="Collapse repeated text (Whisper loop guard)", variable=self.v_collapse,
+        ttk.Checkbutton(e, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self._update_fit()
 
         # controls
         bar = ttk.Frame(frm)
         bar.pack(fill="x", pady=(10, 4))
-        self.btn_toggle = ttk.Button(bar, text="▶  Start dubbing", command=self._toggle, style="Accent.TButton")
+        self.btn_toggle = ttk.Button(bar, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
         self.btn_toggle.pack(side="left")
-        self.lbl_state = ttk.Label(bar, text="idle")
+        self.lbl_state = ttk.Label(bar, text=_t("idle"))
         self.lbl_state.pack(side="left", padx=12)
         # voice level meter with the volume slider directly beneath it: meter and slider share the same
         # grid column (identical left/right edges, 230 px); "Vol 100%" sits to the left, outside the meter
@@ -3538,7 +3661,7 @@ class OpenDubApp(_TkStub):
         self.meter.grid(row=0, column=1, sticky="we")
         txt = ttk.Frame(right)
         txt.grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
-        ttk.Label(txt, text="Vol", style="Hint.TLabel").pack(side="left")
+        ttk.Label(txt, text=_t("Vol"), style="Hint.TLabel").pack(side="left")
         self.lbl_volume = ttk.Label(txt, text="", width=5, anchor="e")
         self.lbl_volume.pack(side="left", padx=(4, 0))
         self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
@@ -3546,7 +3669,7 @@ class OpenDubApp(_TkStub):
                   command=self._on_volume).grid(row=1, column=1, sticky="we", pady=(2, 0))
         txt_bg = ttk.Frame(right)
         txt_bg.grid(row=2, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
-        ttk.Label(txt_bg, text="Bg", style="Hint.TLabel").pack(side="left")
+        ttk.Label(txt_bg, text=_t("Bg"), style="Hint.TLabel").pack(side="left")
         self.lbl_bgvol = ttk.Label(txt_bg, text="", width=5, anchor="e")
         self.lbl_bgvol.pack(side="left", padx=(4, 0))
         self.v_bgvol = tk.DoubleVar(value=float(self.cfg.get("background_volume", 100)))
@@ -3572,12 +3695,13 @@ class OpenDubApp(_TkStub):
             if IS_WIN:
                 d = find_silent_sink()
                 if d is not None:
-                    s = f"App mode: original audio → silent sink '{d.FriendlyName}' while dubbing — you hear only the dub."
+                    s = _t("App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub."
+                           ).format(name=d.FriendlyName)
                 else:
-                    s = ("App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, "
-                         "or use System loopback.")
+                    s = _t("App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or "
+                           "Voicemeeter, or use System loopback.")
             else:
-                s = "App mode: the app's stream → private silent OpenDub sink — you hear only the dub."
+                s = _t("App mode: the app's stream → private silent OpenDub sink — you hear only the dub.")
             self.lbl_sink_hint.config(text=s)
         except Exception:
             pass
@@ -3621,18 +3745,27 @@ class OpenDubApp(_TkStub):
             vram, ram = getattr(self, "hw", (None, None))
             m = self.v_model.get()
             info = WHISPER_INFO.get(m, WHISPER_INFO["large-v3"])
+            ar = _UI_LANG == "ar"
             parts = []
-            parts.append(f"GPU {vram / 1024:.0f} GB VRAM" if vram else "no NVIDIA GPU detected")
-            if ram:
-                parts.append(f"RAM {ram / 1024:.0f} GB")
-            if vram is None:
-                fit = "needs an NVIDIA GPU for real-time (CPU-only works but is slow)"
-            elif vram >= info["vram"]:
-                fit = "fits ✓"
+            if vram:
+                parts.append(f"كرت رسوميات {vram / 1024:.0f} غ.ب VRAM" if ar else f"GPU {vram / 1024:.0f} GB VRAM")
             else:
-                fit = "tight — may fall back to CPU"
-            self.lbl_engine_info.config(
-                text=f"{' · '.join(parts)}   |   whisper {m}: {info['dl']} download, needs ~{info['vram'] / 1024:.0f} GB VRAM ({info['note']}) → {fit}")
+                parts.append("لم يُعثر على كرت NVIDIA" if ar else "no NVIDIA GPU detected")
+            if ram:
+                parts.append(f"ذاكرة {ram / 1024:.0f} غ.ب" if ar else f"RAM {ram / 1024:.0f} GB")
+            if vram is None:
+                fit = ("يتطلب كرت NVIDIA للزمن الحقيقي (CPU يعمل لكنه بطيء)" if ar
+                       else "needs an NVIDIA GPU for real-time (CPU-only works but is slow)")
+            elif vram >= info["vram"]:
+                fit = "مناسب ✓" if ar else "fits ✓"
+            else:
+                fit = "ضيّق — قد يتراجع إلى CPU" if ar else "tight — may fall back to CPU"
+            if ar:
+                self.lbl_engine_info.config(
+                    text=f"{' · '.join(parts)}   |   whisper {m}: تنزيل {info['dl']}، يحتاج ~{info['vram'] / 1024:.0f} GB VRAM ({info['note']}) → {fit}")
+            else:
+                self.lbl_engine_info.config(
+                    text=f"{' · '.join(parts)}   |   whisper {m}: {info['dl']} download, needs ~{info['vram'] / 1024:.0f} GB VRAM ({info['note']}) → {fit}")
         except Exception:
             pass
 
@@ -3674,21 +3807,21 @@ class OpenDubApp(_TkStub):
             self.meter["value"] = max(0.0, min(100.0, float(val) * 100.0))
         elif kind == "server":
             if val is None:
-                self.lbl_server.config(text="◌ TTS server loading…", fg="#e0a800")
+                self.lbl_server.config(text=_t("◌ TTS server loading…"), fg="#e0a800")
                 try:
-                    self.btn_server.config(text="Starting…")
+                    self.btn_server.config(text=_t("Starting…"))
                 except Exception:
                     pass
             elif val:
-                self.lbl_server.config(text=f"● TTS server ready (:{TTS_PORT})", fg="#1a7f37")
+                self.lbl_server.config(text=_t("● TTS server ready") + f" (:{TTS_PORT})", fg="#1a7f37")
                 try:
-                    self.btn_server.config(text="Stop TTS server")
+                    self.btn_server.config(text=_t("Stop TTS server"))
                 except Exception:
                     pass
             else:
-                self.lbl_server.config(text="○ TTS server not running", fg="#a00")
+                self.lbl_server.config(text=_t("○ TTS server not running"), fg="#a00")
                 try:
-                    self.btn_server.config(text="Start TTS server")
+                    self.btn_server.config(text=_t("Start TTS server"))
                 except Exception:
                     pass
         elif kind == "devices":
@@ -3763,9 +3896,9 @@ class OpenDubApp(_TkStub):
                              "The translator model did not finish downloading.\n\n"
                              "Partial files are kept — press Start dubbing to retry.")
         elif kind == "state":
-            self.lbl_state.config(text=val)
+            self.lbl_state.config(text=_t(str(val)))
         elif kind == "btn_idle":
-            self.btn_toggle.config(text="▶  Start dubbing")
+            self.btn_toggle.config(text=_t("▶  Start dubbing"))
         elif kind == "check_target":
             # target language / capture changed while the engine was starting -> apply it now
             try:
@@ -3927,6 +4060,59 @@ class OpenDubApp(_TkStub):
         self._ui_log("repetition guard: on (repeated sentences collapsed)" if self.cfg["collapse_repeats"]
                      else "repetition guard: off (Whisper output passed through as-is)")
         self._save_cfg()
+
+    def _on_ui_lang_change(self, *_):
+        """UI language selector: rebuild the interface in the chosen language (English / العربية)."""
+        code = UI_LANG_CODE_BY_LABEL.get(self.v_uilang.get(), "en")
+        self._rebuild_ui(code)
+
+    def _rebuild_ui(self, code: str):
+        """Switch UI language live: snapshot widget state, rebuild the interface, keep the log text and the
+        running engine (config saved with ui_lang). Engine logs/dialogs stay English."""
+        global _UI_LANG
+        try:
+            snap = self._collect_cfg()
+        except Exception:
+            snap = {}
+        try:
+            log_text = self.txt.get("1.0", "end-1c")
+        except Exception:
+            log_text = ""
+        code = code if code in UI_LANG_LABEL_BY_CODE else "en"
+        snap["ui_lang"] = code
+        self._ui_lang = set_ui_lang(code)
+        self.cfg.update(snap)
+        try:
+            with _CFG_LOCK:
+                data = {}
+                if CONFIG_FILE.exists():
+                    data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+                data.update(snap)
+                data["ui_lang"] = self._ui_lang
+                _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
+                self.cfg = dict(data)
+        except Exception:
+            pass
+        try:
+            for c in self.winfo_children():
+                c.destroy()
+            self._build_ui()
+            self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
+            self._apply_theme()
+            if log_text:
+                self.txt.config(state="normal")
+                self.txt.insert("1.0", log_text)
+                self.txt.see("end")
+                self.txt.config(state="disabled")
+            if self.engine is not None:
+                self.lbl_state.config(text=_t("listening — dubbing live"))
+                self.btn_toggle.config(text=_t("■  Stop"))
+            self._refresh_all()
+        except Exception as e:
+            try:
+                self._ui_log(f"ui language switch failed: {_short_err(e)}")
+            except Exception:
+                pass
 
     def _pick_ref(self):
         fn = filedialog.askopenfilename(
@@ -4495,8 +4681,8 @@ class OpenDubApp(_TkStub):
         if self.engine is not None:
             eng = self.engine
             self.engine = None
-            self.btn_toggle.config(text="▶  Start dubbing")
-            self.lbl_state.config(text="idle")
+            self.btn_toggle.config(text=_t("▶  Start dubbing"))
+            self.lbl_state.config(text=_t("idle"))
             self._save_cfg()
             t = threading.Thread(target=eng.stop, daemon=True)
             t.start()
@@ -4559,8 +4745,8 @@ class OpenDubApp(_TkStub):
             return
         self._save_cfg()
         self.engine_busy = True
-        self.btn_toggle.config(text="■  Stop")
-        self.lbl_state.config(text="starting…")
+        self.btn_toggle.config(text=_t("■  Stop"))
+        self.lbl_state.config(text=_t("starting…"))
         threading.Thread(target=self._start_engine, args=(cfg,), daemon=True).start()
 
     def _start_engine(self, cfg):
@@ -4631,7 +4817,7 @@ class OpenDubApp(_TkStub):
         eng, self.engine = self.engine, None
         try:
             if self.winfo_exists():
-                self.lbl_state.config(text="closing…")
+                self.lbl_state.config(text=_t("closing…"))
                 self.update_idletasks()
         except Exception:
             pass
