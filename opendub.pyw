@@ -18,12 +18,55 @@ import time
 import wave
 from pathlib import Path
 
+IS_WIN = os.name == "nt"
+IS_LINUX = sys.platform.startswith("linux")
+
+
+def _is_wsl() -> bool:
+    if not IS_LINUX:
+        return False
+    try:
+        if os.environ.get("WSL_DISTRO_NAME") or os.path.exists("/mnt/wslg/PulseServer"):
+            return True
+        return "microsoft" in Path("/proc/version").read_text(errors="ignore").lower()
+    except Exception:
+        return False
+
+
+IS_WSL = _is_wsl()
+
+if IS_WSL and not os.environ.get("HF_HOME"):
+    # WSL convenience: reuse the Windows Hugging Face cache instead of downloading models again
+    try:
+        for _cand in sorted(Path("/mnt/c/Users").glob("*/.cache/huggingface")):
+            if (_cand / "hub").is_dir():
+                os.environ["HF_HOME"] = str(_cand)
+                break
+    except Exception:
+        pass
+
+
+def _wsl_ip() -> str:
+    """WSL2 mirrored networking: Linux listeners on 127.0.0.1 are shadowed by the Windows
+    loopback, so services bind 0.0.0.0 and are reached through the WSL interface IP."""
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout.split()
+        if out:
+            return out[0]
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
 _DEPS_ERR = None
 try:
     import numpy as np
-    import pyaudiowpatch as pa
     import requests
     from scipy.signal import resample_poly
+    if IS_WIN:
+        import pyaudiowpatch as pa
+    else:
+        pa = None      # Linux audio goes through scripts/pulse.py (PulseAudio tools)
 except Exception as _e:  # missing pip packages -> app still opens and offers to install
     _DEPS_ERR = _e
     np = pa = requests = None
@@ -35,7 +78,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 # local-first layout (self-contained repo folder); legacy machine paths kept as fallback
-LLAMA_DIRS = [ROOT / "llama-cpp", Path(r"D:\AI\Audio\Qwen3-Omni\llama-cpp")]
+LLAMA_BIN = "llama-server.exe" if IS_WIN else "llama-server"
+if IS_WIN:
+    LLAMA_DIRS = [ROOT / "llama-cpp", Path(r"D:\AI\Audio\Qwen3-Omni\llama-cpp")]
+else:
+    LLAMA_DIRS = [ROOT / "llama-cpp-linux", ROOT / "llama-cpp"]
 MODELS_DIR = ROOT / "models"
 ASSETS_DIR = ROOT / "assets"
 TTS_MODEL = MODELS_DIR / "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
@@ -61,7 +108,7 @@ def list_voice_choices():
     return out
 
 
-CONFIG_FILE = ROOT / "opendub-config.json"
+CONFIG_FILE = Path(os.environ.get("OPENDUB_CONFIG") or (ROOT / "opendub-config.json"))
 TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
 
@@ -76,6 +123,52 @@ LLAMA_BUILDS = {
 def llama_zip_url(build: str) -> str:
     return (f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE_TAG}/"
             f"llama-{LLAMA_RELEASE_TAG}-bin-win-{build}-x64.zip")
+
+
+# Linux release assets: (llama asset suffix, description). CUDA builds also need the matching
+# cudart tarball (the binary's minor CUDA version must match the runtime it loads).
+LLAMA_LINUX_BUILDS = {
+    "cuda-13.5": ("ubuntu-cuda-13.5-x64", "NVIDIA (compute ≥ 7.5), ~227 MB + cudart ~424 MB"),
+    "cuda-12.4": ("ubuntu-cuda-12.8-x64", "older NVIDIA (compute < 7.5), ~233 MB + cudart ~567 MB"),
+    "vulkan":    ("ubuntu-vulkan-x64", "any GPU (AMD / Intel / old NVIDIA), ~28 MB"),
+}
+
+
+def llama_linux_urls(build: str):
+    """[(url, subdir|None)] — llama.cpp tarball (+ matching cudart for CUDA builds)."""
+    suffix, _desc = LLAMA_LINUX_BUILDS.get(build, LLAMA_LINUX_BUILDS["cuda-13.5"])
+    tag = LLAMA_RELEASE_TAG
+    base = f"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/"
+    out = [(base + f"llama-{tag}-bin-{suffix}.tar.gz", None)]
+    if suffix.startswith("ubuntu-cuda-"):
+        out.append((base + f"cudart-llama-{tag}-bin-{suffix}.tar.gz", "cudart"))
+    return out
+
+
+def _extract_tar_strip(tgz: Path, dest: Path):
+    """Extract a .tar.gz while stripping the single top-level directory; chmod executables."""
+    import tarfile
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tgz, "r:gz") as tf:
+        for m in tf.getmembers():
+            if not m.isfile():
+                continue
+            parts = Path(m.name).parts
+            if len(parts) < 2:
+                continue
+            out = dest / Path(*parts[1:])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(m)
+            if src is None:
+                continue
+            with open(out, "wb") as f:
+                f.write(src.read())
+    for f in dest.iterdir():
+        if f.is_file() and ".so" not in f.name and f.name not in ("LICENSE", "README.md"):
+            try:
+                f.chmod(0o755)
+            except Exception:
+                pass
 
 
 def detect_llama_build() -> str:
@@ -132,17 +225,36 @@ def detect_hardware():
             ram = int(m.ullTotalPhys // (1024 * 1024))
     except Exception:
         pass
+    if ram is None:
+        try:
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith("MemTotal:"):
+                    ram = int(line.split()[1]) // 1024
+                    break
+        except Exception:
+            pass
     return vram, ram
 
 
 def find_llama_dir():
     for d in LLAMA_DIRS:
-        if (d / "llama-server.exe").is_file():
+        if (d / LLAMA_BIN).is_file():
             return d
     return None
 
-TTS_PORT = 8081
-TTS_URL = f"http://127.0.0.1:{TTS_PORT}"
+
+def _tts_bind_host() -> str:
+    if IS_WIN:
+        return "127.0.0.1"
+    # WSL mirrored networking: bind all interfaces, clients use the WSL interface IP.
+    # Native Linux (or OPENDUB_TTS_HOST override): loopback is fine.
+    return "0.0.0.0" if (IS_WSL or os.environ.get("OPENDUB_TTS_HOST")) else "127.0.0.1"
+
+
+TTS_PORT = int(os.environ.get("OPENDUB_TTS_PORT") or 8081)
+TTS_HOST = os.environ.get("OPENDUB_TTS_HOST") or (_wsl_ip() if (IS_LINUX and IS_WSL) else "127.0.0.1")
+TTS_BIND_HOST = _tts_bind_host()
+TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
 DEFAULTS = {
     "voice_mode": "default",   # "default" (Qwen3-TTS native voice) | "clone"
@@ -210,7 +322,7 @@ def components_status(model: str) -> dict:
 
 
 COMPONENT_NAMES = {
-    "llama": "llama.cpp runtime (llama-server.exe — auto: CUDA 13.5 / 12.4 / Vulkan)",
+    "llama": f"llama.cpp runtime ({LLAMA_BIN} — auto: CUDA 13.5 / 12.4 / Vulkan)",
     "tts_model": "Qwen3-TTS-12Hz-1.7B-Base Q8_0 backbone (1.72 GB)",
     "tts_mmproj": "Qwen3-TTS mmproj Q8_0 (0.42 GB)",
     "voice_ref": "default voice reference clip (bundled assets)",
@@ -246,23 +358,41 @@ def setup_missing(model: str, log) -> bool:
     """Download everything the app needs that is missing. Returns True when all present."""
     MODELS_DIR.mkdir(exist_ok=True)
     if find_llama_dir() is None:
-        import zipfile
         build = detect_llama_build()
-        log(f"setup: detected llama.cpp build: {build} — {LLAMA_BUILDS.get(build, '')}")
-        zip_path = TMP / f"llama-{LLAMA_RELEASE_TAG}-win-{build}-x64.zip"
-        try:
-            _download_file(llama_zip_url(build), zip_path, log, "llama.cpp")
-            log("setup: extracting llama.cpp…")
-            target = ROOT / "llama-cpp"
-            target.mkdir(exist_ok=True)
-            with zipfile.ZipFile(zip_path) as z:
-                z.extractall(target)
+        if IS_WIN:
+            import zipfile
+            log(f"setup: detected llama.cpp build: {build} — {LLAMA_BUILDS.get(build, '')}")
+            zip_path = TMP / f"llama-{LLAMA_RELEASE_TAG}-win-{build}-x64.zip"
             try:
-                zip_path.unlink()
-            except Exception:
-                pass
-        except Exception as e:
-            log(f"setup: llama.cpp download failed: {e}")
+                _download_file(llama_zip_url(build), zip_path, log, "llama.cpp")
+                log("setup: extracting llama.cpp…")
+                target = ROOT / "llama-cpp"
+                target.mkdir(exist_ok=True)
+                with zipfile.ZipFile(zip_path) as z:
+                    z.extractall(target)
+                try:
+                    zip_path.unlink()
+                except Exception:
+                    pass
+            except Exception as e:
+                log(f"setup: llama.cpp download failed: {e}")
+        else:
+            suffix, desc = LLAMA_LINUX_BUILDS.get(build, LLAMA_LINUX_BUILDS["cuda-13.5"])
+            log(f"setup: detected llama.cpp build: {build} — {desc}")
+            target = ROOT / "llama-cpp-linux"
+            for url, sub in llama_linux_urls(build):
+                comp = url.rsplit("/", 1)[-1]
+                tgz = TMP / comp
+                try:
+                    _download_file(url, tgz, log, comp)
+                    log(f"setup: extracting {comp}…")
+                    _extract_tar_strip(tgz, target / sub if sub else target)
+                    try:
+                        tgz.unlink()
+                    except Exception:
+                        pass
+                except Exception as e:
+                    log(f"setup: {comp} download failed: {e}")
     for key, path in TTS_FILES.items():
         if not _file_ok(path, EXPECTED_SIZES.get(path.name)):
             log(f"setup: downloading {path.name} (~{EXPECTED_SIZES[path.name] / 1073741824:.2f} GB)…")
@@ -356,6 +486,31 @@ def attach_kill_on_close_job(proc):
         return None
 
 
+_LIBC = None
+if IS_LINUX:
+    try:
+        import ctypes as _ct
+        _LIBC = _ct.CDLL("libc.so.6")
+    except Exception:
+        _LIBC = None
+
+
+def _linux_pdeathsig():
+    """preexec_fn: the child gets SIGTERM when its parent thread dies. PR_SET_PDEATHSIG is
+    per-thread on Linux, so only use it when spawning from the main thread (a worker thread
+    exits right after starting the server and would take the child with it)."""
+    if _LIBC is None or threading.current_thread() is not threading.main_thread():
+        return None
+
+    def _set():
+        try:
+            _LIBC.prctl(1, 15)   # PR_SET_PDEATHSIG, SIGTERM
+        except Exception:
+            pass
+
+    return _set
+
+
 class TTSServer:
     """Starts llama-server (Qwen3-TTS) on demand; only kills what it started."""
 
@@ -369,17 +524,36 @@ class TTSServer:
         if not (self.proc and self.proc.poll() is None):
             ldir = find_llama_dir()
             if ldir is None:
-                log("llama-server.exe not found — use 'Setup / Models…' to download the runtime")
+                log(f"{LLAMA_BIN} not found — use 'Setup / Models…' to download the runtime")
                 return False
+            exe = ldir / LLAMA_BIN
             log("starting TTS server (llama-server · Qwen3-TTS 1.7B)…")
-            self.proc = subprocess.Popen(
-                [str(ldir / "llama-server.exe"), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
-                 "-ngl", "99", "-c", "4096", "-np", "1", "--host", "127.0.0.1", "--port", str(TTS_PORT)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            try:
-                self._job = attach_kill_on_close_job(self.proc)
-            except Exception:
+            args = [str(exe), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
+                    "-ngl", "99", "-c", "4096", "-np", "1", "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
+            if IS_WIN:
+                self.proc = subprocess.Popen(
+                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                try:
+                    self._job = attach_kill_on_close_job(self.proc)
+                except Exception:
+                    self._job = None
+            else:
+                env = os.environ.copy()
+                libdirs = [str(ldir)]
+                if (ldir / "cudart").is_dir():
+                    libdirs.append(str(ldir / "cudart"))
+                if env.get("LD_LIBRARY_PATH"):
+                    libdirs.append(env["LD_LIBRARY_PATH"])
+                env["LD_LIBRARY_PATH"] = ":".join(libdirs)
+                try:
+                    if not os.access(exe, os.X_OK):
+                        exe.chmod(0o755)
+                except Exception:
+                    pass
+                self.proc = subprocess.Popen(
+                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    env=env, preexec_fn=_linux_pdeathsig())
                 self._job = None
         for _ in range(140):
             if tts_healthy():
@@ -405,19 +579,42 @@ class TTSServer:
                 killed = True
             except Exception:
                 pass
-        try:
-            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=5).stdout
-            for line in out.splitlines():
-                parts = line.split()
-                if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{TTS_PORT}"):
-                    pid = parts[4]
-                    tl = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                                        capture_output=True, text=True, timeout=5).stdout.lower()
-                    if "llama-server" in tl:
-                        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=5)
-                        killed = True
-        except Exception:
-            pass
+        if IS_WIN:
+            try:
+                out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=5).stdout
+                for line in out.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{TTS_PORT}"):
+                        pid = parts[4]
+                        tl = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                                            capture_output=True, text=True, timeout=5).stdout.lower()
+                        if "llama-server" in tl:
+                            subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=5)
+                            killed = True
+            except Exception:
+                pass
+        else:
+            try:
+                out = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True, timeout=5).stdout
+                for line in out.splitlines():
+                    if f":{TTS_PORT} " not in line:
+                        continue
+                    m = re.search(r"pid=(\d+)", line)
+                    if not m:
+                        continue
+                    pid = int(m.group(1))
+                    try:
+                        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore")
+                    except Exception:
+                        continue
+                    if "llama-server" in cmd:
+                        try:
+                            os.kill(pid, 15)
+                            killed = True
+                        except Exception:
+                            pass
+            except Exception:
+                pass
         for _ in range(20):
             if not tts_healthy(0.5):
                 break
@@ -446,6 +643,98 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
     return x
 
 
+class _VadChunker:
+    """20 ms-block voice-activity chunker with an adaptive threshold.
+
+    The effective threshold is max(floor, 0.22 * recent speech level); the level envelope
+    attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
+    register while loud sources don't trigger on their background."""
+
+    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None):
+        self.threshold = float(threshold)
+        self.silence = float(silence)
+        self.maxseg = float(maxseg)
+        self.minseg = float(minseg)
+        self.on_rms = on_rms
+        self.emit = emit
+        self.log = log
+        self.reset()
+
+    def reset(self):
+        self.speech = []
+        self.pre = []
+        self.silent_blocks = 0
+        self.run = 0
+        self.in_speech = False
+        self.lvl = 0.0
+
+    def push(self, x16):
+        rms = float(np.sqrt(np.mean(x16 ** 2)))
+        lvl = self.lvl
+        lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
+        self.lvl = lvl
+        thr = max(self.threshold, lvl * 0.22)
+        if self.on_rms:
+            self.on_rms(min(1.0, rms / 0.25))
+        if not self.in_speech:
+            self.pre.append(x16)
+            if len(self.pre) > 10:
+                self.pre.pop(0)
+            if rms > thr:
+                self.run += 1
+                if self.run >= 3:
+                    self.in_speech = True
+                    self.speech = list(self.pre)
+                    self.silent_blocks = 0
+            else:
+                self.run = 0
+        else:
+            self.speech.append(x16)
+            self.silent_blocks = self.silent_blocks + 1 if rms < thr else 0
+            dur = sum(len(s) for s in self.speech) / 16000.0
+            if self.silent_blocks * 0.02 >= self.silence or dur >= self.maxseg:
+                seg = np.concatenate(self.speech).astype(np.float32)
+                self.speech, self.in_speech, self.silent_blocks, self.run, self.pre = [], False, 0, 0, []
+                if dur >= self.minseg:
+                    self.emit(seg)
+                    if self.log:
+                        self.log(f"chunk {dur:.1f}s")
+
+
+def _preload_cuda_libs() -> int:
+    """Linux: CTranslate2 dlopens libcublas/libcudnn by soname; preload the pip nvidia wheels
+    with RTLD_GLOBAL so GPU whisper works without a system CUDA toolkit / LD_LIBRARY_PATH."""
+    if IS_WIN:
+        return 0
+    try:
+        import ctypes
+        import site
+        patterns = [
+            "cudnn/lib/libcudnn_ops.so*", "cudnn/lib/libcudnn_cnn.so*", "cudnn/lib/libcudnn_adv.so*",
+            "cudnn/lib/libcudnn_graph.so*", "cudnn/lib/libcudnn_engines_runtime_compiled.so*",
+            "cudnn/lib/libcudnn_engines_precompiled.so*", "cudnn/lib/libcudnn_heuristic.so*",
+            "cudnn/lib/libcudnn.so*", "cublas/lib/libcublasLt.so*", "cublas/lib/libcublas.so*",
+            "cuda_nvrtc/lib/libnvrtc-builtins.so*", "cuda_nvrtc/lib/libnvrtc.so*",
+        ]
+        dirs = []
+        for sp in list(site.getsitepackages()) + [site.getusersitepackages()]:
+            p = Path(sp) / "nvidia"
+            if p.is_dir() and p not in dirs:
+                dirs.append(p)
+        loaded = 0
+        for nb in dirs:
+            for pat in patterns:
+                for f in sorted(nb.glob(pat)):
+                    try:
+                        ctypes.CDLL(str(f), mode=ctypes.RTLD_GLOBAL)
+                        loaded += 1
+                    except Exception:
+                        pass
+        return loaded
+    except Exception:
+        return 0
+
+
 class DubEngine:
     """capture loopback -> VAD chunks -> whisper translate -> /tts -> playback"""
 
@@ -462,9 +751,13 @@ class DubEngine:
         self.out_sr = 48000
 
     def start(self):
-        self._pa = pa.PyAudio()
-        if (self.cfg.get("capture_mode") or "loopback") == "app":
-            self._switch_default_to_sink()
+        self._app_sink_state = None
+        if IS_WIN:
+            self._pa = pa.PyAudio()
+            if (self.cfg.get("capture_mode") or "loopback") == "app":
+                self._switch_default_to_sink()
+        elif (self.cfg.get("capture_mode") or "loopback") == "app":
+            self._linux_prepare_app_sink()
         self._threads = []
         for fn in (self._worker, self._player, self._capture):
             t = threading.Thread(target=fn, daemon=True)
@@ -481,13 +774,16 @@ class DubEngine:
         st = getattr(self, "_sink_thread", None)
         if st is not None:
             st.join(timeout=1.0)
-        self._restore_default_device()
-        if getattr(self, "_pa", None) is not None:
-            try:
-                self._pa.terminate()
-            except Exception:
-                pass
-            self._pa = None
+        if IS_WIN:
+            self._restore_default_device()
+            if getattr(self, "_pa", None) is not None:
+                try:
+                    self._pa.terminate()
+                except Exception:
+                    pass
+                self._pa = None
+        else:
+            self._linux_restore_app_sink()
 
     def _switch_default_to_sink(self):
         try:
@@ -567,6 +863,7 @@ class DubEngine:
     def _worker(self):
         cfg = self.cfg
         try:
+            _preload_cuda_libs()
             from faster_whisper import WhisperModel
             t0 = time.time()
             try:
@@ -655,6 +952,9 @@ class DubEngine:
 
     # ---- playback ----
     def _player(self):
+        if not IS_WIN:
+            self._player_linux()
+            return
         p = self._pa
         try:
             wasapi = p.get_host_api_info_by_type(pa.paWASAPI)["index"]
@@ -698,12 +998,72 @@ class DubEngine:
         except Exception as e:
             self.log(f"playback error: {e}")
 
+    def _player_linux(self):
+        import pulse
+        try:
+            self.out_sr = 48000
+            sinks = pulse.list_sinks()
+            want = (self.cfg.get("output") or "").strip()
+            s = None
+            if want:
+                s = next((x for x in sinks if want in (x["description"], x["name"])), None)
+            if s is None:
+                ds = pulse.default_sink()
+                s = next((x for x in sinks if x["name"] == ds), sinks[0] if sinks else None)
+            if s is None:
+                raise RuntimeError("no output device found")
+            self.out_sink = s["name"]
+            self.log(f"playback: {s['description']} ({self.out_sr} Hz)")
+            proc = pulse.start_playback(s["name"], self.out_sr, 1, name="OpenDub dub")
+            while not self.stop_ev.is_set():
+                try:
+                    au = self.audio_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if au is None:
+                    break
+                self.playing.set()
+                try:
+                    pcm = (np.clip(au, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                    proc.stdin.write(pcm)
+                    proc.stdin.flush()
+                    t_end = time.time() + len(au) / float(self.out_sr) + 0.05
+                    while time.time() < t_end and not self.stop_ev.is_set():
+                        time.sleep(0.01)
+                except Exception as e:
+                    self.log(f"playback error: {e}")
+                    break
+                finally:
+                    self.playing.clear()
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        except Exception as e:
+            self.log(f"playback error: {e}")
+
     # ---- capture + VAD ----
     def _capture(self):
-        if (self.cfg.get("capture_mode") or "loopback") == "app":
-            self._capture_app()
+        mode = (self.cfg.get("capture_mode") or "loopback")
+        if IS_WIN:
+            if mode == "app":
+                self._capture_app()
+            else:
+                self._capture_loopback()
+        elif mode == "app":
+            self._capture_pulse_app()
         else:
-            self._capture_loopback()
+            self._capture_pulse_loopback()
+
+    def _chunker(self):
+        cfg = self.cfg
+        return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
+                           float(cfg.get("minseg", 0.8)), self.on_rms,
+                           emit=lambda seg: self.chunks_q.put(seg), log=self.log)
 
     def _capture_loopback(self):
         cfg = self.cfg
@@ -718,55 +1078,20 @@ class DubEngine:
                         break
             if lb is None:
                 lb = p.get_default_wasapi_loopback()
-            in_sr, in_ch = int(lb["defaultSampleRate"]), lb["maxInputChannels"]
+            in_sr, in_ch = int(lb["defaultSampleRate"]), int(lb["maxInputChannels"])
             self.log(f"capturing: {lb['name']} ({in_sr} Hz x{in_ch})")
             stream = p.open(format=pa.paFloat32, channels=in_ch, rate=in_sr, input=True,
                             input_device_index=lb["index"], frames_per_buffer=960)
             block = int(in_sr * 0.02)
-            speech, pre = [], []
-            silent_blocks = 0
-            run = 0
-            in_speech = False
-            lvl = 0.0          # adaptive VAD speech-level envelope
-            threshold = float(cfg["threshold"])
-            silence = float(cfg["silence"])
-            maxseg = float(cfg["maxseg"])
-            minseg = float(cfg.get("minseg", 0.8))
+            chunker = self._chunker()
             while not self.stop_ev.is_set():
                 raw = stream.read(block, exception_on_overflow=False)
                 x = np.frombuffer(raw, dtype=np.float32).reshape(-1, in_ch).mean(axis=1)
                 x16 = resample_poly(x, 16000, in_sr).astype(np.float32) if in_sr != 16000 else x
                 if self.playing.is_set():
-                    speech, pre, in_speech, silent_blocks, run = [], [], False, 0, 0
+                    chunker.reset()      # don't capture our own dub (system-loopback mode)
                     continue
-                rms = float(np.sqrt(np.mean(x16 ** 2)))
-                # adaptive VAD: threshold follows recent speech peaks (quiet/gentle voices still register)
-                lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
-                thr = max(threshold, lvl * 0.22)
-                if self.on_rms:
-                    self.on_rms(min(1.0, rms / 0.25))
-                if not in_speech:
-                    pre.append(x16)
-                    if len(pre) > 10:
-                        pre.pop(0)
-                    if rms > thr:
-                        run += 1
-                        if run >= 3:
-                            in_speech = True
-                            speech = list(pre)
-                            silent_blocks = 0
-                    else:
-                        run = 0
-                else:
-                    speech.append(x16)
-                    silent_blocks = silent_blocks + 1 if rms < thr else 0
-                    dur = sum(len(s) for s in speech) / 16000
-                    if silent_blocks * 0.02 >= silence or dur >= maxseg:
-                        seg = np.concatenate(speech).astype(np.float32)
-                        speech, in_speech, silent_blocks, run, pre = [], False, 0, 0, []
-                        if dur >= minseg:
-                            self.chunks_q.put(seg)
-                            self.log(f"chunk {dur:.1f}s")
+                chunker.push(x16)
             stream.stop_stream()
             stream.close()
         except Exception as e:
@@ -786,15 +1111,7 @@ class DubEngine:
             return
         self.log(f"capturing app pid {pid} (process loopback, 16 kHz mono)")
         try:
-            threshold = float(cfg["threshold"])
-            silence = float(cfg["silence"])
-            maxseg = float(cfg["maxseg"])
-            minseg = float(cfg.get("minseg", 0.8))
-            speech, pre = [], []
-            silent_blocks = 0
-            run = 0
-            in_speech = False
-            lvl = 0.0          # adaptive VAD speech-level envelope
+            chunker = self._chunker()
             pending = np.zeros(0, dtype=np.float32)
             while not self.stop_ev.is_set():
                 a = cap.read()
@@ -808,35 +1125,7 @@ class DubEngine:
                 blocks = pending[:n]
                 pending = pending[n:]
                 for i in range(0, n, 320):
-                    x16 = blocks[i:i + 320]
-                    rms = float(np.sqrt(np.mean(x16 ** 2)))
-                    # adaptive VAD: threshold follows recent speech peaks (quiet/gentle voices still register)
-                    lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
-                    thr = max(threshold, lvl * 0.22)
-                    if self.on_rms:
-                        self.on_rms(min(1.0, rms / 0.25))
-                    if not in_speech:
-                        pre.append(x16)
-                        if len(pre) > 10:
-                            pre.pop(0)
-                        if rms > thr:
-                            run += 1
-                            if run >= 3:
-                                in_speech = True
-                                speech = list(pre)
-                                silent_blocks = 0
-                        else:
-                            run = 0
-                    else:
-                        speech.append(x16)
-                        silent_blocks = silent_blocks + 1 if rms < thr else 0
-                        dur = sum(len(s) for s in speech) / 16000
-                        if silent_blocks * 0.02 >= silence or dur >= maxseg:
-                            seg = np.concatenate(speech).astype(np.float32)
-                            speech, in_speech, silent_blocks, run, pre = [], False, 0, 0, []
-                            if dur >= minseg:
-                                self.chunks_q.put(seg)
-                                self.log(f"chunk {dur:.1f}s")
+                    chunker.push(blocks[i:i + 320])
             cap.stop()
         except Exception as e:
             self.log(f"app capture error: {e}")
@@ -845,14 +1134,171 @@ class DubEngine:
             except Exception:
                 pass
 
+    # ---- Linux (PulseAudio / PipeWire-pulse): capture from monitor sources via parec ----
+    def _pulse_read_loop(self, device, label, ignore_playback=False):
+        import pulse
+        proc = pulse.start_capture(device, 16000, 1, name="OpenDub capture")
+        self.log(f"capturing: {label} ({device}, 16 kHz mono)")
+        chunker = self._chunker()
+        pending = b""
+        fd = proc.stdout.fileno() if proc.stdout else -1
+        try:
+            while not self.stop_ev.is_set():
+                try:
+                    data = os.read(fd, 2560)      # up to 80 ms of s16le mono @ 16 kHz
+                except Exception:
+                    break
+                if not data:
+                    break
+                pending += data
+                n = (len(pending) // 640) * 640   # 640 bytes = 20 ms block (320 samples)
+                if n == 0:
+                    continue
+                blocks = pending[:n]
+                pending = pending[n:]
+                x = np.frombuffer(blocks, dtype=np.int16).astype(np.float32) / 32768.0
+                for i in range(0, len(x), 320):
+                    if ignore_playback and self.playing.is_set():
+                        chunker.reset()      # system-loopback: skip our own dub
+                        continue
+                    chunker.push(x[i:i + 320])
+        except Exception as e:
+            self.log(f"capture error: {e}")
+        finally:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _capture_pulse_loopback(self):
+        import pulse
+        try:
+            want = (self.cfg.get("capture") or "").strip()
+            sinks = pulse.list_sinks()
+            device = label = ""
+            if want:
+                for s in sinks:
+                    if want in (f"{s['description']} [Monitor]", s["monitor"], s["description"]):
+                        device, label = s["monitor"], f"{s['description']} [Monitor]"
+                        break
+            if not device:
+                ds = pulse.default_sink()
+                s = next((x for x in sinks if x["name"] == ds), sinks[0] if sinks else None)
+                if s is None:
+                    self.log("capture error: no PulseAudio output device found")
+                    return
+                device, label = s["monitor"], f"{s['description']} [Monitor]"
+            self._pulse_read_loop(device, label, ignore_playback=True)
+        except Exception as e:
+            self.log(f"capture error: {e}")
+
+    def _capture_pulse_app(self):
+        # App mode: the tracking thread moves the app's streams into the silent null sink;
+        # capture that sink's monitor (the muted original mix).
+        import pulse
+        try:
+            sink = (self._app_sink_state or {}).get("sink") or pulse.APP_SINK
+            self._pulse_read_loop(sink + ".monitor", f"muted app mix ({sink})")
+        except Exception as e:
+            self.log(f"capture error: {e}")
+
+    # ---- Linux app mode: move the target app's audio streams to a silent null sink ----
+    def _linux_prepare_app_sink(self):
+        import pulse
+        pid = int(self.cfg.get("app_pid") or 0)
+        state = {"sink": pulse.APP_SINK, "module": None, "moved": {}, "pid": pid}
+        self._app_sink_state = state
+        try:
+            if not pulse.available():
+                self.log("app mode: PulseAudio tools (pactl/pacat/parec) not found")
+                return
+            sinks = pulse.list_sinks()
+            if not any(s["name"] == pulse.APP_SINK for s in sinks):
+                try:
+                    state["module"] = pulse.load_null_sink(pulse.APP_SINK)
+                except Exception as e:
+                    self.log(f"app mode: could not create silent sink: {e}")
+            self.log(f"app mode: silent sink '{pulse.APP_SINK}' ready for pid {pid}")
+            self._sink_thread = threading.Thread(target=self._linux_sink_tracker, daemon=True)
+            self._sink_thread.start()
+        except Exception as e:
+            self.log(f"app mode setup failed: {e}")
+
+    def _linux_sink_tracker(self):
+        """Keep the target pid's sink-inputs on the silent sink (also latches streams that start later)."""
+        import pulse
+        state = self._app_sink_state or {}
+        pid = state.get("pid") or 0
+        while not self.stop_ev.is_set():
+            try:
+                ins = pulse.list_sink_inputs()
+                sinks = pulse.list_sinks()
+                live = {i["index"] for i in ins}
+                for idx in list(state["moved"]):
+                    if idx not in live:
+                        state["moved"].pop(idx, None)
+                app_sink_index = next((s["index"] for s in sinks if s["name"] == pulse.APP_SINK), None)
+                if app_sink_index is None:
+                    try:
+                        state["module"] = pulse.load_null_sink(pulse.APP_SINK)
+                    except Exception:
+                        pass
+                for i in ins:
+                    idx = i["index"]
+                    if i["pid"] != pid or idx in state["moved"]:
+                        continue
+                    if i["sink"] == app_sink_index:
+                        state["moved"][idx] = None
+                        continue
+                    orig = next((s["name"] for s in sinks if s["index"] == i["sink"]), None)
+                    if pulse.move_sink_input(idx, pulse.APP_SINK):
+                        state["moved"][idx] = orig
+                        self.log(f"app mode: muted '{i['name']}' (pid {pid}) → silent sink '{pulse.APP_SINK}'")
+            except Exception:
+                pass
+            self.stop_ev.wait(0.4)
+
+    def _linux_restore_app_sink(self):
+        state = getattr(self, "_app_sink_state", None) or {}
+        try:
+            import pulse
+            if not pulse.available():
+                return
+            restored = 0
+            for idx, orig in list(state.get("moved", {}).items()):
+                if orig and pulse.move_sink_input(idx, orig):
+                    restored += 1
+            if state.get("module"):
+                pulse.unload_module(state["module"])
+            if restored:
+                self.log(f"app mode: original audio restored for {restored} stream(s)")
+        except Exception:
+            pass
+
 
 # ============================== GUI ==============================
 
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+except Exception as _tke:   # e.g. Linux without python3-tk — headless engine use still works
+    tk = ttk = filedialog = messagebox = None
+    _TK_ERR = _tke
+else:
+    _TK_ERR = None
+
+UI_FAMILY = "Segoe UI" if IS_WIN else "DejaVu Sans"
+MONO_FAMILY = "Consolas" if IS_WIN else "DejaVu Sans Mono"
 
 
-class OpenDubApp(tk.Tk):
+if tk is None:
+    class _TkStub:      # allows importing/using the engine headlessly (no tkinter installed)
+        pass
+else:
+    _TkStub = tk.Tk
+
+
+class OpenDubApp(_TkStub):
     def __init__(self):
         super().__init__()
         self.withdraw()
@@ -905,14 +1351,14 @@ class OpenDubApp(tk.Tk):
         st.configure(".", background=P["bg"], foreground=P["fg"], fieldbackground=P["field"],
                      bordercolor=P["bord"], lightcolor=P["bg"], darkcolor=P["bg"],
                      troughcolor=P["trough"], selectbackground=P["sel"], selectforeground=P["sel_fg"],
-                     insertcolor=P["fg"], font=("Segoe UI", 9))
+                     insertcolor=P["fg"], font=(UI_FAMILY, 9))
         st.configure("TFrame", background=P["bg"])
         st.configure("TLabelframe", background=P["bg"], bordercolor=P["bord"])
-        st.configure("TLabelframe.Label", background=P["bg"], foreground=P["head"], font=("Segoe UI", 9, "bold"))
+        st.configure("TLabelframe.Label", background=P["bg"], foreground=P["head"], font=(UI_FAMILY, 9, "bold"))
         st.configure("TLabel", background=P["bg"], foreground=P["fg"])
-        st.configure("Title.TLabel", background=P["bg"], foreground=P["head"], font=("Segoe UI", 18, "bold"))
-        st.configure("Sub.TLabel", background=P["bg"], foreground=P["dim"], font=("Segoe UI", 10))
-        st.configure("Hint.TLabel", background=P["bg"], foreground=P["dim"], font=("Segoe UI", 8))
+        st.configure("Title.TLabel", background=P["bg"], foreground=P["head"], font=(UI_FAMILY, 18, "bold"))
+        st.configure("Sub.TLabel", background=P["bg"], foreground=P["dim"], font=(UI_FAMILY, 10))
+        st.configure("Hint.TLabel", background=P["bg"], foreground=P["dim"], font=(UI_FAMILY, 8))
         st.configure("TRadiobutton", background=P["bg"], foreground=P["fg"])
         st.configure("TCheckbutton", background=P["bg"], foreground=P["fg"])
         st.map("TRadiobutton", background=[("active", P["bg"])])
@@ -920,12 +1366,12 @@ class OpenDubApp(tk.Tk):
         st.configure("TButton", background=P["btn"], foreground=P["fg"], bordercolor=P["bord"], padding=(8, 4))
         st.map("TButton", background=[("active", P["btn_act"]), ("pressed", P["trough"])])
         st.configure("Accent.TButton", background=P["accent"], foreground="#ffffff", bordercolor=P["accent"],
-                     padding=(14, 7), font=("Segoe UI", 10, "bold"))
+                     padding=(14, 7), font=(UI_FAMILY, 10, "bold"))
         st.map("Accent.TButton", background=[("active", P["accent_act"]), ("pressed", P["accent_press"])],
                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
         st.configure("TBar.TFrame", background=P["bg"])
         st.configure("TBar.TButton", background=P["bg"], foreground=P["fg"], bordercolor=P["bg"],
-                     padding=(8, 3), font=("Segoe UI", 10))
+                     padding=(8, 3), font=(UI_FAMILY, 10))
         st.map("TBar.TButton", background=[("active", P["btn_act"])])
         st.configure("TEntry", fieldbackground=P["field"], foreground=P["fg"], insertcolor=P["fg"])
         st.map("TEntry", fieldbackground=[("readonly", P["field"])])
@@ -956,9 +1402,9 @@ class OpenDubApp(tk.Tk):
         top.configure(bg=P["bg"])
         fr = tk.Frame(top, bg=P["bg"], highlightbackground=P["bord"], highlightthickness=1)
         fr.pack(fill="both", expand=True)
-        tk.Label(fr, text=title, bg=P["bg"], fg=P["fg"], font=("Segoe UI", 10, "bold"),
+        tk.Label(fr, text=title, bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 10, "bold"),
                  anchor="w").pack(fill="x", padx=14, pady=(12, 2))
-        tk.Label(fr, text=message, bg=P["bg"], fg=P["fg"], font=("Segoe UI", 9),
+        tk.Label(fr, text=message, bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 9),
                  justify="left", anchor="w", wraplength=540).pack(fill="both", expand=True, padx=14, pady=(4, 12))
         btns = tk.Frame(fr, bg=P["bg"])
         btns.pack(fill="x", padx=14, pady=(0, 12))
@@ -1013,9 +1459,9 @@ class OpenDubApp(tk.Tk):
         cv = tk.Canvas(sp, width=W, height=H, bg="#14161c", highlightthickness=1,
                        highlightbackground="#2c3a55")
         cv.pack()
-        cv.create_text(W // 2, 104, text="OpenDub", fill="#7cc0ff", font=("Segoe UI", 34, "bold"))
-        cv.create_text(W // 2, 150, text="Realtime Local Translation & Dubbing", fill="#9aa4b8", font=("Segoe UI", 12))
-        cv.create_text(W // 2, 240, text="loading…", fill="#5c6478", font=("Segoe UI", 9))
+        cv.create_text(W // 2, 104, text="OpenDub", fill="#7cc0ff", font=(UI_FAMILY, 34, "bold"))
+        cv.create_text(W // 2, 150, text="Realtime Local Translation & Dubbing", fill="#9aa4b8", font=(UI_FAMILY, 12))
+        cv.create_text(W // 2, 240, text="loading…", fill="#5c6478", font=(UI_FAMILY, 9))
         n, bw, gap = 21, 8, 4
         x0 = (W - (n * bw + (n - 1) * gap)) // 2
         bars = [cv.create_rectangle(x0 + i * (bw + gap), 198, x0 + i * (bw + gap) + bw, 198,
@@ -1053,6 +1499,8 @@ class OpenDubApp(tk.Tk):
             pass
 
     def _fix_taskbar(self):
+        if not IS_WIN:
+            return
         try:
             import ctypes
             GWL_EXSTYLE = -20
@@ -1082,6 +1530,12 @@ class OpenDubApp(tk.Tk):
         self.geometry(f"+{e.x_root - self._ds[0]}+{e.y_root - self._ds[1]}")
 
     def _win_min(self):
+        if not IS_WIN:
+            try:
+                self.iconify()
+            except Exception:
+                pass
+            return
         try:
             import ctypes
             hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
@@ -1096,12 +1550,16 @@ class OpenDubApp(tk.Tk):
                 self._maximized = False
                 return
             self._normal_geom = self.geometry()
-            import ctypes
-            from ctypes import wintypes
-            rect = wintypes.RECT()
-            ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
-            w, h = rect.right - rect.left, rect.bottom - rect.top
-            self.geometry(f"{w}x{h}+{rect.left}+{rect.top}")
+            if IS_WIN:
+                import ctypes
+                from ctypes import wintypes
+                rect = wintypes.RECT()
+                ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
+                w, h = rect.right - rect.left, rect.bottom - rect.top
+                self.geometry(f"{w}x{h}+{rect.left}+{rect.top}")
+            else:
+                w, h = self.winfo_screenwidth(), self.winfo_screenheight()
+                self.geometry(f"{w}x{h}+0+0")
             self._maximized = True
         except Exception:
             pass
@@ -1241,7 +1699,8 @@ class OpenDubApp(tk.Tk):
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, state="readonly", width=56)
         self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
         ttk.Button(a, text="Refresh", command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
-        ttk.Label(a, text="App mode: stream app output is moved to a silent sink (Voicemeeter Input) while dubbing — you hear only the English dub.",
+        sink_hint = "Voicemeeter Input" if IS_WIN else "a private OpenDub null sink"
+        ttk.Label(a, text=f"App mode: stream app output is moved to a silent sink ({sink_hint}) while dubbing — you hear only the English dub.",
                   style="Hint.TLabel").grid(row=4, column=0, columnspan=3, sticky="w", pady=(3, 0))
         a.columnconfigure(1, weight=1)
         self.app_map = {}
@@ -1285,12 +1744,12 @@ class OpenDubApp(tk.Tk):
 
         # log
         lg = ttk.Frame(frm)
-        self.grip = ttk.Label(frm, text="◢", style="Hint.TLabel", cursor="size_nw_se")
+        self.grip = ttk.Label(frm, text="◢", style="Hint.TLabel", cursor="size_nw_se" if IS_WIN else "sizing")
         self.grip.pack(side="bottom", anchor="e", pady=(2, 0))
         self.grip.bind("<ButtonPress-1>", self._resize_start)
         self.grip.bind("<B1-Motion>", self._resize_drag)
         lg.pack(fill="both", expand=True)
-        self.txt = tk.Text(lg, height=10, state="disabled", wrap="word", font=("Consolas", 9))
+        self.txt = tk.Text(lg, height=10, state="disabled", wrap="word", font=(MONO_FAMILY, 9))
         sb = ttk.Scrollbar(lg, command=self.txt.yview)
         self.txt.configure(yscrollcommand=sb.set)
         self.txt.pack(side="left", fill="both", expand=True)
@@ -1348,7 +1807,7 @@ class OpenDubApp(tk.Tk):
                         except Exception:
                             pass
                     elif val:
-                        self.lbl_server.config(text="● TTS server ready (:8081)", fg="#1a7f37")
+                        self.lbl_server.config(text=f"● TTS server ready (:{TTS_PORT})", fg="#1a7f37")
                         try:
                             self.btn_server.config(text="Stop TTS server")
                         except Exception:
@@ -1360,7 +1819,8 @@ class OpenDubApp(tk.Tk):
                         except Exception:
                             pass
                 elif kind == "devices":
-                    loops, outs, def_name = val
+                    loops, outs, def_name = val[:3]
+                    def_out = val[3] if len(val) > 3 else ""
                     self.cap_map = {n: i for i, n in loops}
                     self.out_map = {n: i for i, n in outs}
                     self.cb_cap["values"] = [n for _, n in loops]
@@ -1372,6 +1832,8 @@ class OpenDubApp(tk.Tk):
                         pref = self.cfg.get("output") or ""
                         if pref in self.out_map:
                             self.v_out.set(pref)
+                        elif def_out and def_out in self.out_map:
+                            self.v_out.set(def_out)
                         else:
                             self.v_out.set(next((n for _, n in outs if "Speakers" in n), outs[0][1]))
                 elif kind == "apps":
@@ -1401,6 +1863,26 @@ class OpenDubApp(tk.Tk):
         self._refresh_apps()
 
     def _refresh_apps(self):
+        if not IS_WIN:
+            def run_linux():
+                try:
+                    import pulse
+                    items, seen = [], set()
+                    for i in pulse.list_sink_inputs():
+                        pid = int(i.get("pid") or 0)
+                        name = i.get("name") or "app"
+                        key = (name, pid)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        items.append((name, pid, 0 if i.get("corked") else 1))
+                    items.sort(key=lambda t: (0 if t[2] == 1 else 1, t[0].lower()))
+                    self.ui_q.put(("apps", [(n, p) for n, p, _ in items]))
+                except Exception as e:
+                    self._ui_log(f"app scan failed: {e}")
+            threading.Thread(target=run_linux, daemon=True).start()
+            return
+
         def run():
             try:
                 import comtypes
@@ -1437,6 +1919,23 @@ class OpenDubApp(tk.Tk):
         threading.Thread(target=run, daemon=True).start()
 
     def _refresh_devices(self):
+        if not IS_WIN:
+            def run_linux():
+                try:
+                    import pulse
+                    sinks = pulse.list_sinks()
+                    ds = pulse.default_sink()
+                    loops = [(s["monitor"], f"{s['description']} [Monitor]") for s in sinks]
+                    outs = [(s["name"], s["description"]) for s in sinks]
+                    d = next((s for s in sinks if s["name"] == ds), sinks[0] if sinks else None)
+                    def_loop = f"{d['description']} [Monitor]" if d else ""
+                    def_out = d["description"] if d else ""
+                    self.ui_q.put(("devices", (loops, outs, def_loop, def_out)))
+                except Exception as e:
+                    self._ui_log(f"device scan failed: {e}")
+            threading.Thread(target=run_linux, daemon=True).start()
+            return
+
         def run():
             try:
                 p = pa.PyAudio()
@@ -1556,6 +2055,7 @@ class OpenDubApp(tk.Tk):
         ref_p = self.v_ref.get().strip()
         ref_t = self.v_reftext.get().strip()
         asset_p = self._voice_map.get(label)
+        out_sink = self.v_out.get().strip()
 
         def run():
             if not self._ensure_server():
@@ -1581,8 +2081,12 @@ class OpenDubApp(tk.Tk):
                     return
                 f = TMP / "preview.wav"
                 f.write_bytes(r.content)
-                import winsound
-                winsound.PlaySound(str(f), winsound.SND_FILENAME)
+                if IS_WIN:
+                    import winsound
+                    winsound.PlaySound(str(f), winsound.SND_FILENAME)
+                else:
+                    import pulse
+                    pulse.play_file(str(f), device=out_sink or None)
             except Exception as e:
                 self._ui_log(f"preview error: {e}")
 
@@ -1693,11 +2197,15 @@ def main():
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+    if tk is None:
+        print(f"OpenDub GUI needs tkinter ({_TK_ERR}); on Linux: sudo apt install python3-tk", file=sys.stderr)
+        return
     if _DEPS_ERR is not None:
         r = tk.Tk()
         r.withdraw()
         venv_dir = ROOT / ".venv"
-        venv_py = venv_dir / "Scripts" / "python.exe"
+        venv_py = venv_dir / ("Scripts/python.exe" if IS_WIN else "bin/python3")
+        launcher = "OpenDub.cmd" if IS_WIN else "./opendub.sh"
         use_venv = messagebox.askyesnocancel(
             "OpenDub — missing Python packages",
             f"Missing packages:\n{_DEPS_ERR}\n\n"
@@ -1716,7 +2224,7 @@ def main():
                     _venv.create(str(venv_dir), with_pip=True)
                 subprocess.run([str(venv_py), "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")],
                                check=False)
-                messagebox.showinfo("OpenDub", "Packages installed into .venv — OpenDub.cmd will use it automatically. Start OpenDub again.")
+                messagebox.showinfo("OpenDub", f"Packages installed into .venv — {launcher} will use it automatically. Start OpenDub again.")
             else:
                 subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")],
                                check=False)
@@ -1726,6 +2234,21 @@ def main():
         r.destroy()
         return
     app = OpenDubApp()
+    import atexit
+    atexit.register(lambda: app.server.stop(lambda s: None))
+    if not IS_WIN:
+        import signal as _signal
+
+        def _sig_term(signum, frame):
+            try:
+                app._on_close()
+            except Exception:
+                pass
+        for _sig in (_signal.SIGINT, _signal.SIGTERM):
+            try:
+                _signal.signal(_sig, _sig_term)
+            except Exception:
+                pass
     if "--selftest" in sys.argv:
         def _fin():
             try:

@@ -2,7 +2,10 @@ faster-whisper>=1.2.1
 av==13.1.0
 huggingface_hub
 numpy
-pyaudiowpatch>=0.2.12.9
-pycaw
 requests
 scipy
+pyaudiowpatch>=0.2.12.9; sys_platform == "win32"
+pycaw; sys_platform == "win32"
+nvidia-cublas-cu12; sys_platform == "linux"
+nvidia-cudnn-cu12; sys_platform == "linux"
+nvidia-cuda-nvrtc-cu12; sys_platform == "linux"

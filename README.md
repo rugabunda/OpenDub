@@ -2,53 +2,63 @@
 
 <p align="center"><img src="assets/splash.gif" width="560" alt="OpenDub splash screen"></p>
 
-**Free, local, real-time audio translation & dubbing for any app on Windows.**
+**Free, local, real-time audio translation & dubbing for any app on Windows & Linux.**
 
 OpenDub listens to whatever is playing on your PC — a browser stream, a live video, a podcast, any application — and speaks an English dub in real time while the original audio is silent to you. 100% local and offline: no cloud, no API keys, no accounts.
 
-**Any language → English · live dubbing · voice cloning · Windows**
+**Any language → English · live dubbing · voice cloning · Windows & Linux**
 
 ## Why OpenDub
 
-- **Live dubbing for any application** — per-process audio capture (WASAPI process loopback) latches onto a specific app (e.g. your browser); you hear only the English dub.
+- **Live dubbing for any application** — per-process audio capture (WASAPI process loopback on Windows, PulseAudio/PipeWire stream routing on Linux) latches onto a specific app (e.g. your browser); you hear only the English dub.
 - **Real-time** — voice-activity chunking → `faster-whisper large-v3` translation (any of 35+ source languages, or auto-detect → English) → `Qwen3-TTS` speech; typically ~1–3 s behind the source.
 - **Voices** — natural native-English voice out of the box, or **zero-shot voice cloning** from a 3–30 s clip + transcript.
 - **100% local & open** — llama.cpp (CUDA) + faster-whisper + Qwen3-TTS; no internet after the one-time model download.
-- **Simple** — one dark-themed Windows app, no CLI needed.
+- **Simple** — one dark-themed desktop app for Windows & Linux, no CLI needed.
 
 ## How it works
 
 ```
-stream app (browser / player / OBS / …) ─► process loopback capture (16 kHz)
-    the original is routed to a silent sink while dubbing — you hear only the dub
+stream app (browser / player / OBS / …) ─► loopback capture (16 kHz)
+    Windows: WASAPI process loopback · Linux: monitor of a muted private null sink
+    the original is silenced while dubbing — you hear only the dub
   ─► VAD chunks ─► whisper large-v3 (translate) ─► llama-server /tts (Qwen3-TTS 1.7B)
   ─► speakers: English dub only
 ```
 
 ## Requirements
 
-- Windows 10 2004+ / 11, x64
+- Windows 10 2004+ / 11 x64, or Linux with PulseAudio (or PipeWire's pulse layer): `pactl` / `pacat` / `parec`, i.e. the `pulseaudio-utils` package
 - NVIDIA GPU, CUDA 13.x driver (≥ 8 GB VRAM recommended)
 - 16 GB+ RAM (64 GB comfortable) · ~8 GB disk for models
-- Python 3.11 / 3.12 with Tk
+- Python 3.11 / 3.12 with Tk (`python3-tk` on Linux)
 
 ## Install & run
+
+Windows:
 
 ```bat
 OpenDub.cmd
 ```
 
-If Python packages are missing, the app offers to create a private virtual environment (`.venv` in the app folder) and install them there — or into your current Python — then restart. (Manual alternative: `pip install -r requirements.txt`; `OpenDub.cmd` prefers `.venv\` automatically.)
+Linux:
+
+```bash
+chmod +x opendub.sh
+./opendub.sh
+```
+
+If Python packages are missing, the app offers to create a private virtual environment (`.venv` in the app folder) and install them there — or into your current Python — then restart. (Manual alternative: `pip install -r requirements.txt` — the file has per-platform markers; `OpenDub.cmd` / `opendub.sh` prefer `.venv` automatically.)
 
 1. **Setup / Models…** in the app downloads everything missing:
-   - llama.cpp runtime (`b13705`, CUDA 13.5, ~219 MB) → `llama-cpp\`
+   - llama.cpp runtime (`b13705`, CUDA 13.5 build; ~219 MB on Windows, ~650 MB incl. the matching CUDA runtime on Linux) → `llama-cpp\` / `llama-cpp-linux\`
    - Qwen3-TTS-12Hz-1.7B-Base Q8_0 + mmproj (~2.3 GB) → `models\`
    - bundled default voice reference → `models\`
    - whisper model (`Systran/faster-whisper-large-v3`, ~3 GB)
-2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app.
+2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
 3. **▶ Start dubbing.**
 
-While dubbing in App mode the default output is switched to a silent sink (restored on Stop); other sounds stay silent too.
+In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink (restored on Stop); on Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the English dub.
 
 ## Settings
 
@@ -65,12 +75,15 @@ While dubbing in App mode the default output is switched to a silent sink (resto
 |---|---|
 | `opendub.pyw` | the app (tkinter GUI + engine) |
 | `OpenDub.cmd` | Windows launcher (pythonw, no console) |
-| `requirements.txt` | Python deps |
-| `scripts/procloop.py` | per-process WASAPI loopback capture |
+| `opendub.sh` | Linux launcher (python3 / `.venv`) |
+| `requirements.txt` | Python deps (Windows & Linux via environment markers) |
+| `scripts/procloop.py` | Windows per-process WASAPI loopback capture |
+| `scripts/pulse.py` | Linux audio backend (PulseAudio via `pactl`/`pacat`/`parec`) |
 | `scripts/` | CLI tools & tests (file dubbing, whisper benchmarks) |
 | `assets/` | bundled default voice reference |
-| `models/`, `llama-cpp/` | auto-downloaded, git-ignored |
+| `models/`, `llama-cpp/`, `llama-cpp-linux/` | auto-downloaded, git-ignored |
 | `docs/STATE-2026-12-24.md` | engineering record: tests, measurements, caveats |
+| `docs/LINUX-WSL-TESTING.md` | how Linux support was built & tested in WSL2 (reproducible steps) |
 
 ## License
 
