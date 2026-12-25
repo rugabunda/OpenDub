@@ -1,10 +1,11 @@
 # OpenDub — future work notes (2026-12-25)
 
-Ideas considered but not implemented. Sections 2 and 3 record the research findings shared on 2026-12-25
-(two web-search responses: gender detection, 170 sources; speaker/person detection, 121 sources). Figures
-(sizes, accuracy, licenses) are **as reported by the projects' own cards/benchmarks — not independently
-benchmarked here**; accuracy numbers were measured on different datasets and protocols and are not directly
-comparable. Verify links, license and accuracy before shipping.
+Ideas considered but not implemented. Sections 2, 3 and 5 record the research findings shared on 2026-12-25
+(three web-search responses: gender detection, 170 sources; speaker/person detection, 121 sources; vocal
+removal / instrumental extraction, 46 sources). Figures (sizes, accuracy, latency, licenses) are **as reported
+by the projects' own cards/benchmarks (or by the shared research summaries) — not independently benchmarked
+here**; accuracy numbers were measured on different datasets and protocols and are not directly comparable.
+Verify links, license and accuracy before shipping.
 
 ## 1. Source-language re-detection while dubbing
 
@@ -220,3 +221,179 @@ concrete need; if tried, start with polyvoice on a rolling window in a backgroun
   (`f7ad8ab`): the retry only accepts ≥ 2 alphanumeric characters, and substring duplicate matching needs
   both texts ≥ 12 characters. The running text-guard window (`recent`, last 3 accepted normalised texts)
   must never hold single-symbol junk.
+
+## 5. Vocal removal / instrumental extraction (background music & noise layer) — findings shared 2026-12-25
+
+Goal: an audio layer that **suppresses speech while preserving background music and ambient noise**, so the
+original voices can be hidden while the dub plays over the music/noise bed. In the literature this is
+**vocal removal / instrumental extraction** — not "voice isolation", which normally means the opposite
+(keep speech, remove background). Most open-source real-time models are built to isolate speech; for this
+use case take the **instrumental / accompaniment stem** they produce (or, for target-speaker isolators, the
+residual `original − enhanced`). Nothing below was installed or benchmarked here.
+
+Provenance: third web-search response shared 2026-12-25 (**46 sources**). The shared summary carried **no
+URLs**; project names, figures and licenses are as reported there and were not independently verified —
+settle repository, license and latency by searching each project name before use.
+
+### 5.1 Comparison (as reported)
+
+| Project | Approach | Latency / real-time | CPU / GPU | License | Python / ONNX |
+|---|---|---|---|---|---|
+| **HarmoChrono** `sep_base_48k` / `sep_pro_48k` | Causal stereo music separation | **52.67–72.67 ms** algorithmic delay; RTF **0.59** on 4 CPU threads | CPU-only viable; WebGPU/WASM optional | **Weights: CC-BY-NC-SA-4.0** (non-commercial); code Apache-2.0 | ONNX, pure CPU / WebGPU |
+| **open-voicefilter-lite** | Target-speaker mask + d-vector; streaming PCM in/out | **10 ms hop**, chunk-by-chunk | CPU via ONNX Runtime | Not stated in package metadata — check package / source repo | ONNX bundled; no PyTorch at runtime |
+| **realtime-vocal-separation** (Yunqi) | Causal Conv-TasNet, 512-sample blocks | **11.6 ms** algorithmic latency; RTF **0.44** on one CPU thread | Single CPU thread | Not explicitly declared in inspected metadata — check GitHub repo | ONNX Runtime streaming |
+| **python-audio-separator-live** | Wraps MDX-Net / RoFormer in a low-latency streaming loop | **~1.7 s** latency on GPU; CPU depends on model | GPU recommended for low latency; CPU possible but slower | Inherits upstream model licenses | MDX `.onnx`, RoFormer `.ckpt` |
+| **VoxLock** | Causal voice isolator (keeps one speaker, removes others) | **24 ms** algorithmic latency | CPU streaming | **Apache-2.0** | Python / ONNX |
+| **demucs-onnx** (HT-Demucs FT) | Offline-quality 4-stem separation via ONNX | **Not low-latency**; RTF ~0.20 CPU, ~5 s per 3-min song on GPU | CPU / CoreML / CUDA / DirectML | **MIT** | ONNX, no PyTorch at inference |
+| **turbo-roformer** | BS-RoFormer vocal separation on CPU | RTF **0.73** on 8-core CPU; near real-time, not low-latency | CPU (AVX512-BF16 fast path), GPU optional | **MIT** | PyTorch; not pure ONNX by default |
+
+Direction clarification (from the summary): HarmoChrono, demucs-onnx and turbo-roformer are music-separation
+models — take the instrumental / accompaniment / "other" stem to suppress speech. open-voicefilter-lite and
+VoxLock are target-speaker isolators — useful to mute one specific voice, not to remove all speech.
+
+### 5.2 Per-project notes
+
+**HarmoChrono** — lowest-latency stereo music separation on CPU (live karaoke, music-vs-vocals with the
+instrumental mix preserved).
+- Causal streaming models, 11.5M–25.8M parameters; `sep_base_48k` / `sep_pro_48k` at 48 kHz, algorithmic
+  delay 52.67 / 72.67 ms; RTF 0.59 on 4 CPU threads with INT8 (`sep_base_48k`, 15.7 MB).
+- MUSDB18-HQ test set: 7.30–7.41 dB median cSDR, 7.62–7.83 dB median uSDR (as reported).
+- License: pre-trained weights **CC-BY-NC-SA-4.0 (non-commercial)**; code and SDK Apache-2.0. Not suitable
+  for a permissively licensed product without separate permission.
+- Hardware: local CPU with 0 GPU; WebGPU/WASM and CUDA optional.
+- Usage: the repo ships its own ONNX runtime wrapper; feed stereo float32 PCM chunks, receive instrumental
+  and vocal streams (~53 ms algorithmic delay). Conceptual snippet from the summary (API may change by
+  version — verify against the README):
+
+```python
+from harmochrono import StreamingSeparator
+
+sep = StreamingSeparator(preset="sep_base_48k", precision="int8", threads=4)
+for chunk in stereo_chunks_48k:          # shape (2, n_samples)
+    instrumental, vocals = sep.step(chunk)
+    # preserve instrumental; discard or attenuate vocals
+```
+
+**open-voicefilter-lite** — 10 ms-hop streaming ONNX, no PyTorch at runtime.
+- Two ONNX models bundled in the wheel (mask predictor + d-vector speaker encoder); **no checkpoint
+  download**, no PyTorch/torchaudio at runtime; deps `onnxruntime`, `numpy`, `librosa`, `soundfile`,
+  `PyYAML`; hop length 160 samples at 16 kHz = 10 ms; PCM chunks in, enhanced PCM chunks out.
+- License: check PyPI page / source repo (not stated in inspected metadata).
+- Usage: `StreamingVoiceFilter()` → `set_enrollment(wav_16k)` → `step(pcm)` per 10 ms hop.
+- For "suppress all speech": this is a target-speaker separator (remove one enrolled speaker, keep other
+  voices and background). The residual `original − enhanced` preserves background but is not optimised for
+  removing every voice.
+
+**realtime-vocal-separation** (Yunqi) — 11.6 ms algorithmic latency on one CPU thread.
+- Causal Conv-TasNet streaming in 512-sample blocks on one CPU thread; ONNX Runtime streaming, no PyTorch
+  required for the streaming path.
+- MUSDB18-HQ: **F12** (512/128 window/hop) → 11.6 ms algorithmic latency, 4.90 dB vocals SDR, RTF 0.44;
+  F6 (256/64) → 5.8 ms, 4.92 dB SDR, RTF 0.56.
+- License: not declared in inspected metadata — check the GitHub repo. Research-grade, low star count;
+  validate quality and licensing.
+
+**python-audio-separator-live** — MDX-Net / RoFormer live loop, GPU-friendly (~1.7 s latency on GPU; CPU
+slower and may not be real-time for large models).
+- Wraps `audio-separator` models in a streaming loop adapted from Facebook's `denoiser`; supports MDX-NET
+  `.onnx` and BS/MelBand RoFormer `.ckpt`; default `vocals_mel_band_roformer.ckpt`; e.g.
+  `UVR-MDX-NET-Inst_HQ_3.onnx` for the instrumental stem.
+- License: inherits each downloaded model's license; wrapper is a separate repo.
+- Usage: `python live.py -l` to list devices, then `python live.py -i "<input>" -o "<output>" -m
+  UVR-MDX-NET-Inst_HQ_3.onnx`; file/batch path via `audio_separator.separator.Separator` (`load_model(...)`,
+  `separate("song.mp3")`).
+- Latency is not suitable for live stage monitoring but acceptable for karaoke-style dubbing.
+
+**VoxLock** — 24 ms CPU streaming voice isolator, Apache-2.0.
+- Causal voice isolator: keeps one speaker, removes other voices and background; 24 ms algorithmic latency;
+  CPU streaming, no GPU. Model downloaded from Hugging Face on first use (~75 MB; 8-bit quantized version
+  available). Reported on the Krisp Voice Isolation Benchmark: 4.95% WER, 0.11 background words
+  leaked/min.
+- Usage: `vl = voxlock.VoxLock(); caller = vl.isolate(call)`; to remove speech instead, use residual
+  `original − caller` (not explicitly optimised for music preservation).
+- Not a music separator.
+
+**demucs-onnx** (HT-Demucs FT) — offline-quality, MIT, not low-latency.
+- HT-Demucs FT reported as the #1 open-source vocal separator on MUSDB18-HQ with 9.19 dB median vocals
+  SDR; ONNX export MIT, pure `onnxruntime` + `numpy` + `soundfile`, no PyTorch at inference.
+- Performance: ~22 s per 3-min song on Apple M4 Pro CPU (one specialist), ~60–88 s for the full 4-stem bag;
+  ~5–6 s per 3-min song on NVIDIA L4; RTF ~0.20 on CPU (not real-time on CPU, fast enough for near-real-time
+  batch).
+- Usage: `stems = separate("song.mp3", stems=["vocals", "other"])` → `stems["other"]` is the
+  speech-suppressed / music-preserved mix.
+
+**turbo-roformer** — MIT, CPU-friendly BS-RoFormer.
+- RTF 0.73 on an 8-core laptop CPU; 6.7× faster than `python-audio-separator` on the same machine; quality
+  equal to the stock PyTorch model; MIT. Not pure ONNX (PyTorch + custom CPU kernels); model download
+  204 MB.
+- Usage: `Separator(model="resurrection", precision="bf16", threads=8).separate(mix, sr=44100,
+  overlap=2.0)` → instrumental; `vocals = mix − inst`.
+
+### 5.3 Recommendation by use case (as reported)
+
+| Scenario | Best choice | Why |
+|---|---|---|
+| Live karaoke / stage monitoring, < ~60 ms | **HarmoChrono** `sep_base_48k` | 52.67 ms algorithmic delay, RTF 0.59 on CPU, exact stereo complement |
+| Absolute lowest latency (music vs vocals, research-friendly) | **realtime-vocal-separation** F12 | 11.6 ms algorithmic latency, RTF 0.44 on one CPU thread |
+| Remove one specific speaker (call / voice agent) | **open-voicefilter-lite** or **VoxLock** | 10 ms hop / 24 ms latency, ONNX or Apache-2.0 |
+| Permissive license required for production | **demucs-onnx** (MIT) or **turbo-roformer** (MIT) | MIT weights, ONNX or CPU-fast; near-real-time, not low-latency |
+| GPU available, ~1.7 s latency acceptable | **python-audio-separator-live** | Largest model zoo, MDX-Net / RoFormer, live device loop |
+
+**Most important caveat (from the summary):** the strictest low-latency music separators (HarmoChrono,
+realtime-vocal-separation) are either **non-commercial** or **research-grade**. A permissive license for a
+shipped product likely means **near-real-time** rather than millisecond latency — **demucs-onnx** or
+**turbo-roformer** (both MIT).
+
+### 5.4 Assessment for OpenDub (analysis, not yet decided)
+
+- **Pipeline fit:** a background layer would sit on the captured audio: the vocal-removed instrumental is
+  kept as the bed, while speech detection / Whisper still runs on the original mix (the dub text must come
+  from the speech that is being removed); the dub TTS then plays over the instrumental. `DubEngine._worker`
+  consumes **16 kHz mono float32 chunks**; HarmoChrono is stereo 48 kHz and demucs-onnx / turbo-roformer
+  are stereo 44.1 kHz music models — resampling, stereo handling and CPU/GPU budget must be checked.
+- **Latency:** the current pipeline already buffers 0.6 s silence gap up to 9 s max chunk plus ASR + MT +
+  TTS, so a ~50 ms separator delay is negligible **if** the instrumental bed is delayed with the dub.
+  Playing the instrumental immediately while the dub arrives seconds later would desync music and dub.
+- **Licensing:** HarmoChrono's non-commercial weights and the undeclared licenses of
+  realtime-vocal-separation / open-voicefilter-lite rule them out for a permissive release unless clarified;
+  VoxLock (Apache-2.0) removes the wrong direction (keeps the voice); MIT options are demucs-onnx and
+  turbo-roformer (near-real-time, not true streaming).
+- **Size:** 15.7 MB INT8 (HarmoChrono `sep_base_48k`) is small enough for the Setup / Models… downloader;
+  demucs-onnx / turbo-roformer are larger (204 MB model for turbo-roformer; exact demucs ONNX weights not
+  stated in the summary).
+- No implementation planned; recorded for future work.
+
+### 5.5 Feasibility / efficiency / size chart for OpenDub (analysis)
+
+Derived figures assume a **5 s chunk** and the dev box (RTX 3080 Ti 12 GB shared by Whisper + TTS + MT,
+12-core CPU). Per-chunk cost = RTF × 5 s. Sizes marked n/s = not stated in the shared summary.
+
+| Option | License OK for MIT app | Latency / mode | CPU or GPU load | Est. cost per 5 s chunk | Size | Speech-removal quality (reported) | Feasibility |
+|---|---|---|---|---|---|---|---|
+| **demucs-onnx** (HT-Demucs FT) | **Yes — MIT** | offline per chunk | CPU RTF ~0.20; GPU RTF ~0.03 | ~1.0 s CPU (1 core), ~0.15 s GPU | n/s (likely hundreds of MB) | **9.19 dB vocals SDR** | **Best overall** — fits per-chunk bed, no GPU contention |
+| **turbo-roformer** | **Yes — MIT** | offline per chunk (PyTorch) | CPU RTF 0.73 (8 cores); GPU optional | ~3.6 s on 8 cores (tight) | 204 MB + PyTorch | RoFormer-level (stock quality) | Good #2 — heavier CPU + PyTorch dep |
+| **HarmoChrono** `sep_base_48k` | **No — weights CC-BY-NC-SA-4.0** | streaming, 52.7 ms | CPU RTF 0.59 (4 threads INT8) | ~3.0 s CPU (4 threads) | **15.7 MB** | 7.3–7.4 dB cSDR / 7.6–7.8 dB uSDR | Technically best, **blocked by non-commercial weights** + stereo 48 kHz |
+| **realtime-vocal-separation** F12 | Unknown (no declared license) | streaming, 11.6 ms | CPU RTF 0.44 (1 thread) | ~2.2 s (1 core) | n/s (small) | 4.90 dB vocals SDR (modest) | Research only — license + quality risk |
+| **python-audio-separator-live** | Per-model (inherits) | ~1.7 s GPU streaming loop | GPU recommended; CPU slow | ~1.7 s latency; GPU shared | n/s (100s MB) | high with RoFormer | Medium — GPU contention with Whisper/TTS |
+| **VoxLock** | Yes — Apache-2.0 | streaming, 24 ms | CPU, 75 MB | low | 75 MB | wrong direction (keeps caller, removes background) | Not suitable |
+| **open-voicefilter-lite** | Unclear | streaming, 10 ms hop | CPU, ONNX | low | n/s (bundled) | one enrolled speaker only | Not suitable |
+
+**Summary**
+
+- **Feasible:** yes. A speech-suppressing, music-preserving layer is a normal vocal-separation task; the
+  existing chunked pipeline means a per-chunk (non-streaming) separator adds no latency beyond what
+  dubbing already buffers, provided the **instrumental bed is delayed/played together with the dub**.
+- **Real constraint is licensing, not compute:** the true-streaming, tiny, low-CPU options (HarmoChrono
+  15.7 MB; realtime-vocal-separation) are non-commercial or unlicensed; the permissively licensed ones are
+  offline-quality (MIT: demucs-onnx, turbo-roformer).
+- **Best options in order:** (1) **demucs-onnx (HT-Demucs FT)** — MIT, best reported quality, RTF ~0.20
+  CPU so it runs alongside Whisper/TTS without touching the 12 GB GPU; (2) **turbo-roformer** — MIT, BS-
+  RoFormer quality, 204 MB, CPU RTF 0.73 is tight on long chunks; (3) **HarmoChrono** — ideal streaming
+  numbers (52.7 ms, 15.7 MB, CPU-only) if the non-commercial license is acceptable or permission is
+  obtained.
+- **OpenDub integration shape:** a Voice-panel checkbox ("Keep background music/noise (remove voices)"),
+  separator on the captured chunk in a background thread → instrumental bed queued and played with the dub;
+  speech detection / Whisper keeps running on the original mix. Works naturally in **App (Mute and Dub
+  Over)** mode, where the original app audio is already muted; for system-loopback overlay modes the
+  original would need muting/ducking too. Model download would go into Setup / Models… while keeping core
+  startup unaffected. A spike test on real music+speech and noise+speech clips is needed before committing
+  to a model (est. 2–3 days for the simplest demucs-onnx path). Not scheduled.
