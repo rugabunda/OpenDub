@@ -397,3 +397,52 @@ Derived figures assume a **5 s chunk** and the dev box (RTX 3080 Ti 12 GB shared
   original would need muting/ducking too. Model download would go into Setup / Models… while keeping core
   startup unaffected. A spike test on real music+speech and noise+speech clips is needed before committing
   to a model (est. 2–3 days for the simplest demucs-onnx path). Not scheduled.
+
+### 5.6 Initial demucs-onnx benchmark notes (2026-12-25, dev box, RTX 3080 Ti 12 GB / 24 logical cores)
+
+Picked for the first implementation: **`demucs-onnx` 0.3.5** (MIT), **vocals specialist** (`htdemucs_ft_vocals`,
+`separate_stem`-style single specialist) with instrumental = `mix − vocals` — keeps drums/bass/other/noise in
+the bed, only one specialist run per segment (cheapest quality option). Models downloaded: `fp32`
+`htdemucs_ft_vocals.onnx` 301.8 MB, `fp16weights` `htdemucs_ft_vocals_fp16weights.onnx` 157.9 MB (weights
+fp16, compute fp32, same runtime/RAM/latency, ~6e-5 max abs diff). The package pins the ONNX graph to
+7.8 s / 44.1 kHz stereo segments (`N_SAMPLES = 343980`) and resamples mono/16 kHz in and out via `soxr`.
+
+Synthetic test mix (synthesized chords+bass+drums / room noise + real Arabic speech at 16 kHz mono,
+resampled 44.1 kHz stereo, 9 s) — metrics: speech attenuation in the instrumental bed (`err = bed − music`,
+lower = more speech removed) and music preservation (`music vs err`, higher = cleaner bed).
+
+| Config (ORT) | Load | 7.8 s segment | 5 s chunk | 9 s chunk | Quality (music mix) | Quality (noise mix) |
+|---|---:|---:|---:|---:|---|---|
+| CPU fp32, default threads (24) | 3.6 s | 1.33 s (RTF 0.17) | 1.25 s | 2.57 s | speech −16.7 dB, music +16.1 dB | speech −12.1 dB, bg +12.1 dB |
+| CPU fp16weights, default threads | 3.8 s | 1.40 s (RTF 0.18) | 1.28 s | 2.58 s | identical (−16.7 / +16.1) | — |
+| CPU fp32, 4 threads | 4.1 s | 1.93 s (RTF 0.25) | 1.75 s | 3.47 s | identical | — |
+| CPU fp32, 8 threads | 4.0 s | 1.42 s (RTF 0.18) | 1.77 s | 2.73 s | identical | — |
+
+Conclusions so far: **CPU-only is comfortably real-time for per-chunk separation** (5 s chunk ~1.25 s,
+9 s chunk ~2.6 s, ~3 s model load), so demucs does not need the GPU that Whisper/TTS/MT already share.
+fp16weights == fp32 in quality and speed here, at half the download → use `fp16weights`.
+GPU (CUDA EP) benchmark pending: the active `onnxruntime` in the env is CPU-only 1.32 and `onnxruntime-gpu`
+1.22 needs CUDA 12 DLLs (cu12 wheels present); benchmark planned with the app stopped (it holds ~8.4 GB VRAM).
+Quant options checked: GGUF `thepatch/htdemucs-GGUF` publishes only F16/F32 (no q4; `demucs.cpp` uses GGML,
+not GGUF, and llama.cpp has no Demucs runtime); fp8 is not available on Ampere/ORT (no FP8 hardware on
+RTX 3080 Ti); fp16weights ONNX is the practical low-precision variant, int8 dynamic quant (cross-transformer
+only, per sevagh's demucs.onnx write-up) is a possible CPU-only experiment.
+
+## 6. Field notes from live testing (2026-12-25) — recorded for later
+
+### 6.1 Gender matching is flaky (user observation)
+
+Live: the same person can be detected as female on one chunk and as male on the next; it only works well
+when chunks are long and solid. Cause: gender mode classifies **each chunk independently** on the most
+energetic 3 s window with thresholds `p_female ≥ 0.65 / ≤ 0.35`; short/noisy/music-bedded chunks swing
+across the threshold. Ideas (not implemented, deferred): per-speaker rolling audio buffer re-classified over
+accumulating ~6 s with lock at `p ≥ 0.8 / ≤ 0.2` and voice swap only on a confident flip; gender-only mode
+median of the last 2–3 chunk probabilities; and/or a stronger classifier model (e.g. ECAPA-TDNN / wav2vec2
+based gender models — larger than the 0.64 MB syntropic ONNX, ~15 MB+; see §2 for candidates).
+
+### 6.2 Voice bank loudness varies widely (user observation)
+
+Some bank voices are much quieter than others (TTS output level follows the reference clip / voice).
+Options: measure rendered loudness per bank voice and either drop the quiet outliers from `assets/voices/`
+or normalize — e.g. per-voice gain table (from RMS of a fixed preview phrase per voice) applied after TTS
+decode, or generic post-TTS RMS normalization/limiter. Also applies to custom reference clips. Not implemented.
