@@ -158,6 +158,8 @@ def list_voice_choices():
 # Optional voice-assist models (downloaded by Setup / Models…):
 #  • gender voice classifier — syntropicsignal-ai/gender-voice-classifier (MIT, 0.64 MB ONNX, 40 MFCCs)
 #  • speaker diarization — polyvoice 1.0.0 models (~8.5 MB: powerset_int8.onnx + resnet34_int8.onnx + PLDA)
+#  • background voice remover — HT-Demucs FT vocals specialist (MIT, 158 MB ONNX, fp16 weights; StemSplit
+#    export of Meta's HT-Demucs): instrumental = mix − vocals, keeps music/noise while removing voices
 GENDER_MODEL = MODELS_DIR / "gender_classifier_200k.onnx"
 GENDER_MODEL_SIZE = 670311
 GENDER_MODEL_URL = ("https://huggingface.co/syntropicsignal-ai/gender-voice-classifier/resolve/main/"
@@ -165,6 +167,10 @@ GENDER_MODEL_URL = ("https://huggingface.co/syntropicsignal-ai/gender-voice-clas
 POLYVOICE_DIR = MODELS_DIR / "polyvoice"
 POLYVOICE_FILES = ("powerset_int8.onnx", "resnet34_int8.onnx", "plda_lda.npy", "plda_mean1.npy",
                    "plda_mean2.npy", "plda_mu.npy", "plda_phi_computed.npy", "plda_transform.npy")
+DEMUCS_MODEL = MODELS_DIR / "demucs" / "htdemucs_ft_vocals_fp16weights.onnx"
+DEMUCS_MODEL_SIZE = 165612636
+DEMUCS_MODEL_URL = ("https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/"
+                    "htdemucs_ft_vocals_fp16weights.onnx")
 
 
 def bank_voice_files() -> dict:
@@ -640,6 +646,8 @@ DEFAULTS = {
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
     "gender_match": False,     # per chunk: pick a male/female bank voice matching the detected speaker gender
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
+    "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
+    "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
     "auto_server": True,
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
@@ -829,6 +837,7 @@ def components_status(model: str) -> dict:
         "whisper": whisper_cached(model),
         "gender": _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE),
         "diarize": diarize_models_ok(),
+        "background": _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE),
     }
 
 
@@ -840,6 +849,7 @@ COMPONENT_NAMES = {
     "whisper": "whisper model (Hugging Face cache)",
     "gender": "gender voice classifier (0.64 MB — voice gender matching)",
     "diarize": "speaker diarization models (polyvoice, ~8.5 MB — voice per speaker)",
+    "background": "background voice remover (demucs vocals ONNX, ~158 MB — keep music/noise layer)",
 }
 
 
@@ -1051,6 +1061,17 @@ def setup_missing(model: str, log, cancel=None) -> bool:
                     log(f"setup: diarization models download failed: {_short_err(e)}")
             if diarize_models_ok():
                 log("setup: speaker diarization models ready ✓")
+    if not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE) and not _cancelled():
+        log("setup: downloading background voice remover (demucs vocals, ~158 MB)…")
+        try:
+            _with_retries("background voice remover download",
+                          lambda: _download_file(DEMUCS_MODEL_URL, DEMUCS_MODEL, log, "background voice remover", cancel),
+                          log, cancel=cancel)
+        except Exception as e:
+            if not _cancelled():
+                log(f"setup: background voice remover download failed: {_short_err(e)}")
+        if _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
+            log("setup: background voice remover ready ✓")
     st = components_status(model)
     miss = [COMPONENT_NAMES.get(k, k) for k in CORE_COMPONENTS if not st.get(k)]
     opt = [COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok and k not in CORE_COMPONENTS]
@@ -1570,6 +1591,11 @@ class DubEngine:
         self._linux_cap_proc = None
         self.chunks_q = queue.Queue()
         self.audio_q = queue.Queue()
+        self.bed_q = queue.Queue()          # background music/noise bed segments (16 kHz mono) for _bed_player
+        self._bg_lock = threading.Lock()
+        self._bg_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples waiting for the bed worker
+        self._win_bed_out = None            # active PortAudio bed output stream (aborted on stop)
+        self._linux_bed_proc = None
         self.out_sr = 48000
         self._base_label = cfg.get("voice_label") or DEFAULT_VOICE_LABEL
         self._bank_files = None
@@ -1641,7 +1667,7 @@ class DubEngine:
         elif self._target.get("mode") == "app":
             self._linux_prepare_app_sink(self._target.get("pid"))
         self._threads = []
-        for fn in (self._worker, self._player, self._capture):
+        for fn in (self._worker, self._player, self._capture, self._bed_worker, self._bed_player):
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self._threads.append(t)
@@ -1651,6 +1677,7 @@ class DubEngine:
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
         self.chunks_q.put(None)
         self.audio_q.put(None)
+        self.bed_q.put(None)
         self._abort_io()             # unblock player/capture I/O: audio stops now, threads exit promptly
         deadline = time.time() + join_timeout
         for t in getattr(self, "_threads", []):
@@ -1658,11 +1685,12 @@ class DubEngine:
         st = getattr(self, "_sink_thread", None)
         if st is not None:
             st.join(timeout=1.0)
-        try:                         # discard dub audio that was queued but never played
-            while True:
-                self.audio_q.get_nowait()
-        except Exception:
-            pass
+        for q in (self.audio_q, self.bed_q):
+            try:                     # discard audio that was queued but never played
+                while True:
+                    q.get_nowait()
+            except Exception:
+                pass
         if IS_WIN:
             self._restore_default_device()
             threads = getattr(self, "_threads", [])
@@ -1691,14 +1719,14 @@ class DubEngine:
 
     def _abort_io(self):
         """Abort PortAudio streams / terminate pacat pipes so blocked player/capture threads return now."""
-        for attr in ("_win_out", "_win_cap"):
+        for attr in ("_win_out", "_win_cap", "_win_bed_out"):
             s = getattr(self, attr, None)
             if s is not None:
                 try:
                     s.abort_stream()
                 except Exception:
                     pass
-        for attr in ("_linux_player_proc", "_linux_cap_proc"):
+        for attr in ("_linux_player_proc", "_linux_cap_proc", "_linux_bed_proc"):
             p = getattr(self, attr, None)
             if p is not None:
                 try:
@@ -2128,6 +2156,235 @@ class DubEngine:
             mt_part = f" → mt {mt_t:.1f}s" if whisper_task == "transcribe" else ""
             self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
+    # ---- background layer: keep the music/noise bed (voices removed) under the dub (App mode) ----
+    def _bed_active(self) -> bool:
+        """Background bed processing/playback is on only with the checkbox on and App (mute) capture mode."""
+        try:
+            return bool(self.cfg.get("keep_background")) and (self._target or {}).get("mode") == "app"
+        except Exception:
+            return False
+
+    def _bg_feed(self, x16):
+        """Capture tap: feed continuous 16 kHz mono samples to the background worker (no-op when inactive)."""
+        try:
+            if not self.cfg.get("keep_background"):
+                return
+            if (self._target or {}).get("mode") != "app":
+                return
+            x = np.asarray(x16, dtype=np.float32)
+            with self._bg_lock:
+                self._bg_in = np.concatenate([self._bg_in, x]) if len(self._bg_in) else x.copy()
+                cap = 4 * 124800             # at most ~31 s backlog (4 × 7.8 s windows)
+                if len(self._bg_in) > cap:
+                    self._bg_in = self._bg_in[-cap:]
+        except Exception:
+            pass
+
+    def _drain_bed_q(self):
+        try:
+            while True:
+                item = self.bed_q.get_nowait()
+                if item is None:
+                    self.bed_q.put(None)
+                    break
+        except Exception:
+            pass
+
+    def _bed_worker(self):
+        """Demucs (vocals specialist, ONNX CPU) on the continuous capture stream -> bed segments in bed_q.
+
+        Streaming OLA (7.8 s windows, 5.85 s hop): first bed segment after 7.8 s of captured audio + one
+        model run (~1.4 s), then one 5.85 s segment per 5.85 s of audio. Live-switchable via cfg.
+        """
+        sep = None
+        streamer = None
+        active_prev = False
+        warned_mode = False
+        logged_missing = False
+        while not self.stop_ev.is_set():
+            bg_on = bool(self.cfg.get("keep_background"))
+            in_app = (self._target or {}).get("mode") == "app"
+            active = bg_on and in_app
+            if not active:
+                if active_prev:
+                    active_prev = False
+                    self._drain_bed_q()
+                with self._bg_lock:
+                    if len(self._bg_in):
+                        self._bg_in = np.zeros(0, dtype=np.float32)
+                if streamer is not None:
+                    streamer.reset()
+                if bg_on and not in_app:
+                    if not warned_mode:
+                        self.log("background layer: needs App (Mute and Dub Over) mode — inactive in system loopback")
+                        warned_mode = True
+                else:
+                    warned_mode = False
+                self.stop_ev.wait(0.1)
+                continue
+            warned_mode = False
+            if sep is None:
+                if not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
+                    if not logged_missing:
+                        self.log("background separator model missing — click 'Setup / Models…' (background layer off)")
+                        logged_missing = True
+                    self.stop_ev.wait(0.5)
+                    continue
+                try:
+                    import background_sep
+                    t0 = time.time()
+                    dev = str(self.cfg.get("keep_background_device") or "cpu").strip().lower()
+                    sep = background_sep.BackgroundSeparator(str(DEMUCS_MODEL), threads=8, device=dev)
+                    streamer = background_sep.BedStreamer(sep)
+                    logged_missing = False
+                    self.log(f"background separator ready (demucs vocals, {sep.device}) in {time.time() - t0:.1f}s")
+                except Exception as e:
+                    self.log(f"background separator unavailable: {_short_err(e)}")
+                    sep = None
+                    self.stop_ev.wait(3.0)
+                    continue
+            if not active_prev:
+                active_prev = True
+                streamer.reset()
+                with self._bg_lock:
+                    self._bg_in = np.zeros(0, dtype=np.float32)
+            with self._bg_lock:
+                new = self._bg_in
+                if len(new):
+                    self._bg_in = np.zeros(0, dtype=np.float32)
+            if len(new) == 0:
+                self.stop_ev.wait(0.03)
+                continue
+            try:
+                segs = streamer.feed(new)
+            except Exception as e:
+                if not self.stop_ev.is_set():
+                    self.log(f"background separator error: {_short_err(e)}")
+                streamer.reset()
+                self.stop_ev.wait(0.2)
+                continue
+            dropped = 0
+            for s in segs:
+                try:
+                    while self.bed_q.qsize() > 3:
+                        self.bed_q.get_nowait()
+                        dropped += 1
+                except Exception:
+                    pass
+                self.bed_q.put(s)
+            if dropped:
+                self.log(f"background layer slower than realtime: dropped {dropped} stale bed segment(s)")
+
+    def _bed_player(self):
+        if not IS_WIN:
+            self._bed_player_linux()
+            return
+        p = self._pa
+        out = None
+        sr, ch = 48000, 1
+        try:
+            while not self.stop_ev.is_set():
+                try:
+                    bed = self.bed_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if bed is None:
+                    break
+                if not self._bed_active():
+                    continue
+                if out is None:
+                    dev = self._output_device_info(p, self.cfg.get("output"))
+                    if dev is None:
+                        raise RuntimeError("no output device found")
+                    sr = int(dev["defaultSampleRate"])
+                    ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
+                    out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
+                                 output_device_index=dev["index"], frames_per_buffer=1024)
+                    self._win_bed_out = out
+                try:
+                    y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
+                except Exception:
+                    y = np.asarray(bed, dtype=np.float32)
+                st = np.repeat(y[:, None], ch, axis=1).astype(np.float32)
+                step = max(1, int(sr * 0.1))          # 0.1 s blocks -> live toggle-off reacts quickly
+                pos = 0
+                while pos < len(st) and not self.stop_ev.is_set() and self._bed_active():
+                    out.write(st[pos:pos + step].tobytes())
+                    pos += step
+        except Exception as e:
+            if not self.stop_ev.is_set():
+                self.log(f"background playback error: {e}")
+        finally:
+            self._win_bed_out = None
+            if out is not None:
+                try:
+                    out.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    out.close()
+                except Exception:
+                    pass
+
+    def _bed_player_linux(self):
+        import pulse
+        proc = None
+        try:
+            sr = 48000
+            while not self.stop_ev.is_set():
+                try:
+                    bed = self.bed_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if bed is None:
+                    break
+                if not self._bed_active():
+                    continue
+                if proc is None:
+                    sinks = pulse.list_sinks()
+                    want = (self.cfg.get("output") or "").strip()
+                    s = next((x for x in sinks if want in (x["description"], x["name"])), None) if want else None
+                    if s is None:
+                        ds = pulse.default_sink()
+                        s = next((x for x in sinks if x["name"] == ds), sinks[0] if sinks else None)
+                    if s is None:
+                        raise RuntimeError("no output device found")
+                    proc = pulse.start_playback(s["name"], sr, 1, name="OpenDub background")
+                    self._linux_bed_proc = proc
+                try:
+                    y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
+                except Exception:
+                    y = np.asarray(bed, dtype=np.float32)
+                step = sr // 10
+                t_next = time.time()
+                for k in range(0, len(y), step):
+                    if self.stop_ev.is_set() or not self._bed_active():
+                        break
+                    blk = y[k:k + step]
+                    pcm = (np.clip(blk, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                    proc.stdin.write(pcm)
+                    proc.stdin.flush()
+                    t_next += len(blk) / float(sr)
+                    delay = t_next - time.time()
+                    if delay > 0:
+                        time.sleep(min(delay, 0.25))
+                    elif delay < -0.5:
+                        t_next = time.time()
+        except Exception as e:
+            if not self.stop_ev.is_set():
+                self.log(f"background playback error: {e}")
+        finally:
+            self._linux_bed_proc = None
+            if proc is not None:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+
     # ---- playback ----
     def _output_device_info(self, p, want):
         """Pick a WASAPI render device by friendly name (fallback: any device with 'Speakers').
@@ -2363,6 +2620,7 @@ class DubEngine:
                 if self.playing.is_set():
                     chunker.reset()      # don't capture our own dub (system-loopback mode)
                     continue
+                self._bg_feed(x16)
                 chunker.push(x16)
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -2407,6 +2665,7 @@ class DubEngine:
                 blocks = pending[:n]
                 pending = pending[n:]
                 for i in range(0, n, 320):
+                    self._bg_feed(blocks[i:i + 320])
                     chunker.push(blocks[i:i + 320])
             cap.stop()
         except Exception as e:
@@ -2445,6 +2704,7 @@ class DubEngine:
                     if ignore_playback and self.playing.is_set():
                         chunker.reset()      # system-loopback: skip our own dub
                         continue
+                    self._bg_feed(x[i:i + 320])
                     chunker.push(x[i:i + 320])
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -2610,7 +2870,7 @@ class OpenDubApp(_TkStub):
         super().__init__()
         self.withdraw()
         self.title("OpenDub — Realtime Local Translation & Dubbing")
-        self.geometry("820x840")
+        self.geometry("820x880")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
         self._restore_geom()
@@ -2792,7 +3052,7 @@ class OpenDubApp(_TkStub):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(self.cfg.get("win_geom") or "").strip())
         if not m:
-            w, h = min(820, sw), min(840, sh)      # tall enough for the whole layout incl. the log box
+            w, h = min(820, sw), min(880, sh)      # tall enough for the whole layout incl. the log box
             self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - 20)}")
             return
         w, h, x, y = (int(v) for v in m.groups())
@@ -2994,6 +3254,8 @@ class OpenDubApp(_TkStub):
             "ref_text": self.v_reftext.get().strip(),
             "gender_match": bool(self.v_gender.get()),
             "speaker_voices": bool(self.v_diar.get()),
+            "keep_background": bool(self.v_bg.get()),
+            "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
             "capture": self.v_cap.get(),
             "capture_mode": self.v_mode.get(),
             "app_pid": int(self.app_map.get(self.v_app.get(), 0) or 0),
@@ -3125,8 +3387,11 @@ class OpenDubApp(_TkStub):
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, state="readonly", width=56)
         self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
         ttk.Button(a, text="Refresh", command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
+        self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
+        ttk.Checkbutton(a, text="Keep background music/noise (voices removed — App mode)", variable=self.v_bg,
+                        command=self._on_background_change).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel")
-        self.lbl_sink_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.lbl_sink_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self._update_sink_hint()
         a.columnconfigure(1, weight=1)
         self.app_map = {}
@@ -3527,6 +3792,20 @@ class OpenDubApp(_TkStub):
                      "voice mode: fixed voice")
         self._save_cfg()
 
+    def _on_background_change(self, *_):
+        """Keep-background layer toggled: save and apply to a live engine (first bed segment after ~9 s)."""
+        self.cfg["keep_background"] = bool(self.v_bg.get())
+        if self.engine is not None:
+            try:
+                self.engine.cfg["keep_background"] = self.cfg["keep_background"]
+            except Exception:
+                pass
+        if self.cfg["keep_background"]:
+            self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9 s)")
+        else:
+            self._ui_log("background layer: off")
+        self._save_cfg()
+
     def _pick_ref(self):
         fn = filedialog.askopenfilename(
             title="Reference voice clip (3–30 s)",
@@ -3756,6 +4035,8 @@ class OpenDubApp(_TkStub):
                 parts.append("gender voice classifier (~0.6 MB)")
             if not st.get("diarize"):
                 parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
+            if not st.get("background"):
+                parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
             ans = self._dialog(
                 "OpenDub — download models",
                 "Components:\n\n" + "\n".join(lines) +

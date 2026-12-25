@@ -17,6 +17,7 @@ OpenDub listens to whatever is playing on your PC — a browser stream, a live v
 - **Real-time** — adaptive voice-activity chunking (9 s max chunk, 0.6 s silence gap by default) → `faster-whisper large-v3` (auto-detects 35+ source languages; translates directly to English, or transcribes → `Hy-MT3-1.8B` translator for Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese) → `Qwen3-TTS` speech. Short fragments are merged, repeated loops are suppressed, and a chunk Whisper's no-speech gate wrongly drops is retried once — chunks with no speech at all are logged as `no speech detected (skipped)`.
 - **Live controls** — switch capture mode / app / device or the target language while dubbing: applied in place, no restart and no model reload; the dub volume slider applies instantly.
 - **Voices** — a bundled default voice plus 20 ready-made clips in `assets/voices/`, or **zero-shot voice cloning** from a 3–30 s clip + transcript. Every voice speaks every target language (the timbre is cloned; the language comes from Target language). Optional CPU voice modes: **Match voice to speaker gender** (a 0.64 MB offline classifier picks a male/female bank voice per chunk) and **Different voice per speaker** (polyvoice speaker diarization gives each speaker in the session a distinct voice).
+- **Background layer** — optional **Keep background music/noise (voices removed — App mode)** checkbox: an HT-Demucs vocals specialist (ONNX, CPU-only, ~158 MB) removes the original voices from the captured audio and plays the instrumental bed (music, ambience, noise) under the dub. First bed segment after ~9 s (7.8 s window + one model run), then continuous (5.85 s hop, ~0.3× realtime on CPU); applies live; App (Mute and Dub Over) mode only — System loopback logs a hint and stays dry. `keep_background_device: "cuda"` in `opendub-config.json` runs it on the GPU instead (needs `onnxruntime-gpu` + ~8 GB free VRAM; falls back to CPU when unavailable).
 - **100% local & open** — llama.cpp (CUDA / Vulkan / CPU) + faster-whisper + Qwen3-TTS; no internet after the one-time model download; the local TTS / translator servers are protected with a per-install API key.
 - **Simple** — one dark-themed desktop app for Windows & Linux, no CLI needed.
 
@@ -61,6 +62,7 @@ If Python packages are missing, the app offers to create a private virtual envir
    - bundled default voice reference → `models\`
    - whisper model (`Systran/faster-whisper-large-v3`, ~3 GB)
    - optional voice modes: gender voice classifier (0.64 MB ONNX → `models\gender_classifier_200k.onnx`) and speaker diarization models (polyvoice, ~8.5 MB → `models\polyvoice\`)
+   - optional background layer: background voice remover — HT-Demucs FT vocals specialist ONNX (MIT, ~158 MB → `models\demucs\htdemucs_ft_vocals_fp16weights.onnx`)
 2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
 3. **▶ Start dubbing.**
 
@@ -75,7 +77,7 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 | Group | Options |
 |---|---|
 | Voice | dropdown: **Default voice (bundled)** · any clip in `assets/voices/` (`Female 03`, `Male 06 · Australian`, …) · custom reference clip (3–30 s) + transcript · Preview voice — any voice works with every target language (timbre cloned, language follows Target language) · checkboxes: **Match voice to speaker gender** (per chunk: male/female bank voice matched to the speaker, keeps your chosen voice if its gender fits) · **Different voice per speaker (diarization)** (each speaker detected by polyvoice in the session gets its own bank voice, gender-matched on first detection; log shows `speaker N detected (…) → voice …` and `→ spk N`) — both apply live |
-| Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Dub volume** slider (0–100 %, applies live while dubbing) |
+| Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Dub volume** slider (0–100 %, applies live while dubbing) · checkbox **Keep background music/noise (voices removed — App mode)**: HT-Demucs vocals specialist ONNX on CPU (8 threads) removes the original voices and plays the music/noise bed under the dub; first bed after ~9 s, then continuous; logs `background separator ready (demucs vocals, cpu)`; live toggle; `keep_background_device: "cuda"` in the config opts into CUDA when ~8 GB VRAM is free (auto-falls back to CPU) |
 | Engine | Whisper: large-v3 / medium / small · source language dropdown (35+ named languages, or Auto = all whisper languages) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap (default 0.6 s) · max chunk length (default 9 s) |
 | App | dark/light theme · auto-start TTS server · live level meter + dub volume slider · timing log · remembers window position & size (centered on first launch) · single-instance guard · live config saved atomically (`opendub-config.json`) |
 
@@ -92,17 +94,18 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 | `scripts/pulse.py` | Linux audio backend (PulseAudio via `pactl`/`pacat`/`parec`) |
 | `scripts/speaker_gender.py` | tiny offline gender classifier (ONNX, 0.64 MB; pure numpy/scipy 40-MFCC front end) |
 | `scripts/speaker_diarize.py` | session-level speaker tracker (polyvoice; anchor-probe rolling identity across chunks) |
+| `scripts/background_sep.py` | background music/noise bed: HT-Demucs vocals specialist (ONNX, CPU, `device="cuda"` opt-in) + streaming overlap-add `BedStreamer` |
 | `scripts/` | dev & benchmark helpers (file dubbing, live-dub CLI, whisper tests, clip recorder, splash GIF renderer) — not needed by the app |
 | `assets/` | bundled default voice reference, splash GIF, demo clip (`opendub-demo.mp4`), 20 voice clips (`voices/`) |
 | `models/`, `llama-cpp/`, `llama-cpp-linux/` | auto-downloaded, git-ignored |
 | `docs/STATE-2026-12-24.md` | historical engineering record (pre-rename era: tests, measurements, caveats) |
 | `docs/LINUX-WSL-TESTING.md` | how Linux support was built & tested in WSL2 (reproducible steps) |
 | `docs/FIX-PLAN-2026-12-25.md` | code-review findings & fix plan (Phases 1–3) with verification records |
-| `docs/FUTURE-WORK-2026-12-25.md` | future work: source-language re-detection; research findings + implementation notes for gender matching and speaker diarization; vocal-removal / instrumental-extraction research (background music & noise layer) |
+| `docs/FUTURE-WORK-2026-12-25.md` | future work: source-language re-detection; research findings + implementation notes for gender matching, speaker diarization and the background music/noise layer (vocal-removal research + benchmarks) |
 
 ## License
 
-App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT), gender voice classifier (MIT), polyvoice (MIT).
+App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT), gender voice classifier (MIT), polyvoice (MIT), HT-Demucs (MIT).
 
 ---
 

@@ -222,7 +222,33 @@ concrete need; if tried, start with polyvoice on a rolling window in a backgroun
   both texts ≥ 12 characters. The running text-guard window (`recent`, last 3 accepted normalised texts)
   must never hold single-symbol junk.
 
-## 5. Vocal removal / instrumental extraction (background music & noise layer) — findings shared 2026-12-25
+## 5. Vocal removal / instrumental extraction (background music & noise layer) — findings shared 2026-12-25 — IMPLEMENTED (demucs, CPU)
+
+> **Implemented 2026-12-25** (`scripts/background_sep.py`, model `models/demucs/htdemucs_ft_vocals_fp16weights.onnx`,
+> 165,612,636 B = 158 MB, MIT — StemSplitio export of Meta's HT-Demucs FT vocals specialist, downloaded by
+> Setup / Models… as optional component `background`; no new pip deps — onnxruntime + scipy/numpy only).
+>
+> - `BackgroundSeparator(model_path, threads=8, device="cpu"|"cuda")`: 16 kHz mono → 44.1 kHz (`resample_poly`),
+>   one ONNX run per 7.8 s fixed-shape segment (343,980 samples, stereo), instrumental = `mix − vocals`
+>   (output row 3), back to 16 kHz mono; `device="cuda"` uses `CUDAExecutionProvider` (HEURISTIC cuDNN search)
+>   when available and falls back to CPU, reporting `sep.device`. Default CPU (8 threads).
+> - `BedStreamer`: streaming overlap-add (window 7.8 s, hop 5.85 s = 25 % overlap, triangular window, same
+>   scheme as demucs-onnx chunked inference), feeds 16 kHz blocks → emits 5.85 s bed segments; first segment
+>   after 7.8 s of captured audio + one model run (~1.4–1.8 s), then one per 5.85 s of audio.
+> - Engine (`DubEngine`): capture tap `_bg_feed` (app-mode capture paths only) → `_bed_worker` thread (loads
+>   the model lazily, logs `background separator ready (demucs vocals, cpu) in 5.6s`; missing model logs
+>   `background separator model missing — click 'Setup / Models…' (background layer off)` once and retries) →
+>   `bed_q` → `_bed_player` thread (second output stream on the selected device, Windows PortAudio / Linux pacat,
+>   0.1 s blocks for fast live toggle-off), mixed by the OS with the dub player. Config `keep_background`
+>   (default False) + hidden option `keep_background_device: "cpu"|"cuda"`. App (Mute and Dub Over) mode only;
+>   System loopback logs `background layer: needs App (Mute and Dub Over) mode — inactive in system loopback`.
+> - UI: Audio panel checkbox **"Keep background music/noise (voices removed — App mode)"**, live toggle
+>   (`background layer: on …` / `background layer: off`); default window 820×880 (log box 168 px).
+> - Verified: `tmp/background_sep_test.py` ALL PASS (speech attenuation −16.8 dB, music preservation
+>   +17.5 dB, no OLA seam dropouts, 20 s streamed in 5.1–6.4 s); `tmp/background_engine_test.py` ALL PASS
+>   (missing→present reload, 3 segments from 20 s stream, loopback hint + drain, live off/on); GUI test
+>   `tmp/background_gui_test.py` ALL PASS. Model copied to `models\demucs\` here; Setup download path uses the
+>   same `_download_file` resume path as the other optional models (not re-exercised end-to-end for this file).
 
 Goal: an audio layer that **suppresses speech while preserving background music and ambient noise**, so the
 original voices can be hidden while the dub plays over the music/noise bed. In the literature this is
@@ -421,8 +447,21 @@ lower = more speech removed) and music preservation (`music vs err`, higher = cl
 Conclusions so far: **CPU-only is comfortably real-time for per-chunk separation** (5 s chunk ~1.25 s,
 9 s chunk ~2.6 s, ~3 s model load), so demucs does not need the GPU that Whisper/TTS/MT already share.
 fp16weights == fp32 in quality and speed here, at half the download → use `fp16weights`.
-GPU (CUDA EP) benchmark pending: the active `onnxruntime` in the env is CPU-only 1.32 and `onnxruntime-gpu`
-1.22 needs CUDA 12 DLLs (cu12 wheels present); benchmark planned with the app stopped (it holds ~8.4 GB VRAM).
+GPU (CUDA EP) results (onnxruntime-gpu 1.22 staged in `tmp/ortgpu122` + CUDA 12.9 DLLs, app stopped, idle
+928 MB VRAM; fp16weights model also tested on CPU 1.22: 1.45 s / 7.8 s seg, 5 s chunk 1.42 s, 9 s 2.79 s):
+
+| Config | Load | 7.8 s seg | 5 s chunk | 9 s chunk | Quality | Peak GPU mem |
+|---|---:|---:|---:|---:|---|---:|
+| CUDA fp32 (HEURISTIC cuDNN) | 8.1 s | 0.10 s (RTF 0.01) | 0.10 s | 0.21 s | identical (−16.7 / +16.1; noise −12.1 / +12.1) | 8369 MB (+7.4 GB) |
+| CUDA fp16weights (HEURISTIC) | 6.4 s | 0.10 s (RTF 0.01) | 0.10 s | 0.21 s | identical | 8339 MB (+7.4 GB) |
+
+CUDA is ~12× faster but peaks at **+7.4 GB VRAM** — does not fit beside Whisper+TTS+MT (8.4 GB on the 12 GB
+RTX 3080 Ti). Leaner CUDA configs were tried and rejected: `cudnn_conv_algo_search=DEFAULT` makes conv ops
+run in "Fallback mode. May be extremely slow." (minute-long runs, 333 W), and `gpu_mem_limit` caps + disabled
+memory pattern also stalled. So the layer is **CPU by default** on this machine, with the code path kept for
+bigger GPUs: `keep_background_device: "cuda"` in the config (+ onnxruntime-gpu + ~8 GB free VRAM), falling
+back to CPU when CUDA is unavailable.
+
 Quant options checked: GGUF `thepatch/htdemucs-GGUF` publishes only F16/F32 (no q4; `demucs.cpp` uses GGML,
 not GGUF, and llama.cpp has no Demucs runtime); fp8 is not available on Ampere/ORT (no FP8 hardware on
 RTX 3080 Ti); fp16weights ONNX is the practical low-precision variant, int8 dynamic quant (cross-transformer

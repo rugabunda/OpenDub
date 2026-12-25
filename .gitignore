@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 /models/*.gguf
 /models/*.onnx
+/models/demucs/
 /models/polyvoice/
 /models/.cache/
 /llama-cpp/
