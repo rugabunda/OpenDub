@@ -2381,6 +2381,7 @@ class OpenDubApp(_TkStub):
         self._server_lock = threading.Lock()
         self._mt_lock = threading.Lock()
         self._mt_restarting = False
+        self._mt_starting = False       # a live target switch is bringing Hy-MT3 up (watchdog must not call it dead)
         self._restart_after_mt = False
         self._mt_release_lock = threading.Lock()
         self._mt_release_gen = 0
@@ -3351,7 +3352,8 @@ class OpenDubApp(_TkStub):
                                and mt_model_ok())
                 except Exception:
                     need_mt = False
-                if need_mt and not mt_healthy() and not getattr(self, "_mt_restarting", False):
+                if (need_mt and not mt_healthy() and not getattr(self, "_mt_restarting", False)
+                        and not getattr(self, "_mt_starting", False)):
                     self._mt_restarting = True
                     try:
                         self._ui_log("translator server stopped responding — restarting…")
@@ -3702,7 +3704,7 @@ class OpenDubApp(_TkStub):
         self.engine.retarget(want["mode"], want["pid"], want["capture"])
 
     def _on_target_change(self, *_):
-        """Target language picked: save it, restart live dubbing in the new language, free translator VRAM for English."""
+        """Target language picked: save it, switch a live engine in place (no restart), free translator VRAM for English."""
         self._save_cfg()
         tl = self._current_target_code()
         tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
@@ -3745,6 +3747,7 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
         if code != "en":
             self._cancel_mt_release()
+            self._mt_starting = True
             threading.Thread(target=self._ensure_mt_for_engine, args=(eng,), daemon=True,
                              name="opendub-mt-start").start()
         else:
@@ -3761,6 +3764,7 @@ class OpenDubApp(_TkStub):
                 eng.mt_ready()          # on failure the worker's mt_translate logs the error per chunk
             except Exception:
                 pass
+            self._mt_starting = False
 
     def _cancel_mt_release(self):
         with self._mt_release_lock:
