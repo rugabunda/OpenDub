@@ -254,6 +254,47 @@ def _other_instance_running(own_lock=None):
     _release_instance_lock(fh)
     return False
 
+
+def _load_or_create_api_key() -> str:
+    """Per-install random key for the local llama-server instances (they bind 0.0.0.0 on WSL)."""
+    p = TMP / "api_key"
+    try:
+        if p.is_file():
+            k = p.read_text(encoding="utf-8").strip()
+            if len(k) >= 16:
+                return k
+        import secrets
+        k = secrets.token_hex(16)
+        try:
+            fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(k)
+        except Exception:
+            p.write_text(k, encoding="utf-8")
+        try:
+            if os.name != "nt":
+                os.chmod(p, 0o600)
+        except Exception:
+            pass
+        return k
+    except Exception:
+        return ""
+
+
+API_KEY = _load_or_create_api_key()
+AUTH_HEADERS = {"Authorization": f"Bearer {API_KEY}"} if API_KEY else {}
+_HTTP_TL = threading.local()
+
+
+def _http() -> requests.Session:
+    """Per-thread keep-alive HTTP session for the local llama-server calls."""
+    s = getattr(_HTTP_TL, "s", None)
+    if s is None:
+        s = requests.Session()
+        _HTTP_TL.s = s
+    return s
+
+
 LLAMA_RELEASE_TAG = "b13705"
 
 
@@ -641,9 +682,24 @@ def resolve_target_code(value) -> str:
     return v if v in TARGET_NAME_BY_CODE else "en"
 
 
+# Short voice-preview sentences in every voiced language (the preview is spoken in the current target language).
+PREVIEW_TEXTS = {
+    "en": "This is a preview of the dubbing voice. The weather today is warm and calm.",
+    "es": "Esta es una muestra de la voz de doblaje. Hoy hace buen tiempo y el mar está tranquilo.",
+    "fr": "Voici un aperçu de la voix de doublage. Le temps est doux aujourd'hui et la mer est calme.",
+    "de": "Dies ist eine Hörprobe der Synchronstimme. Das Wetter ist heute warm und ruhig.",
+    "it": "Questa è un'anteprima della voce di doppiaggio. Oggi il tempo è mite e il mare è calmo.",
+    "pt": "Esta é uma prévia da voz de dublagem. O tempo hoje está quente e calmo.",
+    "ru": "Это пример голоса для озвучивания. Сегодня тёплая и спокойная погода.",
+    "ja": "これは吹き替え音声のサンプルです。今日は暖かく穏やかな天気です。",
+    "ko": "이것은 더빙 목소리 미리듣기입니다. 오늘 날씨는 따뜻하고 잔잔합니다.",
+    "zh": "这是配音音色的试听示例。今天天气温暖而平静。",
+}
+
+
 def tts_healthy(timeout: float = 1.5) -> bool:
     try:
-        r = requests.get(TTS_URL + "/health", timeout=timeout)
+        r = _http().get(TTS_URL + "/health", timeout=timeout, headers=AUTH_HEADERS)
         return r.status_code == 200 and "ok" in r.text
     except Exception:
         return False
@@ -662,7 +718,7 @@ def _file_ok(p: Path, expected=None) -> bool:
 
 def mt_healthy(timeout: float = 1.5) -> bool:
     try:
-        r = requests.get(MT_URL + "/health", timeout=timeout)
+        r = _http().get(MT_URL + "/health", timeout=timeout, headers=AUTH_HEADERS)
         return r.status_code == 200 and "ok" in r.text
     except Exception:
         return False
@@ -678,7 +734,7 @@ def mt_translate(text: str, target_name: str, timeout: float = 20.0) -> str:
               ". Note that you should only output the translated result without any additional explanation:\n\n" + text)
     body = {"messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "top_p": 0.6,
             "top_k": 20, "max_tokens": max(64, min(512, len(text) * 3)), "stream": False}
-    r = requests.post(MT_URL + "/v1/chat/completions", json=body, timeout=timeout)
+    r = _http().post(MT_URL + "/v1/chat/completions", json=body, timeout=timeout, headers=AUTH_HEADERS)
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
     j = r.json()
@@ -1252,6 +1308,8 @@ class TTSServer(_LlamaServer):
                 "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
         if build == "cpu":      # CPU-only build: use all cores, smaller context to save RAM
             args += ["-t", str(max(1, os.cpu_count() or 4))]
+        if API_KEY:
+            args += ["--api-key", API_KEY]
         return args
 
 
@@ -1278,6 +1336,8 @@ class MTTServer(_LlamaServer):
                 "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
         if build == "cpu":
             args += ["-t", str(max(1, os.cpu_count() or 4))]
+        if API_KEY:
+            args += ["--api-key", API_KEY]
         return args
 
 
@@ -1421,6 +1481,12 @@ class DubEngine:
             self.volume = max(0.0, min(1.0, float(cfg.get("volume", 100)) / 100.0))
         except Exception:
             self.volume = 1.0
+        self._target_lock = threading.Lock()
+        self._target_code = resolve_target_code(cfg.get("target_lang"))
+        self._target_name = TARGET_NAME_BY_CODE.get(self._target_code, "English")
+        self._mt_ready = threading.Event()
+        if self._target_code == "en":
+            self._mt_ready.set()
 
     def set_volume(self, percent):
         """Live dub playback volume, 0-100 % (applies to the next audio blocks)."""
@@ -1428,6 +1494,30 @@ class DubEngine:
             self.volume = max(0.0, min(1.0, float(percent) / 100.0))
         except Exception:
             pass
+
+    def current_target_code(self) -> str:
+        return getattr(self, "_target_code", "en")
+
+    def set_target_lang(self, value) -> bool:
+        """Change the target language of the running engine in place — no whisper reload, no capture restart
+        (task and target name are per-chunk arguments of wm.transcribe / mt_translate). The worker waits on
+        mt_ready() before transcribing chunks for a non-English target."""
+        code = resolve_target_code(value)
+        with self._target_lock:
+            if code == self._target_code:
+                return False
+            self._target_code = code
+            self._target_name = TARGET_NAME_BY_CODE.get(code, "English")
+            self.cfg["target_lang"] = code
+            if code == "en":
+                self._mt_ready.set()
+            else:
+                self._mt_ready.clear()
+        return True
+
+    def mt_ready(self):
+        """Called by the app when the translator server is up (or its start attempt finished)."""
+        self._mt_ready.set()
 
     def start(self):
         self._app_sink_state = None
@@ -1663,9 +1753,6 @@ class DubEngine:
             return
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
-        target_code = resolve_target_code(cfg.get("target_lang"))
-        target_name = TARGET_NAME_BY_CODE.get(target_code, "English")
-        whisper_task = "translate" if target_code == "en" else "transcribe"
         recent = []         # last emitted normalized texts -> duplicate/loop guard
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
@@ -1698,6 +1785,17 @@ class DubEngine:
             audio = pending
             pending = None
             t1 = time.time()
+            with self._target_lock:                 # target may be switched live -> read per chunk
+                target_code = self._target_code
+                target_name = self._target_name
+                mt_ready = self._mt_ready
+            whisper_task = "translate" if target_code == "en" else "transcribe"
+            if whisper_task == "transcribe" and not mt_ready.is_set():
+                self.log("waiting for the translator server…")
+                if not mt_ready.wait(45.0) or self.stop_ev.is_set():
+                    if not self.stop_ev.is_set():
+                        self.log("translator server not ready — chunk skipped")
+                    continue
             try:
                 segs, _info = wm.transcribe(audio, task=whisper_task, language=lang_arg,
                                             condition_on_previous_text=False)
@@ -1751,7 +1849,7 @@ class DubEngine:
             r = None
             for attempt in range(2):
                 try:
-                    r = requests.post(TTS_URL + "/tts", json=body, timeout=180)
+                    r = _http().post(TTS_URL + "/tts", json=body, timeout=180, headers=AUTH_HEADERS)
                     break
                 except Exception as e:
                     if attempt == 0 and not self.stop_ev.is_set():
@@ -2284,6 +2382,10 @@ class OpenDubApp(_TkStub):
         self._mt_lock = threading.Lock()
         self._mt_restarting = False
         self._restart_after_mt = False
+        self._mt_release_lock = threading.Lock()
+        self._mt_release_gen = 0
+        self._preview_abort = None
+        self._preview_stream = None
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
         self._t0 = time.time()
         self._setup_thread = None
@@ -2804,7 +2906,7 @@ class OpenDubApp(_TkStub):
         self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABEL_VALUES, state="readonly", width=15)
         self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        ttk.Label(e, text="Auto = this PC's language · English: whisper translate (one pass) · others: transcribe → Hy-MT3 → Qwen3-TTS",
+        ttk.Label(e, text="Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS",
                   style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
         self.lbl_engine_info.grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
@@ -2852,14 +2954,12 @@ class OpenDubApp(_TkStub):
             if IS_WIN:
                 d = find_silent_sink()
                 if d is not None:
-                    s = (f"App mode: original audio is parked on the silent sink '{d.FriendlyName}' while dubbing — "
-                         "you hear only the English dub.")
+                    s = f"App mode: original audio → silent sink '{d.FriendlyName}' while dubbing — you hear only the dub."
                 else:
                     s = ("App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, "
                          "or use System loopback.")
             else:
-                s = ("App mode: the app's stream is moved to a private silent OpenDub sink while dubbing — "
-                     "you hear only the English dub.")
+                s = "App mode: the app's stream → private silent OpenDub sink — you hear only the dub."
             self.lbl_sink_hint.config(text=s)
         except Exception:
             pass
@@ -2916,117 +3016,134 @@ class OpenDubApp(_TkStub):
         self.txt.configure(state="disabled")
 
     def _pump(self):
+        """Drain the UI queue. Every message is dispatched in its own try/except, and the pump always
+        reschedules itself: one bad handler can never freeze the log / state / indicator updates."""
         try:
             while True:
                 kind, val = self.ui_q.get_nowait()
-                if kind == "log":
-                    self._append_log(val)
-                elif kind == "rms":
-                    self.meter["value"] = max(0.0, min(100.0, float(val) * 100.0))
-                elif kind == "server":
-                    if val is None:
-                        self.lbl_server.config(text="◌ TTS server loading…", fg="#e0a800")
-                        try:
-                            self.btn_server.config(text="Starting…")
-                        except Exception:
-                            pass
-                    elif val:
-                        self.lbl_server.config(text=f"● TTS server ready (:{TTS_PORT})", fg="#1a7f37")
-                        try:
-                            self.btn_server.config(text="Stop TTS server")
-                        except Exception:
-                            pass
-                    else:
-                        self.lbl_server.config(text="○ TTS server not running", fg="#a00")
-                        try:
-                            self.btn_server.config(text="Start TTS server")
-                        except Exception:
-                            pass
-                elif kind == "devices":
-                    loops, outs, def_name = val[:3]
-                    def_out = val[3] if len(val) > 3 else ""
-                    self.cap_map = {n: i for i, n in loops}
-                    self.out_map = {n: i for i, n in outs}
-                    self.cb_cap["values"] = [n for _, n in loops]
-                    self.cb_out["values"] = [n for _, n in outs]
-                    self._update_sink_hint()
-                    if loops:
-                        pref = self.cfg.get("capture") or ""
-                        self.v_cap.set(pref if pref in self.cap_map else (def_name or loops[0][1]))
-                    if outs:
-                        pref = self.cfg.get("output") or ""
-                        if pref in self.out_map:
-                            self.v_out.set(pref)
-                        elif def_out and def_out in self.out_map:
-                            self.v_out.set(def_out)
-                        else:
-                            self.v_out.set(next((n for _, n in outs if "Speakers" in n), outs[0][1]))
-                elif kind == "apps":
-                    self.app_map = {f"{n} (pid {p})": p for n, p in val}
-                    if not self.app_map:
-                        note = "(no app is playing audio — start playback; list refreshes automatically)"
-                        self.cb_app["values"] = [note]
-                        self.v_app.set(note)
-                    else:
-                        self.cb_app["values"] = list(self.app_map.keys())
-                        if self.v_app.get() not in self.app_map:      # keep the user's current choice
-                            want = int(self.cfg.get("app_pid") or 0)
-                            sel = next((k for k, v in self.app_map.items() if v == want), "")
-                            if not sel:
-                                sel = next(iter(self.app_map), "")
-                            self.v_app.set(sel)
+                try:
+                    self._pump_one(kind, val)
+                except Exception as e:
                     try:
-                        if self.engine is not None and not self.engine_busy and self.v_mode.get() == "app":
-                            self._sync_engine_capture(quiet=True)
-                    except Exception:
-                        pass
-                elif kind == "setup_done":
-                    ok, cancelled = val
-                    if cancelled:
-                        self._ui_log("setup: download cancelled — run 'Setup / Models…' again to resume")
-                    elif ok:
-                        self._dialog("OpenDub — setup complete",
-                                     "All components are ready.\n\nIf 'auto-start server' is on, the TTS server starts automatically.")
-                    else:
-                        self._dialog("OpenDub — download failed",
-                                     "Some downloads did not finish (network/firewall/disk?).\n\n"
-                                     "Partial files are kept. Check the log, then click "
-                                     "'Setup / Models…' to retry — no need to restart OpenDub.")
-                elif kind == "mt_done":
-                    pending = bool(getattr(self, "_restart_after_mt", False)) and self.engine is not None
-                    self._restart_after_mt = False
-                    if val:
-                        if pending and self._current_target_code() != self._engine_target_code():
-                            tlbl = next((l for c, l, _ in TARGET_LANGS if c == self._current_target_code()),
-                                        self.v_target.get())
-                            self._restart_dubbing(f"translator ready — target language → {tlbl}")
-                        elif pending:
-                            self._ui_log("translator ready — target language unchanged; dubbing continues")
-                        else:
-                            self._dialog("OpenDub — translator ready",
-                                         "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
-                    else:
-                        if pending:
-                            self._revert_target_to_engine()
-                        self._dialog("OpenDub — download failed",
-                                     "The translator model did not finish downloading.\n\n"
-                                     "Partial files are kept — press Start dubbing to retry.")
-                elif kind == "state":
-                    self.lbl_state.config(text=val)
-                elif kind == "btn_idle":
-                    self.btn_toggle.config(text="▶  Start dubbing")
-                elif kind == "check_target":
-                    # target language / capture changed while the engine was starting/restarting -> apply it now
-                    try:
-                        if self.engine is not None and not self.engine_busy:
-                            if self._current_target_code() != self._engine_target_code():
-                                self._on_target_change()
-                            self._sync_engine_capture()
+                        self._append_log(f"ui error ({kind}): {_short_err(e)}")
                     except Exception:
                         pass
         except queue.Empty:
             pass
-        self.after(80, self._pump)
+        try:
+            if self.winfo_exists():
+                self.after(80, self._pump)
+        except Exception:
+            pass
+
+    def _pump_one(self, kind, val):
+        if kind == "log":
+            self._append_log(val)
+        elif kind == "rms":
+            self.meter["value"] = max(0.0, min(100.0, float(val) * 100.0))
+        elif kind == "server":
+            if val is None:
+                self.lbl_server.config(text="◌ TTS server loading…", fg="#e0a800")
+                try:
+                    self.btn_server.config(text="Starting…")
+                except Exception:
+                    pass
+            elif val:
+                self.lbl_server.config(text=f"● TTS server ready (:{TTS_PORT})", fg="#1a7f37")
+                try:
+                    self.btn_server.config(text="Stop TTS server")
+                except Exception:
+                    pass
+            else:
+                self.lbl_server.config(text="○ TTS server not running", fg="#a00")
+                try:
+                    self.btn_server.config(text="Start TTS server")
+                except Exception:
+                    pass
+        elif kind == "devices":
+            loops, outs, def_name = val[:3]
+            def_out = val[3] if len(val) > 3 else ""
+            self.cap_map = {n: i for i, n in loops}
+            self.out_map = {n: i for i, n in outs}
+            self.cb_cap["values"] = [n for _, n in loops]
+            self.cb_out["values"] = [n for _, n in outs]
+            self._update_sink_hint()
+            # keep a valid selection the user already made in the UI; only fill missing/unknown ones
+            if loops and self.v_cap.get() not in self.cap_map:
+                pref = self.cfg.get("capture") or ""
+                self.v_cap.set(pref if pref in self.cap_map else (def_name or loops[0][1]))
+            if outs and self.v_out.get() not in self.out_map:
+                pref = self.cfg.get("output") or ""
+                if pref in self.out_map:
+                    self.v_out.set(pref)
+                elif def_out and def_out in self.out_map:
+                    self.v_out.set(def_out)
+                else:
+                    self.v_out.set(next((n for _, n in outs if "Speakers" in n), outs[0][1]))
+        elif kind == "apps":
+            self.app_map = {f"{n} (pid {p})": p for n, p in val}
+            if not self.app_map:
+                note = "(no app is playing audio — start playback; list refreshes automatically)"
+                self.cb_app["values"] = [note]
+                self.v_app.set(note)
+            else:
+                self.cb_app["values"] = list(self.app_map.keys())
+                if self.v_app.get() not in self.app_map:      # keep the user's current choice
+                    want = int(self.cfg.get("app_pid") or 0)
+                    sel = next((k for k, v in self.app_map.items() if v == want), "")
+                    if not sel:
+                        sel = next(iter(self.app_map), "")
+                    self.v_app.set(sel)
+            try:
+                if self.engine is not None and not self.engine_busy and self.v_mode.get() == "app":
+                    self._sync_engine_capture(quiet=True)
+            except Exception:
+                pass
+        elif kind == "setup_done":
+            ok, cancelled = val
+            if cancelled:
+                self._ui_log("setup: download cancelled — run 'Setup / Models…' again to resume")
+            elif ok:
+                self._dialog("OpenDub — setup complete",
+                             "All components are ready.\n\nIf 'auto-start server' is on, the TTS server starts automatically.")
+            else:
+                self._dialog("OpenDub — download failed",
+                             "Some downloads did not finish (network/firewall/disk?).\n\n"
+                             "Partial files are kept. Check the log, then click "
+                             "'Setup / Models…' to retry — no need to restart OpenDub.")
+        elif kind == "mt_done":
+            pending = bool(getattr(self, "_restart_after_mt", False)) and self.engine is not None
+            self._restart_after_mt = False
+            if val:
+                if pending and self._current_target_code() != self._engine_target_code():
+                    tlbl = next((l for c, l, _ in TARGET_LANGS if c == self._current_target_code()),
+                                self.v_target.get())
+                    self._apply_target_live(self._current_target_code(), tlbl,
+                                            why=f"translator ready — target language → {tlbl}")
+                elif pending:
+                    self._ui_log("translator ready — target language unchanged; dubbing continues")
+                else:
+                    self._dialog("OpenDub — translator ready",
+                                 "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
+            else:
+                if pending:
+                    self._revert_target_to_engine()
+                self._dialog("OpenDub — download failed",
+                             "The translator model did not finish downloading.\n\n"
+                             "Partial files are kept — press Start dubbing to retry.")
+        elif kind == "state":
+            self.lbl_state.config(text=val)
+        elif kind == "btn_idle":
+            self.btn_toggle.config(text="▶  Start dubbing")
+        elif kind == "check_target":
+            # target language / capture changed while the engine was starting -> apply it now
+            try:
+                if self.engine is not None and not self.engine_busy:
+                    if self._current_target_code() != self._engine_target_code():
+                        self._on_target_change()
+                    self._sync_engine_capture()
+            except Exception:
+                pass
 
     def _server_poll(self):
         while True:
@@ -3129,7 +3246,7 @@ class OpenDubApp(_TkStub):
                 outs = []
                 for i in range(p.get_device_count()):
                     d = p.get_device_info_by_index(i)
-                    if d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 2 and not d.get("isLoopbackDevice", False):
+                    if d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 1 and not d.get("isLoopbackDevice", False):
                         outs.append((i, d["name"]))
                 p.terminate()
                 self.ui_q.put(("devices", (loops, outs, def_name)))
@@ -3393,42 +3510,109 @@ class OpenDubApp(_TkStub):
         ref_p = self.v_ref.get().strip()
         ref_t = self.v_reftext.get().strip()
         asset_p = self._voice_map.get(label)
-        out_sink = self.v_out.get().strip()
+        out_name = self.v_out.get().strip()          # "Play dub to" selection (device/sink description)
+        prev_code = self._current_target_code()      # preview speaks the current target language
+        eng_play = self.engine.playing if self.engine is not None else None
+        ev = threading.Event()
+        old_ev, self._preview_abort = self._preview_abort, ev
+        if old_ev is not None:
+            old_ev.set()                             # a new preview click aborts the previous one
 
         def run():
-            if not self._ensure_server():
-                self._ui_log("TTS server not available")
-                return
-            body = {"input": "This is a preview of the dubbing voice. The weather today is warm and calm.", "lang": "en"}
-            if label == CUSTOM_VOICE_LABEL:
-                if not ref_p or not os.path.isfile(ref_p):
-                    self._ui_log("custom voice: pick a reference clip first")
-                    return
-                body["speaker_ref_b64"] = base64.b64encode(open(ref_p, "rb").read()).decode("ascii")
-                if ref_t:
-                    body["speaker_ref_text"] = ref_t
-            elif asset_p and os.path.isfile(asset_p):
-                body["speaker_ref_b64"] = base64.b64encode(open(asset_p, "rb").read()).decode("ascii")
-            elif DEFAULT_REF.is_file():
-                body["speaker_ref_b64"] = base64.b64encode(DEFAULT_REF.read_bytes()).decode("ascii")
-                body["speaker_ref_text"] = DEFAULT_REF_TEXT
             try:
-                r = requests.post(TTS_URL + "/tts", json=body, timeout=120)
+                if not self._ensure_server():
+                    self._ui_log("TTS server not available")
+                    return
+                body = {"input": PREVIEW_TEXTS.get(prev_code, PREVIEW_TEXTS["en"]), "lang": prev_code}
+                if label == CUSTOM_VOICE_LABEL:
+                    if not ref_p or not os.path.isfile(ref_p):
+                        self._ui_log("custom voice: pick a reference clip first")
+                        return
+                    body["speaker_ref_b64"] = base64.b64encode(open(ref_p, "rb").read()).decode("ascii")
+                    if ref_t:
+                        body["speaker_ref_text"] = ref_t
+                elif asset_p and os.path.isfile(asset_p):
+                    body["speaker_ref_b64"] = base64.b64encode(open(asset_p, "rb").read()).decode("ascii")
+                elif resolve_default_ref() is not None:
+                    body["speaker_ref_b64"] = base64.b64encode(resolve_default_ref().read_bytes()).decode("ascii")
+                    body["speaker_ref_text"] = DEFAULT_REF_TEXT
+                r = _http().post(TTS_URL + "/tts", json=body, timeout=120, headers=AUTH_HEADERS)
                 if r.status_code != 200:
                     self._ui_log(f"preview failed: HTTP {r.status_code}")
                     return
-                f = TMP / "preview.wav"
-                f.write_bytes(r.content)
+                if ev.is_set():
+                    return
                 if IS_WIN:
-                    import winsound
-                    winsound.PlaySound(str(f), winsound.SND_FILENAME)
+                    self._play_preview_win(r.content, out_name, ev, eng_play)
                 else:
                     import pulse
-                    pulse.play_file(str(f), device=out_sink or None)
+                    sink = next((s["name"] for s in pulse.list_sinks()
+                                 if out_name in (s["description"], s["name"])), None)
+                    f = TMP / f"preview-{os.getpid()}-{int(time.time() * 1000)}.wav"
+                    f.write_bytes(r.content)
+                    if eng_play is not None:
+                        eng_play.set()               # loopback capture skips the preview (no self-dub)
+                    try:
+                        pulse.play_file(str(f), device=sink)
+                    finally:
+                        if eng_play is not None:
+                            eng_play.clear()
+                        try:
+                            f.unlink()
+                        except Exception:
+                            pass
             except Exception as e:
                 self._ui_log(f"preview error: {e}")
 
-        threading.Thread(target=run, daemon=True).start()
+        threading.Thread(target=run, daemon=True, name="opendub-preview").start()
+
+    def _play_preview_win(self, wav_content, out_name, ev, eng_play=None):
+        """Play the preview WAV on the selected Windows output device (not winsound/default device) and
+        hold the engine's `playing` flag while it sounds so a live dub does not re-capture it."""
+        p = pa.PyAudio()
+        st = None
+        try:
+            dev = DubEngine._output_device_info(self, p, out_name)
+            if dev is None:
+                raise RuntimeError("no output device found")
+            sr = int(dev["defaultSampleRate"])
+            ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
+            au = wav_bytes_to_float(wav_content, sr)
+            frames = np.repeat(au[:, None], ch, axis=1).astype(np.float32)
+            old = getattr(self, "_preview_stream", None)
+            if old is not None:
+                try:
+                    old.abort_stream()
+                except Exception:
+                    pass
+            st = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
+                        output_device_index=dev["index"], frames_per_buffer=1024)
+            self._preview_stream = st
+            if eng_play is not None:
+                eng_play.set()
+            for k in range(0, len(frames), 2048):
+                if ev.is_set() or self._preview_abort is not ev:
+                    break
+                st.write(frames[k:k + 2048].tobytes())
+        finally:
+            try:
+                if st is not None:
+                    st.stop_stream()
+            except Exception:
+                pass
+            try:
+                if st is not None:
+                    st.close()
+            except Exception:
+                pass
+            if getattr(self, "_preview_stream", None) is st:
+                self._preview_stream = None
+            if eng_play is not None:
+                eng_play.clear()
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
     # ---------- start / stop ----------
     def _current_target_code(self):
@@ -3438,6 +3622,9 @@ class OpenDubApp(_TkStub):
     def _engine_target_code(self):
         """Effective target language code the live engine is actually running with."""
         try:
+            eng = self.engine
+            if eng is not None and hasattr(eng, "current_target_code"):
+                return eng.current_target_code()
             return resolve_target_code(self.engine.cfg.get("target_lang"))
         except Exception:
             return "en"
@@ -3541,16 +3728,58 @@ class OpenDubApp(_TkStub):
             else:
                 self._revert_target_to_engine()
             return
-        self._restart_dubbing(f"target language → {tlbl}")
+        self._apply_target_live(tl, tlbl)
 
-    def _restart_dubbing(self, why):
-        """Stop the live engine and start it again with the current UI settings."""
-        if self.engine is None or self.engine_busy:
+    def _apply_target_live(self, code, label=None, why=None):
+        """Switch the live engine's target language in place (no whisper reload, no capture restart).
+        Non-English targets start Hy-MT3 first (the worker waits for it); English schedules the release."""
+        eng = self.engine
+        if eng is None or self.engine_busy:
             return
-        self._ui_log(f"{why} — restarting dubbing…")
-        self._toggle()                              # stop (joins the in-flight chunk inside _start_engine)
-        if self.engine is None and not self.engine_busy:
-            self._toggle()                          # start again with the new cfg
+        code = resolve_target_code(code)
+        label = label or TARGET_NAME_BY_CODE.get(code, "English")
+        if code == self._engine_target_code():
+            return
+        self._ui_log(f"{why or ('target language → ' + label)} — switching live (no restart)")
+        eng.set_target_lang(code)
+        self._save_cfg()
+        if code != "en":
+            self._cancel_mt_release()
+            threading.Thread(target=self._ensure_mt_for_engine, args=(eng,), daemon=True,
+                             name="opendub-mt-start").start()
+        else:
+            self._schedule_mt_release("target language is English", 1.5)
+
+    def _ensure_mt_for_engine(self, eng):
+        """Bring Hy-MT3 up for a live non-English target, then release the worker to translate."""
+        try:
+            self._ensure_mt_server()
+        except Exception as e:
+            self._ui_log(f"translator server error: {_short_err(e)}")
+        finally:
+            try:
+                eng.mt_ready()          # on failure the worker's mt_translate logs the error per chunk
+            except Exception:
+                pass
+
+    def _cancel_mt_release(self):
+        with self._mt_release_lock:
+            self._mt_release_gen += 1
+
+    def _schedule_mt_release(self, reason="", delay: float = 1.5):
+        """Release Hy-MT3 after `delay` unless a newer target change needs it again (generation guard)."""
+        with self._mt_release_lock:
+            self._mt_release_gen += 1
+            gen = self._mt_release_gen
+
+        def work():
+            time.sleep(max(0.0, delay))
+            with self._mt_release_lock:
+                if gen != self._mt_release_gen:
+                    return
+            self._release_mt_server(reason)
+
+        threading.Thread(target=work, daemon=True, name="opendub-mt-release").start()
 
     def _release_mt_server(self, reason=""):
         """Stop the Hy-MT3 translator server once no live engine needs it (frees ~2 GB VRAM).
@@ -3591,8 +3820,7 @@ class OpenDubApp(_TkStub):
             t.start()
             self._stop_thread = t
             if resolve_target_code(self.cfg.get("target_lang")) == "en" and mt_healthy(0.5):
-                threading.Thread(target=self._release_mt_server, args=("dubbing stopped",),
-                                 daemon=True).start()
+                self._schedule_mt_release("dubbing stopped", 0.3)
             return
         if self.engine_busy:
             return
@@ -3668,6 +3896,7 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("btn_idle", True))
                 return
             if resolve_target_code(cfg.get("target_lang")) != "en":
+                self._cancel_mt_release()
                 if not self._ensure_mt_server():
                     self._ui_log("translator server not ready (Hy-MT3-1.8B) — target language unavailable")
                     self.ui_q.put(("state", "error: translator not running"))
@@ -3704,7 +3933,7 @@ class OpenDubApp(_TkStub):
         if (self.engine is not None
                 and resolve_target_code(self.engine.cfg.get("target_lang")) == "en"
                 and resolve_target_code(cfg.get("target_lang")) == "en"):
-            self._release_mt_server("target language is English")
+            self._schedule_mt_release("target language is English", 0.5)
 
     # ---------- lifecycle ----------
     def _on_close(self):
