@@ -9,3 +9,4 @@ __pycache__/
 /opendub-config.json
 /.venv/
 *.log
+/_clips/
