@@ -61,7 +61,7 @@ If Python packages are missing, the app offers to create a private virtual envir
 2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
 3. **▶ Start dubbing.**
 
-**Target language:** Engine → *Target language* — English (default; whisper translates directly, no extra model) or Spanish / French / German / Italian / Portuguese / Russian / Japanese / Korean / Chinese (Qwen3-TTS voices these). Non-English targets use the **Hy-MT3-1.8B** translator (Apache-2.0, ~1.82 GB, runs in the same llama.cpp runtime); the app offers to download it on first Start (or it lives in `models\Hy-MT3-1.8B-Q8_0.gguf`).
+**Target language:** Engine → *Target language* — **Auto** (default: detects the PC's default language; falls back to English if it is not one of the voiced languages), English (whisper translates directly, no extra model) or Spanish / French / German / Italian / Portuguese / Russian / Japanese / Korean / Chinese (Qwen3-TTS voices these). Non-English targets use the **Hy-MT3-1.8B** translator (Apache-2.0, ~1.82 GB, runs in the same llama.cpp runtime); the app offers to download it on first Start (or it lives in `models\Hy-MT3-1.8B-Q8_0.gguf`).
 
 In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink, auto-detected as **Voicemeeter Input** or **CABLE Input** (VB-CABLE, free — `vb-audio.com/Cable/`), restored on Stop; if neither is installed the app links to the download page or offers System loopback. On Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the English dub.
 
@@ -72,8 +72,8 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 | Group | Options |
 |---|---|
 | Voice | dropdown: Native English default · any clip in `assets/voices/` · custom reference clip (3–30 s) + transcript · Preview voice |
-| Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device |
-| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · **target language** (English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap · max chunk length |
+| Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Dub volume** slider (0–100 %, applies live while dubbing) |
+| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap · max chunk length |
 | App | dark/light theme · auto-start TTS server · live level meter · timing log · remembers window position & size (centered on first launch) |
 
 ## Repo layout

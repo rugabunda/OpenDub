@@ -358,11 +358,12 @@ DEFAULTS = {
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
-    "target_lang": "en",       # output language (Qwen3-TTS): en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
+    "target_lang": "auto",     # output language: auto = this PC's default language; en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 0.5,
     "maxseg": 8.0,
     "minseg": 0.8,
+    "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
     "auto_server": True,
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
@@ -389,6 +390,61 @@ TARGET_LANGS = [
 TARGET_LABELS = [lbl for _, lbl, _ in TARGET_LANGS]
 TARGET_CODE_BY_LABEL = {lbl: code for code, lbl, _ in TARGET_LANGS}
 TARGET_NAME_BY_CODE = {code: name for code, _, name in TARGET_LANGS}
+
+# "Auto" target language: the PC's default UI language, if Qwen3-TTS voices it, else English.
+_LANGID_TO_TARGET = {0x09: "en", 0x0A: "es", 0x0C: "fr", 0x07: "de", 0x10: "it",
+                     0x16: "pt", 0x19: "ru", 0x11: "ja", 0x12: "ko", 0x04: "zh"}
+
+
+def pc_default_language() -> str:
+    """Primary subtag of the PC's default UI language ('en', 'es', 'fr', ...), '' if unknown."""
+    try:
+        if IS_WIN:
+            import ctypes
+            langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            code = _LANGID_TO_TARGET.get(langid & 0x3FF)
+            if code:
+                return code
+            buf = ctypes.create_unicode_buffer(85)
+            if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85) and buf.value:
+                return buf.value.split("-")[0].lower()
+            return ""
+        env = ""
+        for var in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+            val = os.environ.get(var, "").strip()
+            if val:
+                env = val.split(":")[0]
+                break
+        if not env:
+            try:
+                import locale
+                env = locale.getlocale()[0] or ""
+            except Exception:
+                env = ""
+        primary = re.split(r"[._@-]", env)[0].lower() if env else ""
+        return "" if primary in ("", "c", "posix") else primary
+    except Exception:
+        return ""
+
+
+PC_DEFAULT_LANG = pc_default_language()
+AUTO_TARGET_LABEL = "Auto (%s)" % TARGET_NAME_BY_CODE.get(PC_DEFAULT_LANG, "English")
+TARGET_LABEL_VALUES = [AUTO_TARGET_LABEL] + TARGET_LABELS      # combobox values (Auto first)
+TARGET_CODE_BY_LABEL[AUTO_TARGET_LABEL] = "auto"
+
+
+def detect_pc_language() -> str:
+    """Target code used for 'auto': the PC's default language if Qwen3-TTS voices it, else English."""
+    code = pc_default_language()
+    return code if code in TARGET_NAME_BY_CODE else "en"
+
+
+def resolve_target_code(value) -> str:
+    """Effective output-language code for a config/UI value ('auto' = detect the PC's default language)."""
+    v = str(value or "").strip().lower()
+    if v in ("", "auto"):
+        return detect_pc_language()
+    return v if v in TARGET_NAME_BY_CODE else "en"
 
 
 def tts_healthy(timeout: float = 1.5) -> bool:
@@ -1046,6 +1102,17 @@ class DubEngine:
         self.chunks_q = queue.Queue()
         self.audio_q = queue.Queue()
         self.out_sr = 48000
+        try:
+            self.volume = max(0.0, min(1.0, float(cfg.get("volume", 100)) / 100.0))
+        except Exception:
+            self.volume = 1.0
+
+    def set_volume(self, percent):
+        """Live dub playback volume, 0-100 % (applies to the next audio blocks)."""
+        try:
+            self.volume = max(0.0, min(1.0, float(percent) / 100.0))
+        except Exception:
+            pass
 
     def start(self):
         self._app_sink_state = None
@@ -1238,7 +1305,7 @@ class DubEngine:
             return
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
-        target_code = (cfg.get("target_lang") or "en").strip().lower()
+        target_code = resolve_target_code(cfg.get("target_lang"))
         target_name = TARGET_NAME_BY_CODE.get(target_code, "English")
         whisper_task = "translate" if target_code == "en" else "transcribe"
         recent = []         # last emitted normalized texts -> duplicate/loop guard
@@ -1393,7 +1460,11 @@ class DubEngine:
                 st = np.repeat(au[:, None], 2, axis=1).astype(np.float32)
                 pos = 0
                 while pos < len(st) and not self.stop_ev.is_set():
-                    out.write(st[pos:pos + 2048].tobytes())
+                    blk = st[pos:pos + 2048]
+                    vol = self.volume
+                    if vol < 0.999:
+                        blk = blk * vol
+                    out.write(blk.tobytes())
                     pos += 2048
                 time.sleep(0.05)
                 self.playing.clear()
@@ -1428,12 +1499,16 @@ class DubEngine:
                     break
                 self.playing.set()
                 try:
-                    pcm = (np.clip(au, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
-                    proc.stdin.write(pcm)
-                    proc.stdin.flush()
-                    t_end = time.time() + len(au) / float(self.out_sr) + 0.05
-                    while time.time() < t_end and not self.stop_ev.is_set():
-                        time.sleep(0.01)
+                    step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
+                    for k in range(0, len(au), step):
+                        if self.stop_ev.is_set():
+                            break
+                        blk = au[k:k + step]
+                        vol = self.volume
+                        pcm = (np.clip(blk * vol, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                        proc.stdin.write(pcm)
+                        proc.stdin.flush()
+                        time.sleep(len(blk) / float(self.out_sr))
                 except Exception as e:
                     self.log(f"playback error: {e}")
                     break
@@ -2150,10 +2225,11 @@ class OpenDubApp(_TkStub):
             "output": self.v_out.get(),
             "model": self.v_model.get(),
             "lang": self.v_lang.get().strip() or "AUTO",
-            "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "en"),
+            "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "auto"),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 0.5),
             "maxseg": fnum(self.v_maxseg, 8.0),
+            "volume": int(round(fnum(self.v_volume, 100.0))),
             "minseg": float(self.cfg.get("minseg", 0.8)),
             "auto_server": bool(self.v_auto.get()),
             "dark": bool(self.v_dark.get()),
@@ -2282,12 +2358,13 @@ class OpenDubApp(_TkStub):
         ttk.Spinbox(e, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=5, sticky="w", padx=4, pady=(6, 0))
         self._thr_label()
         ttk.Label(e, text="Target language:").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        self.v_target = tk.StringVar(value=next((lbl for code, lbl, _ in TARGET_LANGS
-                                                 if code == str(self.cfg.get("target_lang") or "en").lower()), "English"))
-        self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABELS, state="readonly", width=11)
+        cur_t = str(self.cfg.get("target_lang") or "auto").lower()
+        self.v_target = tk.StringVar(value=AUTO_TARGET_LABEL if cur_t == "auto" else
+                                     next((lbl for code, lbl, _ in TARGET_LANGS if code == cur_t), "English"))
+        self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABEL_VALUES, state="readonly", width=15)
         self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        ttk.Label(e, text="English = whisper translate (one pass)  ·  others: whisper transcribe → Hy-MT3 → Qwen3-TTS",
+        ttk.Label(e, text="Auto = this PC's language · English: whisper translate (one pass) · others: transcribe → Hy-MT3 → Qwen3-TTS",
                   style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
         self.lbl_engine_info.grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 0))
@@ -2300,8 +2377,20 @@ class OpenDubApp(_TkStub):
         self.btn_toggle.pack(side="left")
         self.lbl_state = ttk.Label(bar, text="idle")
         self.lbl_state.pack(side="left", padx=12)
-        self.meter = ttk.Progressbar(bar, length=170, maximum=100)
-        self.meter.pack(side="right")
+        # voice level meter with the dub volume slider fitted right beneath it (same right-hand block)
+        right = ttk.Frame(bar)
+        right.pack(side="right")
+        self.meter = ttk.Progressbar(right, length=190, maximum=100)
+        self.meter.pack(side="top", fill="x")
+        vrow = ttk.Frame(right)
+        vrow.pack(side="top", fill="x", pady=(2, 0))
+        ttk.Label(vrow, text="Vol", style="Hint.TLabel").pack(side="left", padx=(0, 4))
+        self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
+        ttk.Scale(vrow, from_=0, to=100, variable=self.v_volume, length=130,
+                  command=self._on_volume).pack(side="left")
+        self.lbl_volume = ttk.Label(vrow, text="", width=4)
+        self.lbl_volume.pack(side="right")
+        self._vol_label()
 
         # log
         lg = ttk.Frame(frm)
@@ -2332,6 +2421,21 @@ class OpenDubApp(_TkStub):
             self.lbl_sink_hint.config(text=s)
         except Exception:
             pass
+
+    def _vol_label(self):
+        try:
+            self.lbl_volume.config(text=f"{int(round(float(self.v_volume.get())))}%")
+        except Exception:
+            pass
+
+    def _on_volume(self, *_):
+        """Dub volume slider: update the label and the live engine (if dubbing) immediately."""
+        self._vol_label()
+        if self.engine is not None:
+            try:
+                self.engine.set_volume(self.v_volume.get())
+            except Exception:
+                pass
 
     def _thr_label(self):
         try:
@@ -2619,7 +2723,7 @@ class OpenDubApp(_TkStub):
         if self._tts_components_ready():
             self._ensure_server()
             try:
-                if (self.cfg.get("target_lang") or "en") != "en" and mt_model_ok():
+                if resolve_target_code(self.cfg.get("target_lang")) != "en" and mt_model_ok():
                     self._ensure_mt_server()
             except Exception:
                 pass
@@ -2684,7 +2788,7 @@ class OpenDubApp(_TkStub):
                             self._server_restarting = False
                 # translator server (non-English target): only needed while dubbing
                 try:
-                    need_mt = (self.engine is not None and (self.cfg.get("target_lang") or "en") != "en"
+                    need_mt = (self.engine is not None and resolve_target_code(self.cfg.get("target_lang")) != "en"
                                and mt_model_ok())
                 except Exception:
                     need_mt = False
@@ -2699,8 +2803,8 @@ class OpenDubApp(_TkStub):
                         self._mt_restarting = False
                 # translator VRAM: release Hy-MT3 once the live engine no longer needs it (safety net)
                 if (not self.engine_busy and not getattr(self, "_mt_restarting", False)
-                        and (self.cfg.get("target_lang") or "en") == "en"):
-                    eng_code = ((self.engine.cfg.get("target_lang") or "en")
+                        and resolve_target_code(self.cfg.get("target_lang")) == "en"):
+                    eng_code = (resolve_target_code(self.engine.cfg.get("target_lang"))
                                 if self.engine is not None else "en")
                     if eng_code == "en" and mt_healthy(0.5):
                         self._release_mt_server("target language is English")
@@ -2882,12 +2986,13 @@ class OpenDubApp(_TkStub):
 
     # ---------- start / stop ----------
     def _current_target_code(self):
-        return TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "en")
+        """Effective output-language code picked in the UI ('auto' already resolved)."""
+        return resolve_target_code(TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "auto"))
 
     def _engine_target_code(self):
-        """Target language code the live engine is actually running with."""
+        """Effective target language code the live engine is actually running with."""
         try:
-            return str(self.engine.cfg.get("target_lang") or "en").lower()
+            return resolve_target_code(self.engine.cfg.get("target_lang"))
         except Exception:
             return "en"
 
@@ -3010,7 +3115,7 @@ class OpenDubApp(_TkStub):
             with self._mt_lock:
                 if self.engine_busy:
                     return False
-                if (self.cfg.get("target_lang") or "en") != "en":
+                if resolve_target_code(self.cfg.get("target_lang")) != "en":
                     return False
                 if self.engine is not None and self._engine_target_code() != "en":
                     return False
@@ -3039,7 +3144,7 @@ class OpenDubApp(_TkStub):
             t = threading.Thread(target=eng.stop, daemon=True)
             t.start()
             self._stop_thread = t
-            if (self.cfg.get("target_lang") or "en") == "en" and mt_healthy(0.5):
+            if resolve_target_code(self.cfg.get("target_lang")) == "en" and mt_healthy(0.5):
                 threading.Thread(target=self._release_mt_server, args=("dubbing stopped",),
                                  daemon=True).start()
             return
@@ -3073,7 +3178,7 @@ class OpenDubApp(_TkStub):
         if not (st["llama"] and st["tts_model"] and st["tts_mmproj"]):
             self._dialog("OpenDub", "Models/runtime missing — click 'Setup / Models…' to download them.")
             return
-        tl = cfg.get("target_lang") or "en"
+        tl = resolve_target_code(cfg.get("target_lang"))
         if tl != "en" and not mt_model_ok():
             tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
             if self._dialog(
@@ -3116,7 +3221,7 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("state", "error: TTS server not running"))
                 self.ui_q.put(("btn_idle", True))
                 return
-            if (cfg.get("target_lang") or "en") != "en":
+            if resolve_target_code(cfg.get("target_lang")) != "en":
                 if not self._ensure_mt_server():
                     self._ui_log("translator server not ready (Hy-MT3-1.8B) — target language unavailable")
                     self.ui_q.put(("state", "error: translator not running"))
@@ -3151,8 +3256,8 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("check_target", None))
         # English target = whisper translate only: drop the translator server and its ~2 GB VRAM
         if (self.engine is not None
-                and (self.engine.cfg.get("target_lang") or "en") == "en"
-                and (cfg.get("target_lang") or "en") == "en"):
+                and resolve_target_code(self.engine.cfg.get("target_lang")) == "en"
+                and resolve_target_code(cfg.get("target_lang")) == "en"):
             self._release_mt_server("target language is English")
 
     # ---------- lifecycle ----------
