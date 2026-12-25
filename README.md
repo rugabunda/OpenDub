@@ -1,0 +1,131 @@
+# OpenDub — Realtime Translation & Dubbing
+
+<p align="center"><img src="assets/splash.gif" width="560" alt="OpenDub splash screen"></p>
+
+**Free, local, real-time audio translation & dubbing for any app on Windows.**
+
+OpenDub listens to whatever is playing on your PC — a browser stream, a live video, a podcast, any application — and speaks an English dub in real time while the original audio is silent to you. 100% local and offline: no cloud, no API keys, no accounts.
+
+**Any language → English · live dubbing · voice cloning · Windows**
+
+## Why OpenDub
+
+- **Live dubbing for any application** — per-process audio capture (WASAPI process loopback) latches onto a specific app (e.g. your browser); you hear only the English dub.
+- **Real-time** — voice-activity chunking → `faster-whisper large-v3` translation (any of 35+ source languages, or auto-detect → English) → `Qwen3-TTS` speech; typically ~1–3 s behind the source.
+- **Voices** — natural native-English voice out of the box, or **zero-shot voice cloning** from a 3–30 s clip + transcript.
+- **100% local & open** — llama.cpp (CUDA) + faster-whisper + Qwen3-TTS; no internet after the one-time model download.
+- **Simple** — one dark-themed Windows app, no CLI needed.
+
+## How it works
+
+```
+stream app (browser / player / OBS / …) ─► process loopback capture (16 kHz)
+    the original is routed to a silent sink while dubbing — you hear only the dub
+  ─► VAD chunks ─► whisper large-v3 (translate) ─► llama-server /tts (Qwen3-TTS 1.7B)
+  ─► speakers: English dub only
+```
+
+## Requirements
+
+- Windows 10 2004+ / 11, x64
+- NVIDIA GPU, CUDA 13.x driver (≥ 8 GB VRAM recommended)
+- 16 GB+ RAM (64 GB comfortable) · ~8 GB disk for models
+- Python 3.11 / 3.12 with Tk
+
+## Install & run
+
+```bat
+OpenDub.cmd
+```
+
+If Python packages are missing, the app offers to create a private virtual environment (`.venv` in the app folder) and install them there — or into your current Python — then restart. (Manual alternative: `pip install -r requirements.txt`; `OpenDub.cmd` prefers `.venv\` automatically.)
+
+1. **Setup / Models…** in the app downloads everything missing:
+   - llama.cpp runtime (`b13705`, CUDA 13.5, ~219 MB) → `llama-cpp\`
+   - Qwen3-TTS-12Hz-1.7B-Base Q8_0 + mmproj (~2.3 GB) → `models\`
+   - bundled default voice reference → `models\`
+   - whisper model (`Systran/faster-whisper-large-v3`, ~3 GB)
+2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app.
+3. **▶ Start dubbing.**
+
+While dubbing in App mode the default output is switched to a silent sink (restored on Stop); other sounds stay silent too.
+
+## Settings
+
+| Group | Options |
+|---|---|
+| Voice | dropdown: Native English default · any clip in `assets/voices/` · custom reference clip (3–30 s) + transcript · Preview voice |
+| Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device |
+| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · VAD threshold · silence gap · max chunk length |
+| App | dark/light theme · auto-start TTS server · live level meter · timing log |
+
+## Repo layout
+
+| Path | What |
+|---|---|
+| `opendub.pyw` | the app (tkinter GUI + engine) |
+| `OpenDub.cmd` | Windows launcher (pythonw, no console) |
+| `requirements.txt` | Python deps |
+| `scripts/procloop.py` | per-process WASAPI loopback capture |
+| `scripts/` | CLI tools & tests (file dubbing, whisper benchmarks) |
+| `assets/` | bundled default voice reference |
+| `models/`, `llama-cpp/` | auto-downloaded, git-ignored |
+| `docs/STATE-2026-12-24.md` | engineering record: tests, measurements, caveats |
+
+## License
+
+App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT).
+
+---
+
+## Live translation & dubbing — in your language
+
+**English** — Live audio translation and dubbing app for Windows: real-time speech translation & dubbing (any language → English), voice cloning, local & offline, free and open source, for any app.
+
+**Español** — Traducción y doblaje en vivo para Windows. App gratuita y 100 % local de traducción y doblaje en tiempo real (cualquier idioma → inglés) para cualquier aplicación: captura el audio del navegador o reproductor y lo dobla en directo con clonación de voz. Sin nube, sin API.
+
+**العربية** — ترجمة ودبلجة فورية مباشرة على ويندوز. تطبيق مجاني ومحلي بالكامل للترجمة والدبلجة الصوتية في الوقت الفعلي (من أي لغة إلى الإنجليزية) لأي تطبيق: التقاط صوت المتصفح أو البث واستنساخ الصوت للدبلجة الحية. بدون سحابة وبدون API.
+
+**Français** — Traduction et doublage en direct pour Windows. Application gratuite et 100 % locale de traduction et doublage en temps réel (toute langue → anglais) pour n'importe quelle application : capture l'audio du navigateur ou du lecteur et double en direct avec clonage de voix. Sans cloud, sans API.
+
+**Deutsch** — Echtzeit-Übersetzung und Live-Dubbing für Windows. Kostenlose, rein lokale App für Übersetzung und Dubbing in Echtzeit (jede Sprache → Englisch) für jede Anwendung: Browser- oder Player-Audio abgreifen und live mit Stimmklonung vertonen. Ohne Cloud, ohne API.
+
+**Português (Brasil)** — Tradução e dublagem ao vivo para Windows. App gratuita e 100% local de tradução e dublagem em tempo real (qualquer idioma → inglês) para qualquer aplicativo: captura o áudio do navegador ou player e dubla ao vivo com clonagem de voz. Sem nuvem, sem API.
+
+**Русский** — Перевод и озвучка (дубляж) в реальном времени для Windows. Бесплатное полностью локальное приложение для перевода и дубляжа в реальном времени (с любого языка → английский) для любого приложения: захват звука браузера или плеера и живая озвучка с клонированием голоса. Без облака и API.
+
+**简体中文** — Windows 实时翻译与配音。免费、完全本地的实时翻译和配音应用（任何语言 → 英语），适用于任何应用：捕获浏览器或播放器的音频，用声音克隆实时配音。无需云端，无需 API。
+
+**繁體中文** — Windows 即時翻譯與配音。免費、完全本機的即時翻譯和配音應用（任何語言 → 英語），適用於任何應用程式：擷取瀏覽器或播放器的音訊，以語音克隆即時配音。無需雲端，無需 API。
+
+**日本語** — Windows 向けのリアルタイム翻訳・吹き替えアプリ。無料・完全ローカルで、あらゆるアプリの音声をリアルタイム翻訳＆音声クローンでライブ吹き替え（あらゆる言語 → 英語）。クラウド不要、API 不要。
+
+**한국어** — Windows용 실시간 번역·더빙 앱. 무료·완전 로컬로 모든 앱의 오디오를 실시간 번역하고 음성 복제로 라이브 더빙(모든 언어 → 영어). 클라우드·API 불필요.
+
+**हिन्दी** — Windows के लिए रीयल-टाइम ट्रांसलेशन और डबिंग ऐप। मुफ़्त, पूरी तरह लोकल ऐप जो किसी भी ऐप की ऑडियो को रीयल-टाइम में ट्रांसलेट करके वॉइस क्लोनिंग से लाइव डब करता है (किसी भी भाषा → अंग्रेज़ी)। बिना क्लाउड, बिना API।
+
+**اردو** — Windows کے لیے ریئل ٹائم ترجمہ اور ڈبنگ ایپ۔ مفت، مکمل طور پر مقامی ایپ جو کسی بھی ایپ کی آڈیو کا ریئل ٹائم ترجمہ اور وائس کلوننگ کے ساتھ لائیو ڈب کرتی ہے (کسی بھی زبان → انگریزی)۔ بغیر کلاؤڈ، بغیر API۔
+
+**Türkçe** — Windows için gerçek zamanlı çeviri ve dublaj uygulaması. Ücretsiz, tamamen yerel; her uygulamanın sesini gerçek zamanlı çevirir ve ses klonlama ile canlı dublaj yapar (herhangi bir dil → İngilizce). Bulut yok, API yok.
+
+**فارسی** — اپلیکیشن ترجمه و دوبلهٔ هم‌زمان برای ویندوز. رایگان و کاملاً محلی؛ صدای هر برنامه‌ای را به‌صورت زنده ترجمه و با شبیه‌سازی صدا دوبله می‌کند (هر زبانی → انگلیسی). بدون ابر، بدون API.
+
+**Bahasa Indonesia** — Aplikasi terjemahan & dubbing real-time untuk Windows. Gratis, sepenuhnya lokal; menerjemahkan audio aplikasi apa pun secara langsung dan dubbing dengan kloning suara (bahasa apa pun → Inggris). Tanpa cloud, tanpa API.
+
+**Italiano** — App di traduzione e doppiaggio in tempo reale per Windows. Gratuita e 100% locale: traduce in tempo reale l'audio di qualsiasi applicazione e lo doppia dal vivo con clonazione vocale (qualsiasi lingua → inglese). Niente cloud, niente API.
+
+**Polski** — Aplikacja do tłumaczenia i dubbingu w czasie rzeczywistym dla Windows. Darmowa, w pełni lokalna: tłumaczy na żywo dźwięk dowolnej aplikacji i dubluje z klonowaniem głosu (dowolny język → angielski). Bez chmury, bez API.
+
+**Nederlands** — Realtime vertaal- en nasynchronisatie-app voor Windows. Gratis en volledig lokaal: vertaalt audio van elke app live en dubbelt met stemklonen (elke taal → Engels). Geen cloud, geen API.
+
+**Українська** — Застосунок для перекладу та дубляжу в реальному часі для Windows. Безкоштовний, повністю локальний: перекладає звук будь-якої програми наживо та дублює з клонуванням голосу (будь-яка мова → англійська). Без хмари, без API.
+
+**Tiếng Việt** — Ứng dụng dịch và lồng tiếng thời gian thực cho Windows. Miễn phí, hoàn toàn cục bộ: dịch trực tiếp âm thanh của mọi ứng dụng và lồng tiếng với nhân bản giọng nói (mọi ngôn ngữ → tiếng Anh). Không đám mây, không API.
+
+**ไทย** — แอปแปลและพากย์เสียงแบบเรียลไทม์สำหรับ Windows ฟรีและทำงานในเครื่องทั้งหมด: แปลเสียงของทุกแอปแบบสดและพากย์ด้วยการโคลนเสียง (ทุกภาษา → อังกฤษ) ไม่ต้องใช้คลาวด์ ไม่ต้องใช้ API
+
+**Ελληνικά** — Εφαρμογή μετάφρασης και μεταγλώττισης σε πραγματικό χρόνο για Windows. Δωρεάν, πλήρως τοπική: μεταφράζει ζωντανά τον ήχο οποιασδήποτε εφαρμογής και μεταγλωττίζει με κλωνοποίηση φωνής (οποιαδήποτε γλώσσα → Αγγλικά). Χωρίς cloud, χωρίς API.
+
+**עברית** — אפליקציית תרגום ודיבוב בזמן אמת ל-Windows. חינמית, מקומית לחלוטין: מתרגמת אודיו של כל אפליקציה בשידור חי ומדבבת עם שיבוט קול (כל שפה → אנגלית). בלי ענן, בלי API.
+
+**Svenska** — App för realtidsöversättning och dubbning för Windows. Gratis och helt lokal: översätter ljud från valfri app i realtid och dubbning med röstkloning (valfritt språk → engelska). Ingen molntjänst, inget API.

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+/models/*.gguf
+/models/.cache/
+/llama-cpp/
+/outputs/
+/tmp/
+/opendub-config.json
+/.venv/
+*.log
