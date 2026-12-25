@@ -95,6 +95,7 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 | `docs/STATE-2026-12-24.md` | historical engineering record (pre-rename era: tests, measurements, caveats) |
 | `docs/LINUX-WSL-TESTING.md` | how Linux support was built & tested in WSL2 (reproducible steps) |
 | `docs/FIX-PLAN-2026-12-25.md` | code-review findings & fix plan (Phases 1–3) with verification records |
+| `docs/FUTURE-WORK-2026-12-25.md` | deferred ideas: source-language re-detection, tiny gender classifier, speaker diarization options |
 
 ## License
 
