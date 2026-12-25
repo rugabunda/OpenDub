@@ -1531,7 +1531,7 @@ class OpenDubApp(_TkStub):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(80, self._pump)
         self.after(120, self._refresh_devices)
-        self.after(220, self._refresh_apps)
+        self.after(220, self._apps_tick)
         # first-run check + auto-start are triggered after the splash closes (root window visible)
         self.after(900, self._autostart_server)
         threading.Thread(target=self._server_poll, daemon=True).start()
@@ -2090,12 +2090,18 @@ class OpenDubApp(_TkStub):
                             self.v_out.set(next((n for _, n in outs if "Speakers" in n), outs[0][1]))
                 elif kind == "apps":
                     self.app_map = {f"{n} (pid {p})": p for n, p in val}
-                    self.cb_app["values"] = list(self.app_map.keys())
-                    want = int(self.cfg.get("app_pid") or 0)
-                    sel = next((k for k, v in self.app_map.items() if v == want), "")
-                    if not sel:
-                        sel = next(iter(self.app_map), "")
-                    self.v_app.set(sel)
+                    if not self.app_map:
+                        note = "(no app is playing audio — start playback; list refreshes automatically)"
+                        self.cb_app["values"] = [note]
+                        self.v_app.set(note)
+                    else:
+                        self.cb_app["values"] = list(self.app_map.keys())
+                        if self.v_app.get() not in self.app_map:      # keep the user's current choice
+                            want = int(self.cfg.get("app_pid") or 0)
+                            sel = next((k for k, v in self.app_map.items() if v == want), "")
+                            if not sel:
+                                sel = next(iter(self.app_map), "")
+                            self.v_app.set(sel)
                 elif kind == "setup_done":
                     ok, cancelled = val
                     if cancelled:
@@ -2125,6 +2131,11 @@ class OpenDubApp(_TkStub):
     def _refresh_all(self):
         self._refresh_devices()
         self._refresh_apps()
+
+    def _apps_tick(self):
+        """Periodic refresh so apps appear in 'App to capture' as soon as they start playing audio."""
+        self._refresh_apps()
+        self.after(3000, self._apps_tick)
 
     def _refresh_apps(self):
         if not IS_WIN:
