@@ -554,8 +554,8 @@ DEFAULTS = {
     "lang": "auto",
     "target_lang": "auto",     # output language: auto = this PC's default language; en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
-    "silence": 0.5,
-    "maxseg": 8.0,
+    "silence": 0.6,            # silence gap (s) that ends a chunk
+    "maxseg": 9.0,             # max chunk length (s)
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
     "auto_server": True,
@@ -2624,8 +2624,10 @@ class OpenDubApp(_TkStub):
             pass
         if abs(_as_float(cfg.get("threshold"), 0.003) - 0.012) < 1e-9:
             cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
-        if abs(_as_float(cfg.get("maxseg"), 8.0) - 5.0) < 1e-9:
-            cfg["maxseg"] = 8.0        # migrate old max-chunk default (5 s) to the new 8 s default
+        if abs(_as_float(cfg.get("maxseg"), 9.0) - 5.0) < 1e-9 or abs(_as_float(cfg.get("maxseg"), 9.0) - 8.0) < 1e-9:
+            cfg["maxseg"] = 9.0        # migrate old max-chunk defaults (5 s / 8 s) to the new 9 s default
+        if abs(_as_float(cfg.get("silence"), 0.6) - 0.5) < 1e-9:
+            cfg["silence"] = 0.6       # migrate old silence-gap default (0.5 s) to the new 0.6 s default
         for k in ("threshold", "silence", "maxseg", "minseg"):
             cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
         cfg["volume"] = int(round(_as_float(cfg.get("volume"), 100.0)))
@@ -2651,8 +2653,8 @@ class OpenDubApp(_TkStub):
             "lang": self.v_lang.get().strip() or "AUTO",
             "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "auto"),
             "threshold": round(float(self.v_thr.get()), 4),
-            "silence": fnum(self.v_silence, 0.5),
-            "maxseg": fnum(self.v_maxseg, 8.0),
+            "silence": fnum(self.v_silence, 0.6),
+            "maxseg": fnum(self.v_maxseg, 9.0),
             "volume": int(round(fnum(self.v_volume, 100.0))),
             "minseg": _as_float(self.cfg.get("minseg"), 0.8),
             "auto_server": bool(self.v_auto.get()),
@@ -3269,8 +3271,9 @@ class OpenDubApp(_TkStub):
 
     def _repair_stuck_default(self):
         """If a previous session left Windows' default output on the silent sink, restore the last real device.
-        Skipped while another OpenDub instance runs (it may be dubbing in App mode right now)."""
-        if _other_instance_running(getattr(self, "_instance_lock", None)):
+        Only the instance-lock holder may do this: another instance (or a test/scratch instance) may be
+        dubbing in App mode right now and deliberately holding the default on the silent sink."""
+        if getattr(self, "_instance_lock", None) is None:
             return
         try:
             import comtypes
