@@ -677,7 +677,7 @@ DEFAULTS = {
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
     "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
-    "ui_lang": "auto",         # app UI language: "auto" (Windows UI language) | "en" | "ar" (العربية)
+    "ui_lang": "auto",         # app UI language: "auto" (OS UI language) | en + all 10 target languages + ar (scripts/ui_i18n.py)
     "auto_server": True,
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
@@ -2179,45 +2179,51 @@ class DubEngine:
             voice_label = None            # None -> the engine's start-up voice payload
             spk_part = ""
             if use_diar or use_gender:
-                res = None
-                if use_diar:
-                    tr = _ensure_tracker()
-                    if tr is not None:
-                        res = tr.assign(audio)
-                if res is not None and res.get("known"):
-                    sid = res["speaker"]
-                    voices = d_state["voices"]
-                    if sid in voices:
-                        voice_label = voices[sid]
-                        spk_part = f" → spk {sid + 1}"
-                    else:
-                        g = None
+                try:
+                    res = None
+                    if use_diar:
+                        tr = _ensure_tracker()
+                        if tr is not None:
+                            res = tr.assign(audio)
+                    if res is not None and res.get("known"):
+                        sid = res["speaker"]
+                        voices = d_state["voices"]
+                        if sid in voices:
+                            voice_label = voices[sid]
+                            spk_part = f" → spk {sid + 1}"
+                        else:
+                            g = None
+                            clf = _ensure_gender()
+                            if clf is not None:
+                                g_c, p_f = clf.classify(res.get("anchor") if res.get("anchor") is not None else audio)
+                                if g_c is not None and (p_f >= 0.65 or p_f <= 0.35):
+                                    g = g_c
+                            v = _new_speaker_voice(g)
+                            if v:
+                                voices[sid] = v
+                                voice_label = v
+                                spk_part = f" → spk {sid + 1}"
+                                self.log(f"speaker {sid + 1} detected" + (f" ({g})" if g else "") +
+                                         f" → voice {v}")
+                    elif use_gender and (not use_diar or res is None):
                         clf = _ensure_gender()
                         if clf is not None:
-                            g_c, p_f = clf.classify(res.get("anchor") if res.get("anchor") is not None else audio)
+                            g_c, p_f = clf.classify(audio)
                             if g_c is not None and (p_f >= 0.65 or p_f <= 0.35):
                                 g = g_c
-                        v = _new_speaker_voice(g)
-                        if v:
-                            voices[sid] = v
-                            voice_label = v
-                            spk_part = f" → spk {sid + 1}"
-                            self.log(f"speaker {sid + 1} detected" + (f" ({g})" if g else "") +
-                                     f" → voice {v}")
-                elif use_gender and (not use_diar or res is None):
-                    clf = _ensure_gender()
-                    if clf is not None:
-                        g_c, p_f = clf.classify(audio)
-                        if g_c is not None and (p_f >= 0.65 or p_f <= 0.35):
-                            g = g_c
-                            if g != g_state["last"]:
-                                g_state["last"] = g
-                                v = _gender_voice(g)
-                                if v and v != g_state["voice"]:
-                                    g_state["voice"] = v
-                                    self.log(f"speaker gender: {g} (p_female {p_f:.2f}) → voice {v}")
-                        if g_state["voice"]:
-                            voice_label = g_state["voice"]
+                                if g != g_state["last"]:
+                                    g_state["last"] = g
+                                    v = _gender_voice(g)
+                                    if v and v != g_state["voice"]:
+                                        g_state["voice"] = v
+                                        self.log(f"speaker gender: {g} (p_female {p_f:.2f}) → voice {v}")
+                            if g_state["voice"]:
+                                voice_label = g_state["voice"]
+                except Exception as e:
+                    # a bad chunk in the optional voice assistants must never kill the dubbing worker
+                    voice_label = None
+                    spk_part = ""
+                    self.log(f"voice mode error (using the default voice for this chunk): {_short_err(e)}")
             ref_b64, ref_text = self.voice_payload(voice_label)
             t2b = time.time()
             body = {"input": spoken, "lang": target_code}
@@ -2373,7 +2379,7 @@ class DubEngine:
             dropped = 0
             for s in segs:
                 try:
-                    while self.bed_q.qsize() > 3:
+                    while self.bed_q.qsize() > 2:
                         self.bed_q.get_nowait()
                         dropped += 1
                 except Exception:
@@ -2389,6 +2395,7 @@ class DubEngine:
         p = self._pa
         out = None
         sr, ch = 48000, 1
+        prev_err, last_err_t = None, 0.0
         try:
             while not self.stop_ev.is_set():
                 try:
@@ -2399,32 +2406,50 @@ class DubEngine:
                     break
                 if not self._bed_active():
                     continue
-                if out is None:
-                    dev = self._output_device_info(p, self.cfg.get("output"))
-                    if dev is None:
-                        raise RuntimeError("no output device found")
-                    sr = int(dev["defaultSampleRate"])
-                    ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
-                    out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
-                                 output_device_index=dev["index"], frames_per_buffer=1024)
-                    self._win_bed_out = out
                 try:
-                    y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
-                except Exception:
-                    y = np.asarray(bed, dtype=np.float32)
-                st = np.repeat(y[:, None], ch, axis=1).astype(np.float32)
-                step = max(1, int(sr * 0.1))          # 0.1 s blocks -> live toggle-off reacts quickly
-                pos = 0
-                while pos < len(st) and not self.stop_ev.is_set() and self._bed_active():
-                    blk = st[pos:pos + step]
-                    bvol = self.bed_volume
-                    if bvol < 0.999:
-                        blk = blk * bvol
-                    out.write(blk.tobytes())
-                    pos += step
-        except Exception as e:
-            if not self.stop_ev.is_set():
-                self.log(f"background playback error: {e}")
+                    if out is None:
+                        dev = self._output_device_info(p, self.cfg.get("output"))
+                        if dev is None:
+                            raise RuntimeError("no output device found")
+                        sr = int(dev["defaultSampleRate"])
+                        ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
+                        out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
+                                     output_device_index=dev["index"], frames_per_buffer=1024)
+                        self._win_bed_out = out
+                    try:
+                        y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
+                    except Exception:
+                        y = np.asarray(bed, dtype=np.float32)
+                    st = np.repeat(y[:, None], ch, axis=1).astype(np.float32)
+                    step = max(1, int(sr * 0.1))          # 0.1 s blocks -> live toggle-off reacts quickly
+                    pos = 0
+                    while pos < len(st) and not self.stop_ev.is_set() and self._bed_active():
+                        blk = st[pos:pos + step]
+                        bvol = self.bed_volume
+                        if bvol < 0.999:
+                            blk = blk * bvol
+                        out.write(blk.tobytes())
+                        pos += step
+                except Exception as e:
+                    # a failed open / write must not kill the bed thread for the whole session
+                    if self.stop_ev.is_set():
+                        break
+                    now = time.time()
+                    if str(e) != prev_err or now - last_err_t > 5.0:
+                        self.log(f"background playback error: {e} — retrying")
+                        prev_err, last_err_t = str(e), now
+                    if out is not None:
+                        try:
+                            out.abort_stream()
+                        except Exception:
+                            pass
+                        try:
+                            out.close()
+                        except Exception:
+                            pass
+                    out = None
+                    self._win_bed_out = None
+                    self.stop_ev.wait(1.0)
         finally:
             self._win_bed_out = None
             if out is not None:
@@ -2440,6 +2465,7 @@ class DubEngine:
     def _bed_player_linux(self):
         import pulse
         proc = None
+        prev_err, last_err_t = None, 0.0
         try:
             sr = 48000
             while not self.stop_ev.is_set():
@@ -2451,39 +2477,57 @@ class DubEngine:
                     break
                 if not self._bed_active():
                     continue
-                if proc is None:
-                    sinks = pulse.list_sinks()
-                    want = (self.cfg.get("output") or "").strip()
-                    s = next((x for x in sinks if want in (x["description"], x["name"])), None) if want else None
-                    if s is None:
-                        ds = pulse.default_sink()
-                        s = next((x for x in sinks if x["name"] == ds), sinks[0] if sinks else None)
-                    if s is None:
-                        raise RuntimeError("no output device found")
-                    proc = pulse.start_playback(s["name"], sr, 1, name="OpenDub background")
-                    self._linux_bed_proc = proc
                 try:
-                    y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
-                except Exception:
-                    y = np.asarray(bed, dtype=np.float32)
-                step = sr // 10
-                t_next = time.time()
-                for k in range(0, len(y), step):
-                    if self.stop_ev.is_set() or not self._bed_active():
+                    if proc is None:
+                        sinks = pulse.list_sinks()
+                        want = (self.cfg.get("output") or "").strip()
+                        s = next((x for x in sinks if want in (x["description"], x["name"])), None) if want else None
+                        if s is None:
+                            ds = pulse.default_sink()
+                            s = next((x for x in sinks if x["name"] == ds), sinks[0] if sinks else None)
+                        if s is None:
+                            raise RuntimeError("no output device found")
+                        proc = pulse.start_playback(s["name"], sr, 1, name="OpenDub background")
+                        self._linux_bed_proc = proc
+                    try:
+                        y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
+                    except Exception:
+                        y = np.asarray(bed, dtype=np.float32)
+                    step = sr // 10
+                    t_next = time.time()
+                    for k in range(0, len(y), step):
+                        if self.stop_ev.is_set() or not self._bed_active():
+                            break
+                        blk = y[k:k + step]
+                        pcm = (np.clip(blk * self.bed_volume, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                        proc.stdin.write(pcm)
+                        proc.stdin.flush()
+                        t_next += len(blk) / float(sr)
+                        delay = t_next - time.time()
+                        if delay > 0:
+                            time.sleep(min(delay, 0.25))
+                        elif delay < -0.5:
+                            t_next = time.time()
+                except Exception as e:
+                    # broken pacat pipe / sink hiccup: restart the bed player on the next segment
+                    if self.stop_ev.is_set():
                         break
-                    blk = y[k:k + step]
-                    pcm = (np.clip(blk * self.bed_volume, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
-                    proc.stdin.write(pcm)
-                    proc.stdin.flush()
-                    t_next += len(blk) / float(sr)
-                    delay = t_next - time.time()
-                    if delay > 0:
-                        time.sleep(min(delay, 0.25))
-                    elif delay < -0.5:
-                        t_next = time.time()
-        except Exception as e:
-            if not self.stop_ev.is_set():
-                self.log(f"background playback error: {e}")
+                    now = time.time()
+                    if str(e) != prev_err or now - last_err_t > 5.0:
+                        self.log(f"background playback error: {e} — retrying")
+                        prev_err, last_err_t = str(e), now
+                    if proc is not None:
+                        try:
+                            proc.stdin.close()
+                        except Exception:
+                            pass
+                        try:
+                            proc.terminate()
+                        except Exception:
+                            pass
+                    proc = None
+                    self._linux_bed_proc = None
+                    self.stop_ev.wait(1.0)
         finally:
             self._linux_bed_proc = None
             if proc is not None:
@@ -3352,7 +3396,7 @@ class OpenDubApp(_TkStub):
         cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
         cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
         ul = str(cfg.get("ui_lang") or "auto").strip().lower()
-        cfg["ui_lang"] = ul if ul in ("auto", "en", "ar") else "auto"
+        cfg["ui_lang"] = ul if (ul == "auto" or ul in UI_LANG_LABEL_BY_CODE) else "auto"
         return cfg
 
     def _collect_cfg(self):
@@ -3499,18 +3543,25 @@ class OpenDubApp(_TkStub):
         ttk.Radiobutton(mf, text=_t("App (Mute and Dub Over)"), variable=self.v_mode, value="app",
                         command=self._on_capture_change).pack(side="left", padx=(10, 0))
         ttk.Label(a, text=_t("Loopback device:")).grid(row=1, column=0, sticky="w")
-        self.v_cap = tk.StringVar()
-        self.cb_cap = ttk.Combobox(a, textvariable=self.v_cap, state="readonly", width=56)
+        self.v_cap = tk.StringVar(value=self.cfg.get("capture", ""))
+        self.cb_cap = ttk.Combobox(a, textvariable=self.v_cap, values=list(getattr(self, "cap_map", {})),
+                                   state="readonly", width=56)
         self.cb_cap.grid(row=1, column=1, sticky="we", padx=4)
         self.cb_cap.bind("<<ComboboxSelected>>", self._on_capture_change)
         ttk.Label(a, text=_t("App to capture:")).grid(row=2, column=0, sticky="w")
-        self.v_app = tk.StringVar()
-        self.cb_app = ttk.Combobox(a, textvariable=self.v_app, state="readonly", width=56)
+        apid = int(self.cfg.get("app_pid") or 0)
+        prev_app = getattr(self, "_app_label_snap", "") or ""
+        if not prev_app and apid:
+            prev_app = next((k for k, v in getattr(self, "app_map", {}).items() if v == apid), "")
+        self.v_app = tk.StringVar(value=prev_app)
+        self.cb_app = ttk.Combobox(a, textvariable=self.v_app, values=list(getattr(self, "app_map", {})),
+                                   state="readonly", width=56)
         self.cb_app.grid(row=2, column=1, sticky="we", padx=4)
         self.cb_app.bind("<<ComboboxSelected>>", self._on_capture_change)
         ttk.Label(a, text=_t("Play dub to:")).grid(row=3, column=0, sticky="w")
-        self.v_out = tk.StringVar()
-        self.cb_out = ttk.Combobox(a, textvariable=self.v_out, state="readonly", width=56)
+        self.v_out = tk.StringVar(value=self.cfg.get("output", ""))
+        self.cb_out = ttk.Combobox(a, textvariable=self.v_out, values=list(getattr(self, "out_map", {})),
+                                   state="readonly", width=56)
         self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
         ttk.Button(a, text=_t("Refresh"), command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
@@ -3520,7 +3571,6 @@ class OpenDubApp(_TkStub):
         self.lbl_sink_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self._update_sink_hint()
         a.columnconfigure(1, weight=1)
-        self.app_map = {}
 
         # engine
         e = ttk.LabelFrame(frm, text=_t("Engine"), padding=10)
@@ -3756,18 +3806,31 @@ class OpenDubApp(_TkStub):
                 else:
                     self.v_out.set(next((n for _, n in outs if "Speakers" in n), outs[0][1]))
         elif kind == "apps":
-            self.app_map = {f"{n} (pid {p})": p for n, p in val}
+            note = "(no app is playing audio — start playback; list refreshes automatically)"
+            new_map = {f"{n} (pid {p})": p for n, p in val}
+            cur = self.v_app.get()
+            cur_pid = int(self.app_map.get(cur) or 0)
+            want = int(self.cfg.get("app_pid") or 0) or cur_pid
+            if cur in new_map:
+                sel = cur
+            else:
+                sel = next((k for k, v in new_map.items() if v == want), "") if want else ""
+                if not sel and want:
+                    # the chosen app is only absent from this scan (paused stream / transient COM error):
+                    # keep the selection and its PID so live capture never jumps to a different app
+                    sel = cur if (cur and cur != note and cur_pid) else f"App (pid {want})"
+                    new_map[sel] = want
+                elif not sel:
+                    sel = cur if (cur and cur != note) else ""
+                    if not sel:
+                        sel = next(iter(new_map), "")
+            self.app_map = new_map
             if not self.app_map:
-                note = "(no app is playing audio — start playback; list refreshes automatically)"
                 self.cb_app["values"] = [note]
                 self.v_app.set(note)
             else:
-                self.cb_app["values"] = list(self.app_map.keys())
-                if self.v_app.get() not in self.app_map:      # keep the user's current choice
-                    want = int(self.cfg.get("app_pid") or 0)
-                    sel = next((k for k, v in self.app_map.items() if v == want), "")
-                    if not sel:
-                        sel = next(iter(self.app_map), "")
+                self.cb_app["values"] = list(new_map.keys())
+                if sel:
                     self.v_app.set(sel)
             try:
                 if self.engine is not None and not self.engine_busy and self.v_mode.get() == "app":
@@ -3955,7 +4018,7 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         if self.cfg["keep_background"]:
-            self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9 s)")
+            self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9–15 s)")
         else:
             self._ui_log("background layer: off")
         self._save_cfg()
@@ -3973,7 +4036,7 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
 
     def _on_ui_lang_change(self, *_):
-        """UI language selector: rebuild the interface in the chosen language (English / العربية)."""
+        """UI language selector: rebuild the interface in the chosen language (see scripts/ui_i18n.py)."""
         code = UI_LANG_CODE_BY_LABEL.get(self.v_uilang.get(), "en")
         self._rebuild_ui(code)
 
@@ -4004,9 +4067,11 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
         try:
+            self._app_label_snap = self.v_app.get()
             for c in self.winfo_children():
                 c.destroy()
             self._build_ui()
+            self._app_label_snap = ""
             self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
             self._apply_theme()
             if log_text:
