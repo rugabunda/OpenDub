@@ -75,7 +75,7 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 |---|---|
 | Voice | dropdown: **Default voice (bundled)** · any clip in `assets/voices/` (`Female 03`, `Male 06 · Australian`, …) · custom reference clip (3–30 s) + transcript · Preview voice — any voice works with every target language (timbre cloned, language follows Target language) |
 | Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Dub volume** slider (0–100 %, applies live while dubbing) |
-| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+, or AUTO = all whisper languages) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap (default 0.6 s) · max chunk length (default 9 s) |
+| Engine | Whisper: large-v3 / medium / small · source language dropdown (35+ named languages, or Auto = all whisper languages) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap (default 0.6 s) · max chunk length (default 9 s) |
 | App | dark/light theme · auto-start TTS server · live level meter + dub volume slider · timing log · remembers window position & size (centered on first launch) · single-instance guard · live config saved atomically (`opendub-config.json`) |
 
 ## Repo layout

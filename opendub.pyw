@@ -607,6 +607,17 @@ DEFAULTS = {
 LANGS = ["AUTO", "AR", "EN", "FR", "ES", "DE", "IT", "PT", "RU", "TR", "FA", "UR", "HE",
          "ZH", "JA", "KO", "HI", "BN", "ID", "MS", "NL", "PL", "UK", "RO", "EL", "SV",
          "CS", "HU", "DA", "FI", "NO", "TH", "VI", "TA", "SW"]
+# Source-language dropdown shows display names ("Auto", "Arabic", …); the config stores the code ("AUTO", "AR", …).
+LANG_NAMES = {
+    "AUTO": "Auto", "AR": "Arabic", "EN": "English", "FR": "French", "ES": "Spanish", "DE": "German",
+    "IT": "Italian", "PT": "Portuguese", "RU": "Russian", "TR": "Turkish", "FA": "Persian", "UR": "Urdu",
+    "HE": "Hebrew", "ZH": "Chinese", "JA": "Japanese", "KO": "Korean", "HI": "Hindi", "BN": "Bengali",
+    "ID": "Indonesian", "MS": "Malay", "NL": "Dutch", "PL": "Polish", "UK": "Ukrainian", "RO": "Romanian",
+    "EL": "Greek", "SV": "Swedish", "CS": "Czech", "HU": "Hungarian", "DA": "Danish", "FI": "Finnish",
+    "NO": "Norwegian", "TH": "Thai", "VI": "Vietnamese", "TA": "Tamil", "SW": "Swahili",
+}
+LANG_LABELS = [LANG_NAMES.get(c, c.title()) for c in LANGS]
+LANG_CODE_BY_LABEL = {LANG_NAMES.get(c, c.title()): c for c in LANGS}
 
 # Output (target) languages: (Qwen3-TTS lang code, UI label, Hy-MT3 prompt name).
 # Qwen3-TTS voices exactly these 10; English is the fast whisper-translate path (no translator model).
@@ -1811,7 +1822,7 @@ class DubEngine:
                             lang_arg = det
                             self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
                         elif det:
-                            self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping AUTO")
+                            self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
                     elif det and det != lang_arg and prob >= 0.95 and dur >= 2.5:
                         self.log(f"auto language corrected: {det} (confidence {prob:.2f}, was {lang_arg})")
                         lang_arg = det
@@ -2770,7 +2781,7 @@ class OpenDubApp(_TkStub):
             "app_pid": int(self.app_map.get(self.v_app.get(), 0) or 0),
             "output": self.v_out.get(),
             "model": self.v_model.get(),
-            "lang": self.v_lang.get().strip() or "AUTO",
+            "lang": LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO"),
             "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "auto"),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 0.6),
@@ -2903,8 +2914,9 @@ class OpenDubApp(_TkStub):
         self.cb_model.grid(row=0, column=1, sticky="w", padx=4)
         self.cb_model.bind("<<ComboboxSelected>>", lambda *_: self._update_fit())
         ttk.Label(e, text="Source language:").grid(row=0, column=2, sticky="w", padx=(12, 0))
-        self.v_lang = tk.StringVar(value=str(self.cfg["lang"]).upper() if str(self.cfg["lang"]).upper() in LANGS else "AUTO")
-        ttk.Combobox(e, textvariable=self.v_lang, values=LANGS, state="readonly", width=7).grid(row=0, column=3, sticky="w", padx=4)
+        cur_lang = str(self.cfg["lang"]).strip().upper()
+        self.v_lang = tk.StringVar(value=LANG_NAMES.get(cur_lang if cur_lang in LANGS else "AUTO", "Auto"))
+        ttk.Combobox(e, textvariable=self.v_lang, values=LANG_LABELS, state="readonly", width=11).grid(row=0, column=3, sticky="w", padx=4)
         ttk.Label(e, text="Max chunk (s):").grid(row=0, column=4, sticky="w", padx=(12, 0))
         self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
         ttk.Spinbox(e, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=5, sticky="w", padx=4)
