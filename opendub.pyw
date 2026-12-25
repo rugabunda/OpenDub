@@ -216,6 +216,37 @@ def set_ui_lang(code: str) -> str:
 def _t(s: str) -> str:
     """Translate an English UI string for the current UI language (falls back to English)."""
     return _UI_AR.get(s, s) if _UI_LANG == "ar" else s
+
+
+# Target-language dropdown entries (Arabic UI shows Arabic names; config still stores the codes).
+_TARGET_LABELS_AR = {
+    "English": "الإنجليزية", "Spanish": "الإسبانية", "French": "الفرنسية", "German": "الألمانية",
+    "Italian": "الإيطالية", "Portuguese": "البرتغالية", "Russian": "الروسية", "Japanese": "اليابانية",
+    "Korean": "الكورية", "Chinese": "الصينية",
+}
+
+
+def _ui_target_label(lbl: str) -> str:
+    """Display label for a target-language combobox entry in the current UI language."""
+    if _UI_LANG == "ar":
+        if lbl.startswith("Auto (") and lbl.endswith(")"):
+            inner = lbl[6:-1]
+            return "تلقائي (" + _TARGET_LABELS_AR.get(inner, inner) + ")"
+        return _TARGET_LABELS_AR.get(lbl, lbl)
+    return lbl
+
+
+def target_ui_code(label: str) -> str:
+    """Resolve a (possibly translated) target-language combobox label back to its code ('auto' included)."""
+    label = (label or "").strip()
+    if label in TARGET_CODE_BY_LABEL:
+        return TARGET_CODE_BY_LABEL[label]
+    for code, lbl, _ in TARGET_LANGS:
+        if _ui_target_label(lbl) == label:
+            return code
+    if _ui_target_label(AUTO_TARGET_LABEL) == label:
+        return "auto"
+    return "auto"
 LEGACY_VOICE_LABELS = {"Native English — default (bundled)": DEFAULT_VOICE_LABEL}
 
 
@@ -3462,7 +3493,7 @@ class OpenDubApp(_TkStub):
             "output": self.v_out.get(),
             "model": self.v_model.get(),
             "lang": LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO"),
-            "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "auto"),
+            "target_lang": target_ui_code(self.v_target.get()),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 0.6),
             "maxseg": fnum(self.v_maxseg, 9.0),
@@ -3631,9 +3662,11 @@ class OpenDubApp(_TkStub):
         self._thr_label()
         ttk.Label(e, text=_t("Target language:")).grid(row=2, column=0, sticky="w", pady=(6, 0))
         cur_t = str(self.cfg.get("target_lang") or "auto").lower()
-        self.v_target = tk.StringVar(value=AUTO_TARGET_LABEL if cur_t == "auto" else
-                                     next((lbl for code, lbl, _ in TARGET_LANGS if code == cur_t), "English"))
-        self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABEL_VALUES, state="readonly", width=15)
+        cur_tlbl = AUTO_TARGET_LABEL if cur_t == "auto" else next((lbl for code, lbl, _ in TARGET_LANGS if code == cur_t), "English")
+        self.v_target = tk.StringVar(value=_ui_target_label(cur_tlbl))
+        self.cb_target = ttk.Combobox(e, textvariable=self.v_target,
+                                      values=[_ui_target_label(l) for l in TARGET_LABEL_VALUES],
+                                      state="readonly", width=18 if _UI_LANG == "ar" else 15)
         self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
         ttk.Label(e, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
@@ -4483,7 +4516,7 @@ class OpenDubApp(_TkStub):
     # ---------- start / stop ----------
     def _current_target_code(self):
         """Effective output-language code picked in the UI ('auto' already resolved)."""
-        return resolve_target_code(TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "auto"))
+        return resolve_target_code(target_ui_code(self.v_target.get()))
 
     def _engine_target_code(self):
         """Effective target language code the live engine is actually running with."""
@@ -4501,7 +4534,7 @@ class OpenDubApp(_TkStub):
 
     def _revert_target_to_engine(self):
         lbl = self._engine_target_label()
-        self.v_target.set(lbl)
+        self.v_target.set(_ui_target_label(lbl))
         self._save_cfg()
         self._ui_log(f"target language kept at {lbl} (dubbing still running in it)")
 
