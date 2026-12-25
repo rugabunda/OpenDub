@@ -802,15 +802,24 @@ class DubEngine:
                     prev[r] = en.GetDefaultAudioEndpoint(EDataFlow.eRender.value, r.value).GetId()
                 except Exception:
                     pass
-            self._prev_default_ids = prev
             sink = None
             for d in AudioUtilities.GetAllDevices():
                 if (d.FriendlyName or "").startswith("Voicemeeter Input"):
                     sink = d
                     break
             if sink is None:
+                self._prev_default_ids = prev
                 self.log("app mode: no silent sink found (inactive 'Voicemeeter Input' endpoint) — default device not switched")
                 return
+            # remember the last real output device; if an earlier session left the default on the
+            # silent sink, restore from that remembered device instead of "restoring" to the sink
+            real = next((did for did in prev.values() if did and did != sink.id), "")
+            if real:
+                self._remember_real_default(real)
+                for r, did in list(prev.items()):
+                    if did == sink.id:
+                        prev[r] = real
+            self._prev_default_ids = prev
             AudioUtilities.SetDefaultDevice(sink.id, roles=roles)
             self._sink_switched = True
             self._sink_id = sink.id
@@ -819,6 +828,18 @@ class DubEngine:
             self.log(f"app mode: default output switched to silent sink ({sink.FriendlyName}) — you hear only the dub")
         except Exception as e:
             self.log(f"could not switch default device: {e}")
+
+    def _remember_real_default(self, dev_id):
+        """Persist the last non-silent default output device id in the config file."""
+        try:
+            data = {}
+            if CONFIG_FILE.exists():
+                data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            if data.get("last_out_id") != dev_id:
+                data["last_out_id"] = dev_id
+                CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
     def _sink_watchdog(self):
         # keep the default output on the silent sink for the whole dubbing session
@@ -931,13 +952,28 @@ class DubEngine:
                 body["speaker_ref_b64"] = self.ref_b64
                 if self.ref_text:
                     body["speaker_ref_text"] = self.ref_text
-            try:
-                r = requests.post(TTS_URL + "/tts", json=body, timeout=180)
-                if r.status_code != 200:
-                    self.log(f"TTS HTTP {r.status_code}: {r.text[:160]}")
-                    continue
-            except Exception as e:
-                self.log(f"TTS error: {e}")
+            r = None
+            for attempt in range(2):
+                try:
+                    r = requests.post(TTS_URL + "/tts", json=body, timeout=180)
+                    break
+                except Exception as e:
+                    if attempt == 0 and not self.stop_ev.is_set():
+                        # the app watchdog restarts the TTS server; wait for it, then retry once
+                        self.log(f"TTS error: {e} — waiting for the TTS server to come back…")
+                        deadline = time.time() + 30.0
+                        while time.time() < deadline and not self.stop_ev.is_set() and not tts_healthy(1.0):
+                            time.sleep(0.5)
+                        if self.stop_ev.is_set():
+                            break
+                    else:
+                        self.log(f"TTS error: {e}")
+                        r = None
+                        break
+            if r is None:
+                continue
+            if r.status_code != 200:
+                self.log(f"TTS HTTP {r.status_code}: {r.text[:160]}")
                 continue
             t3 = time.time()
             try:
@@ -1312,6 +1348,9 @@ class OpenDubApp(_TkStub):
         self.engine = None
         self.engine_busy = False
         self._server_starting = False
+        self._server_restarting = False
+        self._server_lock = threading.Lock()
+        self._auto_enabled = bool(self.cfg.get("auto_server", True))
         self.ui_q = queue.Queue()
         self.cap_map = {}
         self.out_map = {}
@@ -1328,6 +1367,7 @@ class OpenDubApp(_TkStub):
         self.after(700, self._startup_check)
         self.after(900, self._autostart_server)
         threading.Thread(target=self._server_poll, daemon=True).start()
+        threading.Thread(target=self._tts_watchdog, daemon=True).start()
 
     # ---------- theme ----------
     def _theme_toggled(self):
@@ -1618,6 +1658,7 @@ class OpenDubApp(_TkStub):
             "minseg": float(self.cfg.get("minseg", 0.8)),
             "auto_server": bool(self.v_auto.get()),
             "dark": bool(self.v_dark.get()),
+            "last_out_id": self.cfg.get("last_out_id", ""),
         }
 
     def _save_cfg(self):
@@ -1653,6 +1694,7 @@ class OpenDubApp(_TkStub):
         self.lbl_server = tk.Label(top, text="○ TTS server …", anchor="w")
         self.lbl_server.pack(side="left")
         self.v_auto = tk.BooleanVar(value=bool(self.cfg.get("auto_server", True)))
+        self._auto_enabled = bool(self.cfg.get("auto_server", True))
         ttk.Checkbutton(top, text="auto-start server", variable=self.v_auto, command=self._auto_toggled).pack(side="left", padx=12)
         ttk.Checkbutton(top, text="Dark mode", variable=self.v_dark, command=self._theme_toggled).pack(side="left", padx=4)
         self.btn_server = ttk.Button(top, text="Start TTS server", command=self._server_btn_click)
@@ -1979,17 +2021,45 @@ class OpenDubApp(_TkStub):
             pass
 
     def _auto_toggled(self):
+        try:
+            self._auto_enabled = bool(self.v_auto.get())
+        except Exception:
+            pass
         self._autostart_server()
 
     def _ensure_server(self) -> bool:
-        """server.ensure() with a yellow 'loading' state shown in the UI."""
-        self._server_starting = True
-        self.ui_q.put(("server", None))
-        try:
-            return self.server.ensure(self._ui_log)
-        finally:
-            self._server_starting = False
-            self.ui_q.put(("server", tts_healthy()))
+        """server.ensure() with a yellow 'loading' state shown in the UI (serialized across threads)."""
+        with self._server_lock:
+            if tts_healthy():
+                return True
+            self._server_starting = True
+            self.ui_q.put(("server", None))
+            try:
+                return self.server.ensure(self._ui_log)
+            finally:
+                self._server_starting = False
+                self.ui_q.put(("server", tts_healthy()))
+
+    def _tts_watchdog(self):
+        """Keep the TTS server alive: if it dies while dubbing (or auto-start is on), restart it."""
+        while True:
+            time.sleep(3.0)
+            try:
+                if getattr(self, "_server_starting", False) or getattr(self, "_server_restarting", False):
+                    continue
+                if self.engine is None and not getattr(self, "_auto_enabled", True):
+                    continue
+                if tts_healthy():
+                    continue
+                self._server_restarting = True
+                try:
+                    self._ui_log("TTS server stopped responding — restarting…")
+                    ok = self._ensure_server()
+                    self._ui_log("TTS server restarted" if ok else "TTS server restart failed — will retry")
+                finally:
+                    self._server_restarting = False
+            except Exception:
+                self._server_restarting = False
 
     def _server_btn_click(self):
         if getattr(self, "_server_starting", False):
@@ -2006,7 +2076,31 @@ class OpenDubApp(_TkStub):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _repair_stuck_default(self):
+        """If a previous session left Windows' default output on the silent sink, restore the last real device."""
+        try:
+            import comtypes
+            try:
+                comtypes.CoInitialize()
+            except Exception:
+                pass
+            from pycaw.pycaw import AudioUtilities
+            from pycaw.constants import ERole
+            sp = AudioUtilities.GetSpeakers()
+            if not (sp.FriendlyName or "").startswith("Voicemeeter Input"):
+                return
+            prev = self.cfg.get("last_out_id") or ""
+            if not prev or prev == sp.id:
+                return
+            roles = [ERole.eConsole, ERole.eMultimedia, ERole.eCommunications]
+            AudioUtilities.SetDefaultDevice(prev, roles=roles)
+            self._ui_log("startup: default output was stuck on the silent sink — restored to the previous device")
+        except Exception:
+            pass
+
     def _startup_check(self):
+        if IS_WIN:
+            self._repair_stuck_default()
         try:
             st = components_status(self.v_model.get())
             miss = [k for k, ok in st.items() if not ok]
@@ -2145,12 +2239,10 @@ class OpenDubApp(_TkStub):
                 prev.join(timeout=6.0)
             ok = tts_healthy()
             if not ok:
-                if cfg.get("auto_server", True):
-                    ok = self._ensure_server()
-                else:
-                    ok = False
+                # pressing "Start dubbing" always brings the TTS server up (and the app owns it)
+                ok = self._ensure_server()
             if not ok:
-                self._ui_log("TTS server not ready — press 'Start TTS server'")
+                self._ui_log("TTS server could not be started — press 'Start TTS server'")
                 self.ui_q.put(("state", "error: TTS server not running"))
                 self.ui_q.put(("btn_idle", True))
                 return
