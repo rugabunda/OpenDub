@@ -58,7 +58,7 @@ If Python packages are missing, the app offers to create a private virtual envir
 2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
 3. **▶ Start dubbing.**
 
-In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink (restored on Stop); on Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the English dub.
+In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink, auto-detected as **Voicemeeter Input** or **CABLE Input** (VB-CABLE, free — `vb-audio.com/Cable/`), restored on Stop; if neither is installed the app links to the download page or offers System loopback. On Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the English dub.
 
 ## Settings
 

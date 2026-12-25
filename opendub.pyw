@@ -256,6 +256,32 @@ TTS_HOST = os.environ.get("OPENDUB_TTS_HOST") or (_wsl_ip() if (IS_LINUX and IS_
 TTS_BIND_HOST = _tts_bind_host()
 TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
+SILENT_SINK_PREFIXES = ("Voicemeeter Input", "CABLE Input")   # virtual outputs usable as the silent sink
+VB_CABLE_PAGE = "https://vb-audio.com/Cable/"                 # official download page (current, security-patched build)
+
+
+def find_silent_sink():
+    """Windows: the first active virtual output usable as the silent sink (Voicemeeter Input, else CABLE Input).
+    Returns the pycaw AudioDevice (has .id / .FriendlyName) or None. Linux creates its own null sink."""
+    if not IS_WIN:
+        return None
+    try:
+        import comtypes
+        try:
+            comtypes.CoInitialize()
+        except Exception:
+            pass
+        from pycaw.pycaw import AudioUtilities
+        devs = [d for d in AudioUtilities.GetAllDevices() if "Active" in str(getattr(d, "state", ""))]
+        for pref in SILENT_SINK_PREFIXES:
+            for d in devs:
+                if (d.FriendlyName or "").startswith(pref):
+                    return d
+    except Exception:
+        pass
+    return None
+
+
 DEFAULTS = {
     "voice_mode": "default",   # "default" (Qwen3-TTS native voice) | "clone"
     "ref_path": "",
@@ -802,14 +828,10 @@ class DubEngine:
                     prev[r] = en.GetDefaultAudioEndpoint(EDataFlow.eRender.value, r.value).GetId()
                 except Exception:
                     pass
-            sink = None
-            for d in AudioUtilities.GetAllDevices():
-                if (d.FriendlyName or "").startswith("Voicemeeter Input"):
-                    sink = d
-                    break
+            sink = find_silent_sink()
             if sink is None:
                 self._prev_default_ids = prev
-                self.log("app mode: no silent sink found (inactive 'Voicemeeter Input' endpoint) — default device not switched")
+                self.log("app mode: no silent sink found (need 'Voicemeeter Input' or 'CABLE Input') — default device not switched")
                 return
             # remember the last real output device; if an earlier session left the default on the
             # silent sink, restore from that remembered device instead of "restoring" to the sink
@@ -1351,6 +1373,7 @@ class OpenDubApp(_TkStub):
         self._server_restarting = False
         self._server_lock = threading.Lock()
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
+        self._t0 = time.time()
         self.ui_q = queue.Queue()
         self.cap_map = {}
         self.out_map = {}
@@ -1432,8 +1455,9 @@ class OpenDubApp(_TkStub):
         self.lbl_server.configure(bg=P["bg"])
         self._pal = P
 
-    def _dialog(self, title, message, yesno=False):
-        """Themed modal dialog (follows dark/light theme). Returns True=OK, False=Cancel."""
+    def _dialog(self, title, message, yesno=False, ok_text=None, extra=None):
+        """Themed modal dialog (follows dark/light theme). Returns True=OK, False=Cancel,
+        or extra[1] when the optional extra button (label, value) is clicked."""
         P = getattr(self, "_pal", None) or dict(bg="#1e1e22", fg="#e8e8ea", bord="#3c3c46")
         top = tk.Toplevel(self)
         top.withdraw()
@@ -1451,18 +1475,20 @@ class OpenDubApp(_TkStub):
         result = {"v": False}
 
         def close(v):
-            result["v"] = bool(v)
+            result["v"] = v if isinstance(v, str) else bool(v)
             try:
                 top.grab_release()
             except Exception:
                 pass
             top.destroy()
 
+        if extra is not None:
+            ttk.Button(btns, text=extra[0], command=lambda: close(extra[1])).pack(side="left")
         if yesno:
             ttk.Button(btns, text="Cancel", command=lambda: close(False)).pack(side="right")
-            ttk.Button(btns, text="OK", style="Accent.TButton", command=lambda: close(True)).pack(side="right", padx=(0, 8))
+            ttk.Button(btns, text=ok_text or "OK", style="Accent.TButton", command=lambda: close(True)).pack(side="right", padx=(0, 8))
         else:
-            ttk.Button(btns, text="OK", style="Accent.TButton", command=lambda: close(True)).pack(side="right")
+            ttk.Button(btns, text=ok_text or "OK", style="Accent.TButton", command=lambda: close(True)).pack(side="right")
         top.bind("<Escape>", lambda e: close(False))
         top.bind("<Return>", lambda e: close(True))
         top.update_idletasks()
@@ -1748,9 +1774,9 @@ class OpenDubApp(_TkStub):
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, state="readonly", width=56)
         self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
         ttk.Button(a, text="Refresh", command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
-        sink_hint = "Voicemeeter Input" if IS_WIN else "a private OpenDub null sink"
-        ttk.Label(a, text=f"App mode: stream app output is moved to a silent sink ({sink_hint}) while dubbing — you hear only the English dub.",
-                  style="Hint.TLabel").grid(row=4, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel")
+        self.lbl_sink_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self._update_sink_hint()
         a.columnconfigure(1, weight=1)
         self.app_map = {}
 
@@ -1803,6 +1829,23 @@ class OpenDubApp(_TkStub):
         self.txt.configure(yscrollcommand=sb.set)
         self.txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+
+    def _update_sink_hint(self):
+        try:
+            if IS_WIN:
+                d = find_silent_sink()
+                if d is not None:
+                    s = (f"App mode: original audio is parked on the silent sink '{d.FriendlyName}' while dubbing — "
+                         "you hear only the English dub.")
+                else:
+                    s = ("App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, "
+                         "or use System loopback.")
+            else:
+                s = ("App mode: the app's stream is moved to a private silent OpenDub sink while dubbing — "
+                     "you hear only the English dub.")
+            self.lbl_sink_hint.config(text=s)
+        except Exception:
+            pass
 
     def _thr_label(self):
         try:
@@ -1874,6 +1917,7 @@ class OpenDubApp(_TkStub):
                     self.out_map = {n: i for i, n in outs}
                     self.cb_cap["values"] = [n for _, n in loops]
                     self.cb_out["values"] = [n for _, n in outs]
+                    self._update_sink_hint()
                     if loops:
                         pref = self.cfg.get("capture") or ""
                         self.v_cap.set(pref if pref in self.cap_map else (def_name or loops[0][1]))
@@ -2045,6 +2089,8 @@ class OpenDubApp(_TkStub):
         while True:
             time.sleep(3.0)
             try:
+                if time.time() - getattr(self, "_t0", 0.0) < 10.0:   # startup grace (initial auto-start may be running)
+                    continue
                 if getattr(self, "_server_starting", False) or getattr(self, "_server_restarting", False):
                     continue
                 if self.engine is None and not getattr(self, "_auto_enabled", True):
@@ -2087,7 +2133,7 @@ class OpenDubApp(_TkStub):
             from pycaw.pycaw import AudioUtilities
             from pycaw.constants import ERole
             sp = AudioUtilities.GetSpeakers()
-            if not (sp.FriendlyName or "").startswith("Voicemeeter Input"):
+            if not (sp.FriendlyName or "").startswith(SILENT_SINK_PREFIXES):
                 return
             prev = self.cfg.get("last_out_id") or ""
             if not prev or prev == sp.id:
@@ -2101,6 +2147,12 @@ class OpenDubApp(_TkStub):
     def _startup_check(self):
         if IS_WIN:
             self._repair_stuck_default()
+            try:
+                d = find_silent_sink()
+                self._ui_log(f"silent sink: {d.FriendlyName} ✓" if d is not None else
+                             "silent sink: none found — App mode needs VB-CABLE or Voicemeeter (or use System loopback)")
+            except Exception:
+                pass
         try:
             st = components_status(self.v_model.get())
             miss = [k for k, ok in st.items() if not ok]
@@ -2210,6 +2262,26 @@ class OpenDubApp(_TkStub):
         cfg = self._collect_cfg()
         if cfg.get("capture_mode") == "app" and not cfg.get("app_pid"):
             self._dialog("OpenDub", "App mode: pick the stream app from the list (or use System loopback).")
+            return
+        if cfg.get("capture_mode") == "app" and IS_WIN and find_silent_sink() is None:
+            choice = self._dialog(
+                "OpenDub — silent output device needed",
+                "App mode (Mute and Dub Over) needs a free virtual output device to park the original audio:\n\n"
+                "  • VB-CABLE (free, lightweight) or Voicemeeter — both from VB-Audio\n\n"
+                "Open the download page, install it (run the setup as administrator, then reboot), "
+                "click Refresh and Start again.\n"
+                "Or use System loopback instead: the original stays audible and the dub plays over it.",
+                yesno=True, ok_text="Open download page", extra=("Use System loopback instead", "loopback"))
+            if choice == "loopback":
+                self.v_mode.set("loopback")
+                self._save_cfg()
+                self._toggle()
+            elif choice:
+                try:
+                    import webbrowser
+                    webbrowser.open(VB_CABLE_PAGE)
+                except Exception:
+                    pass
             return
         st = components_status(cfg["model"])
         if not (st["llama"] and st["tts_model"] and st["tts_mmproj"]):
