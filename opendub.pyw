@@ -1815,11 +1815,23 @@ class DubEngine:
                     elif det and det != lang_arg and prob >= 0.95 and dur >= 2.5:
                         self.log(f"auto language corrected: {det} (confidence {prob:.2f}, was {lang_arg})")
                         lang_arg = det
+                if not text:
+                    # faster-whisper pads every chunk to Whisper's 30 s window and skips the whole window
+                    # when no_speech_prob > 0.6 AND avg_logprob < -1.0 — short/dialect chunks with a quiet
+                    # start or a music bed trip that gate and lose real speech. Retry once, greedily, with
+                    # the gate open; only a non-empty transcript is accepted.
+                    segs2, _info2 = wm.transcribe(audio, task=whisper_task, language=lang_arg,
+                                                  condition_on_previous_text=False,
+                                                  no_speech_threshold=1.0, temperature=0.0)
+                    text = " ".join(s.text.strip() for s in segs2).strip()
+                    if text:
+                        self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — recovered on retry")
             except Exception as e:
                 self.log(f"whisper error: {e}")
                 continue
             t2 = time.time()
             if not text:
+                self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
             # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9])
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
