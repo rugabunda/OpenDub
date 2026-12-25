@@ -686,11 +686,13 @@ class TTSServer:
                 log(f"{LLAMA_BIN} not found — use 'Setup / Models…' to download the runtime")
                 return False
             exe = ldir / LLAMA_BIN
+            build = detect_llama_build()
             log("starting TTS server (llama-server · Qwen3-TTS 1.7B)…")
             args = [str(exe), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
-                    "-ngl", "99", "-c", "4096", "-np", "1", "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
-            if detect_llama_build() == "cpu":
-                args += ["-t", str(max(1, os.cpu_count() or 4))]     # CPU-only build: use all cores
+                    "-ngl", "99", "-c", "2048" if build == "cpu" else "4096", "-np", "1",
+                    "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
+            if build == "cpu":      # CPU-only build: use all cores, smaller context to save RAM
+                args += ["-t", str(max(1, os.cpu_count() or 4))]
             if IS_WIN:
                 self.proc = subprocess.Popen(
                     args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1054,7 +1056,8 @@ class DubEngine:
                 dev = "cpu/int8"
             self.log(f"whisper {cfg['model']} loaded on {dev} in {time.time() - t0:.1f}s")
         except Exception as e:
-            self.log(f"whisper load failed: {e}")
+            hint = " (not enough RAM — close other apps or pick a smaller model)" if "alloc" in str(e).lower() else ""
+            self.log(f"whisper load failed: {e}{hint}")
             self.stop_ev.set()
             return
         lang = (cfg.get("lang") or "ar").strip().lower()
@@ -2568,7 +2571,7 @@ class OpenDubApp(_TkStub):
         try:
             prev = getattr(self, "_stop_thread", None)
             if prev is not None and prev.is_alive():
-                prev.join(timeout=6.0)
+                prev.join(timeout=35.0)      # let a slow TTS call finish: avoids two whisper models in RAM at once
             ok = tts_healthy()
             if not ok:
                 # pressing "Start dubbing" always brings the TTS server up (and the app owns it)
