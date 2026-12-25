@@ -1,4 +1,5 @@
-# dub-file.py — local Arabic -> English audio-to-audio dubbing (file in -> dubbed wav out)
+# dub-file.py - DEV TOOL (standalone CLI; not used by the OpenDub app; paths below are machine-specific)
+# local Arabic -> English audio-to-audio dubbing (file in -> dubbed wav out)
 # stage 1: faster-whisper (task=translate)                 -> English text
 # stage 2: Qwen3-TTS-1.7B-Base via llama-tts (zero-shot)   -> English speech in cloned voice
 #

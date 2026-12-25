@@ -1,1 +1,1 @@
-Drop 3-30s clean speech clips here (*.wav). They appear in the Voice dropdown. Voices use speaker-embedding cloning (transcript not required).
+Drop 3-30s clean speech clips here (*.wav). They appear in the Voice dropdown (display name = file name, e.g. male_06_australian -> "Male 06 · Australian"). Every clip is a reference for Qwen3-TTS zero-shot voice cloning: the same timbre speaks every target language (transcript not required).

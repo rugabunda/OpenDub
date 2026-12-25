@@ -220,3 +220,16 @@ cleaned by `atexit`.
 
 - WSL user-level: pip packages (`faster-whisper ctranslate2 av numpy scipy nvidia-* onnxruntime tokenizers protobuf flatbuffers tqdm huggingface_hub yt-dlp`), `~/.local/opt/wslpulse/` (Pulse tools + Tk/Tcl), `~/.local/bin` converter scripts; VHDX grew ~4 GB (shrink per `D:\Tools\tmp\compact-wsl.txt`).
 - Windows-side: `tmp/wsl-ffmpeg/`, `tmp/*.sh`, `tmp/wsl_engine_test.py`, `tmp/*.raw`, `tmp/*.wav`, `tmp/opendub-config-linux.json`, `tmp/new_block_capture.txt`.
+
+## Follow-up 2026-12-25 — fixes after the code review (see `docs/FIX-PLAN-2026-12-25.md`)
+
+- **Fresh Linux install fixed**: the in-app downloader (`_extract_tar_strip`) used to skip symlinks; llama.cpp tarballs ship
+  `lib*.so` / `lib*.so.1` as symlinks to `lib*.so.1.x`, so a fresh `Setup / Models…` produced a `llama-server` that could not
+  load. It now preserves relative symlinks, rejects `..`/absolute members and creates directories. Verified in WSL with the
+  real `llama-b13705-bin-ubuntu-x64.tar.gz` (`ldd llama-server` 0 missing, `./llama-server --version` runs) — `tmp/wsl_phase1_tar_test.py`.
+  (The original WSL setup above extracted the tarballs by hand with `tar.exe`, which is why this was not caught earlier.)
+- Linux servers are spawned through one long-lived spawner thread so `PR_SET_PDEATHSIG` always applies (`_linux_spawn_blocking`).
+- Linux playback is paced by an absolute schedule (no double-sleep on `pacat` backpressure).
+- Target-language switching is in place (no whisper reload); TTS/translator HTTP calls use a per-thread keep-alive session and
+  a per-install `--api-key` (key file `tmp/api_key`, mode 600 on Linux).
+- Re-run of the live phases A–F against the fixed build is pending (needs the Windows GPU idle / lock protocol in `tmp/gpu.lock`).

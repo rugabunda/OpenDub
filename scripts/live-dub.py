@@ -1,4 +1,4 @@
-# live-dub.py — live Arabic -> English dubbing loop (all local)
+# live-dub.py - DEV TOOL (standalone CLI; not used by the OpenDub app) - live Arabic -> English dubbing loop
 # capture: WASAPI loopback of the default output (the stream audio)
 # chunk:   energy VAD (20 ms blocks, silence gap / max segment)
 # stt+mt:  faster-whisper (task=translate, language=ar)
@@ -47,7 +47,7 @@ def wav_bytes_to_float(wav_bytes, target_sr):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ref", default=None, help="speaker reference clip (optional; omit = Qwen3-TTS native voice, pure English)")
+    ap.add_argument("--ref", default=None, help="speaker reference clip (recommended: Qwen3-TTS Base has no fixed default voice when omitted)")
     ap.add_argument("--ref-text", default=None, help="transcript of the reference clip (with --ref)")
     ap.add_argument("--server", default="http://127.0.0.1:8081")
     ap.add_argument("--model", default="large-v3")
