@@ -1387,7 +1387,7 @@ class OpenDubApp(_TkStub):
         self.after(80, self._pump)
         self.after(120, self._refresh_devices)
         self.after(220, self._refresh_apps)
-        self.after(700, self._startup_check)
+        # first-run check + auto-start are triggered after the splash closes (root window visible)
         self.after(900, self._autostart_server)
         threading.Thread(target=self._server_poll, daemon=True).start()
         threading.Thread(target=self._tts_watchdog, daemon=True).start()
@@ -1493,10 +1493,22 @@ class OpenDubApp(_TkStub):
         top.bind("<Return>", lambda e: close(True))
         top.update_idletasks()
         w, h = top.winfo_reqwidth(), top.winfo_reqheight()
-        x = self.winfo_rootx() + (self.winfo_width() - w) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - h) // 2
+        try:
+            if self.winfo_viewable() and self.winfo_width() > 1:
+                x = self.winfo_rootx() + (self.winfo_width() - w) // 2
+                y = self.winfo_rooty() + (self.winfo_height() - h) // 2
+            else:
+                x = (top.winfo_screenwidth() - w) // 2
+                y = (top.winfo_screenheight() - h) // 2
+        except Exception:
+            x = y = 120
         top.geometry(f"+{max(0, x)}+{max(0, y)}")
+        try:
+            top.attributes("-topmost", True)
+        except Exception:
+            pass
         top.deiconify()
+        top.lift()
         top.grab_set()
         try:
             top.focus_force()
@@ -1570,6 +1582,8 @@ class OpenDubApp(_TkStub):
                 self.lift()
             except Exception:
                 pass
+        # now that the main window is actually visible, run the first-run check
+        self.after(250, self._startup_check)
 
     def _fix_taskbar(self):
         if not IS_WIN:
@@ -2057,12 +2071,25 @@ class OpenDubApp(_TkStub):
         if fn:
             self.v_ref.set(fn)
 
+    def _tts_components_ready(self) -> bool:
+        """True when the llama.cpp runtime + TTS model files are present (auto-start/watchdog only then)."""
+        try:
+            st = components_status(self.cfg.get("model") or "large-v3")
+            return bool(st.get("llama") and st.get("tts_model") and st.get("tts_mmproj"))
+        except Exception:
+            return False
+
     def _autostart_server(self):
         try:
             if self.v_auto.get() and not tts_healthy():
-                threading.Thread(target=self._ensure_server, daemon=True).start()
+                threading.Thread(target=self._autostart_worker, daemon=True).start()
         except Exception:
             pass
+
+    def _autostart_worker(self):
+        # fresh install: runtime/models not downloaded yet -> do nothing (Setup / first-run dialog handles it)
+        if self._tts_components_ready():
+            self._ensure_server()
 
     def _auto_toggled(self):
         try:
@@ -2097,11 +2124,16 @@ class OpenDubApp(_TkStub):
                     continue
                 if tts_healthy():
                     continue
+                if not self._tts_components_ready():
+                    # runtime/models not installed yet (fresh setup) — nothing to restart
+                    continue
                 self._server_restarting = True
                 try:
                     self._ui_log("TTS server stopped responding — restarting…")
                     ok = self._ensure_server()
                     self._ui_log("TTS server restarted" if ok else "TTS server restart failed — will retry")
+                    if not ok:
+                        time.sleep(8.0)
                 finally:
                     self._server_restarting = False
             except Exception:
@@ -2145,6 +2177,9 @@ class OpenDubApp(_TkStub):
             pass
 
     def _startup_check(self):
+        if getattr(self, "_startup_checked", False):
+            return
+        self._startup_checked = True
         if IS_WIN:
             self._repair_stuck_default()
             try:
