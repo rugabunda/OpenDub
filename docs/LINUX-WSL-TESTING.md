@@ -232,4 +232,9 @@ cleaned by `atexit`.
 - Linux playback is paced by an absolute schedule (no double-sleep on `pacat` backpressure).
 - Target-language switching is in place (no whisper reload); TTS/translator HTTP calls use a per-thread keep-alive session and
   a per-install `--api-key` (key file `tmp/api_key`, mode 600 on Linux).
-- Re-run of the live phases A–F against the fixed build is pending (needs the Windows GPU idle / lock protocol in `tmp/gpu.lock`).
+- Re-run of the live phases A–F against the fixed build (Phase 1+2, commit `b1ae3ed`): **passed 2026-12-25**
+  (`wsl_live_retarget.sh` live rc=0, geometry cases rc=0; log `tmp/wsl_live_retarget_p2.log`). Phase D now
+  expects in-place switching: `target language → Spanish — switching live (no restart)`, same engine object,
+  `mt_ready` set, ES dub line with `→ mt → tts`; back to English in place with delayed `stopping translator
+  server (Hy-MT3)…` → `translator server stopped — VRAM freed`, MT down; idle switch saved with no logs.
+  Test script updated (`tmp/wsl_live_retarget_test.py`); servers run with the per-install `--api-key`.
