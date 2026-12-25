@@ -113,34 +113,52 @@ TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
 
 LLAMA_RELEASE_TAG = "b13705"
+
+
+def _machine_arch() -> str:
+    try:
+        import platform
+        return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    except Exception:
+        return "x64"
+
+
+ARCH = _machine_arch()          # "x64" or "arm64" (Windows & Linux llama.cpp release assets)
 LLAMA_BUILDS = {
     "cuda-13.5": "Turing+ NVIDIA (compute ≥ 7.5), ~219 MB",
     "cuda-12.4": "older NVIDIA Maxwell/Pascal/Volta (compute < 7.5), ~374 MB",
     "vulkan":    "any GPU (AMD / Intel / old NVIDIA), ~30 MB",
+    "cpu":       "CPU-only (no GPU / virtual machine), ~27 MB — works, but not real-time",
 }
 
 
 def llama_zip_url(build: str) -> str:
+    if ARCH == "arm64" and build == "cuda-12.4":
+        build = "cuda-13.5"        # no win-cuda-12.4 arm64 asset in this release
     return (f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE_TAG}/"
-            f"llama-{LLAMA_RELEASE_TAG}-bin-win-{build}-x64.zip")
+            f"llama-{LLAMA_RELEASE_TAG}-bin-win-{build}-{ARCH}.zip")
 
 
 # Linux release assets: (llama asset suffix, description). CUDA builds also need the matching
 # cudart tarball (the binary's minor CUDA version must match the runtime it loads).
 LLAMA_LINUX_BUILDS = {
-    "cuda-13.5": ("ubuntu-cuda-13.5-x64", "NVIDIA (compute ≥ 7.5), ~227 MB + cudart ~424 MB"),
-    "cuda-12.4": ("ubuntu-cuda-12.8-x64", "older NVIDIA (compute < 7.5), ~233 MB + cudart ~567 MB"),
-    "vulkan":    ("ubuntu-vulkan-x64", "any GPU (AMD / Intel / old NVIDIA), ~28 MB"),
+    "cuda-13.5": ("ubuntu-cuda-13.5", "NVIDIA (compute ≥ 7.5), ~227 MB + cudart ~424 MB"),
+    "cuda-12.4": ("ubuntu-cuda-12.8", "older NVIDIA (compute < 7.5), ~233 MB + cudart ~567 MB"),
+    "vulkan":    ("ubuntu-vulkan", "any GPU (AMD / Intel / old NVIDIA), ~28 MB"),
+    "cpu":       ("ubuntu", "CPU-only (no GPU / virtual machine), ~24 MB — works, but not real-time"),
 }
 
 
 def llama_linux_urls(build: str):
     """[(url, subdir|None)] — llama.cpp tarball (+ matching cudart for CUDA builds)."""
-    suffix, _desc = LLAMA_LINUX_BUILDS.get(build, LLAMA_LINUX_BUILDS["cuda-13.5"])
+    if ARCH == "arm64" and build == "cuda-12.4":
+        build = "cuda-13.5"        # no ubuntu-cuda-12.8 arm64 asset in this release
+    base_suffix, _desc = LLAMA_LINUX_BUILDS.get(build, LLAMA_LINUX_BUILDS["cuda-13.5"])
+    suffix = f"{base_suffix}-{ARCH}"
     tag = LLAMA_RELEASE_TAG
     base = f"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/"
     out = [(base + f"llama-{tag}-bin-{suffix}.tar.gz", None)]
-    if suffix.startswith("ubuntu-cuda-"):
+    if base_suffix.startswith("ubuntu-cuda-"):
         out.append((base + f"cudart-llama-{tag}-bin-{suffix}.tar.gz", "cudart"))
     return out
 
@@ -171,8 +189,40 @@ def _extract_tar_strip(tgz: Path, dest: Path):
                 pass
 
 
+def _has_display_gpu() -> bool:
+    """True when a real GPU adapter (AMD / Intel / ...) is present; False for basic / VM adapters."""
+    try:
+        if IS_WIN:
+            import ctypes
+            from ctypes import wintypes
+
+            class _DD(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("DeviceName", wintypes.WCHAR * 32),
+                            ("DeviceString", wintypes.WCHAR * 128), ("StateFlags", wintypes.DWORD),
+                            ("DeviceID", wintypes.WCHAR * 128), ("DeviceKey", wintypes.WCHAR * 128)]
+
+            bad = ("microsoft basic", "hyper-v", "vmware", "virtualbox", "vbox", "red hat", "qxl",
+                   "standard vga", "citrix", "parallels", "remote display", "dameware", "bochs", "virtio")
+            i = 0
+            while True:
+                dd = _DD()
+                dd.cb = ctypes.sizeof(dd)
+                if not ctypes.windll.user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+                    break
+                i += 1
+                s = (dd.DeviceString or "").lower()
+                if s and not any(b in s for b in bad):
+                    return True
+            return False
+        return Path("/dev/dri").is_dir()      # native Linux: DRM nodes -> Vulkan possible
+    except Exception:
+        return False
+
+
 def detect_llama_build() -> str:
-    """Pick the llama.cpp prebuilt matching this machine's GPU."""
+    """Pick the llama.cpp prebuilt matching this machine: CUDA (NVIDIA) -> Vulkan (real GPU) -> CPU-only."""
+    if os.environ.get("OPENDUB_LLAMA_BUILD"):
+        return os.environ["OPENDUB_LLAMA_BUILD"]
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
                            capture_output=True, text=True, timeout=5)
@@ -185,7 +235,7 @@ def detect_llama_build() -> str:
             return "cuda-13.5"
     except Exception:
         pass
-    return "vulkan"
+    return "vulkan" if _has_display_gpu() else "cpu"
 TTS_REPO = "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
 TTS_FILES = {"tts_model": TTS_MODEL, "tts_mmproj": TTS_MMPROJ}
 EXPECTED_SIZES = {TTS_MODEL.name: 1847874400, TTS_MMPROJ.name: 446422912, DEFAULT_REF.name: 364844}
@@ -348,7 +398,7 @@ def components_status(model: str) -> dict:
 
 
 COMPONENT_NAMES = {
-    "llama": f"llama.cpp runtime ({LLAMA_BIN} — auto: CUDA 13.5 / 12.4 / Vulkan)",
+    "llama": f"llama.cpp runtime ({LLAMA_BIN} — auto: CUDA 13.5 / 12.4 · Vulkan · CPU)",
     "tts_model": "Qwen3-TTS-12Hz-1.7B-Base Q8_0 backbone (1.72 GB)",
     "tts_mmproj": "Qwen3-TTS mmproj Q8_0 (0.42 GB)",
     "voice_ref": "default voice reference clip (bundled assets)",
@@ -1877,7 +1927,7 @@ class OpenDubApp(_TkStub):
             if ram:
                 parts.append(f"RAM {ram / 1024:.0f} GB")
             if vram is None:
-                fit = "needs an NVIDIA GPU for real-time"
+                fit = "needs an NVIDIA GPU for real-time (CPU-only works but is slow)"
             elif vram >= info["vram"]:
                 fit = "fits ✓"
             else:
@@ -2223,7 +2273,7 @@ class OpenDubApp(_TkStub):
                 "OpenDub — download models",
                 "Components:\n\n" + "\n".join(lines) +
                 f"\n\nWhisper (chosen in Engine dropdown): {model} — {info['dl']}\n" + wlines +
-                "\n\nDownload the missing ones now?\n(TTS model ~2.3 GB · llama.cpp ~220 MB)",
+                "\n\nDownload the missing ones now?\n(TTS model ~2.3 GB · llama.cpp runtime 25–220 MB depending on GPU/CPU)",
                 yesno=True)
             if not ans:
                 return
