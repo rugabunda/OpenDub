@@ -245,7 +245,7 @@ concrete need; if tried, start with polyvoice on a rolling window in a backgroun
 >   (default False) + hidden option `keep_background_device: "cpu"|"cuda"`. App (Mute and Dub Over) mode only;
 >   System loopback logs `background layer: needs App (Mute and Dub Over) mode — inactive in system loopback`.
 > - UI: Audio panel checkbox **"Keep background music/noise (voices removed — App mode)"**, live toggle
->   (`background layer: on …` / `background layer: off`). (Default window after later additions: 820×910.)
+>   (`background layer: on …` / `background layer: off`). (Default window after later additions: 820×930.)
 > - Verified: `tmp/background_sep_test.py` ALL PASS (speech attenuation −16.8 dB, music preservation
 >   +17.5 dB, no OLA seam dropouts, 20 s streamed in 5.1–6.4 s); `tmp/background_engine_test.py` ALL PASS
 >   (missing→present reload, 3 segments from 20 s stream, loopback hint + drain, live off/on); GUI test

@@ -107,133 +107,17 @@ DEFAULT_VOICE_LABEL = "Default voice (bundled)"
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
 VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
 
-# ---- UI language (app interface: English / العربية; "auto" = Windows UI language) ----
-UI_LANGS = (("en", "English"), ("ar", "العربية"))
-UI_LANG_LABEL_BY_CODE = dict(UI_LANGS)
-UI_LANG_CODE_BY_LABEL = {lbl: code for code, lbl in UI_LANGS}
-_UI_LANG = "en"
-
-
-def _system_ui_lang() -> str:
-    """Arabic when the Windows UI language is Arabic (LCID primary language 0x01); English otherwise."""
-    try:
-        if IS_WIN:
-            import ctypes
-            if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x01:
-                return "ar"
-        else:
-            for k in ("LANG", "LC_ALL", "LC_MESSAGES"):
-                if str(os.environ.get(k, "")).lower().startswith("ar"):
-                    return "ar"
-    except Exception:
-        pass
-    return "en"
-
-
-# English → Arabic for the app UI (labels, buttons, checkboxes, section titles, hints, states).
-# Engine log lines, dialogs, language/voice/device names stay as-is.
-_UI_AR = {
-    "Realtime Local Translation & Dubbing": "ترجمة ودبلجة محلية فورية",
-    "UI:": "الواجهة:",
-    "○ TTS server …": "○ خادم TTS …",
-    "◌ TTS server loading…": "◌ جارٍ تحميل خادم TTS…",
-    "● TTS server ready": "● خادم TTS جاهز",
-    "○ TTS server not running": "○ خادم TTS غير مشغّل",
-    "Starting…": "جارٍ البدء…",
-    "Start TTS server": "تشغيل خادم TTS",
-    "Stop TTS server": "إيقاف خادم TTS",
-    "auto-start server": "تشغيل الخادم تلقائيًا",
-    "Dark mode": "الوضع الداكن",
-    "Setup / Models…": "الإعداد / النماذج…",
-    "Voice": "الأصوات",
-    "Voice:": "الصوت:",
-    "▶ Preview voice": "▶ معاينة الصوت",
-    "Any voice speaks every target language — the timbre is cloned, the language follows Target language.":
-        "أي صوت يتحدّث كل اللغات الهدف — يُستنسخ جرس الصوت واللغة تتبع اللغة الهدف.",
-    "Match voice to speaker gender": "مطابقة الصوت مع جنس المتحدّث",
-    "Different voice per speaker (diarization)": "صوت مختلف لكل متحدّث (تمييز المتحدثين)",
-    "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:":
-        "مقطع مخصّص (3–30 ث) — يُستخدم عند اختيار «مقطع مرجعي مخصّص…»:",
-    "Browse…": "استعراض…",
-    "transcript (optional)": "النص المكتوب (اختياري)",
-    "Audio": "الصوت",
-    "Capture mode:": "وضع الالتقاط:",
-    "System loopback": "التقاط صوت النظام (Loopback)",
-    "App (Mute and Dub Over)": "تطبيق (كتم الأصل والدبلجة فوقه)",
-    "Loopback device:": "جهاز Loopback:",
-    "App to capture:": "التطبيق المطلوب التقاطه:",
-    "Play dub to:": "تشغيل الدبلجة على:",
-    "Refresh": "تحديث",
-    "OK": "موافق",
-    "Cancel": "إلغاء",
-    "Cancel download": "إلغاء التنزيل",
-    "Keep waiting": "متابعة الانتظار",
-    "Open download page": "فتح صفحة التنزيل",
-    "Use System loopback instead": "استخدام التقاط صوت النظام بدلًا من ذلك",
-    "Keep System loopback": "الإبقاء على التقاط صوت النظام",
-    "loading…": "جارٍ التحميل…",
-    "Keep background music/noise (voices removed — App mode)":
-        "إبقاء موسيقى/ضجيج الخلفية (بدون الأصوات — وضع التطبيق)",
-    "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
-        "وضع التطبيق: صوت الأصل ← منفذ صامت '{name}' أثناء الدبلجة — تسمع الدبلجة فقط.",
-    "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
-        "وضع التطبيق: لا يوجد منفذ صامت — ثبّت VB-CABLE (مجاني، vb-audio.com/Cable) أو Voicemeeter، أو استخدم التقاط صوت النظام (Loopback).",
-    "App mode: the app's stream → private silent OpenDub sink — you hear only the dub.":
-        "وضع التطبيق: صوت التطبيق ← منفذ OpenDub الصامت — تسمع الدبلجة فقط.",
-    "Engine": "المحرّك",
-    "Source language:": "لغة المصدر:",
-    "Max chunk (s):": "أقصى طول للمقطع (ث):",
-    "VAD floor:": "حدّ VAD:",
-    "Silence gap (s):": "فجوة الصمت (ث):",
-    "Target language:": "اللغة الهدف:",
-    "Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS":
-        "تلقائي = لغة الحاسوب · الإنجليزية: ترجمة Whisper · غيرها: نسخ → Hy-MT3 → Qwen3-TTS",
-    "Collapse repeated text (Whisper loop guard)": "دمج النص المكرّر (حارس تكرار Whisper)",
-    "▶  Start dubbing": "▶  بدء الدبلجة",
-    "■  Stop": "■  إيقاف",
-    "Vol": "الصوت",
-    "Bg": "الخلفية",
-    "idle": "خامل",
-    "starting…": "جارٍ البدء…",
-    "listening — dubbing live": "يستمع — الدبلجة مباشرة",
-    "closing…": "جارٍ الإغلاق…",
-    "error": "خطأ",
-    "error: TTS server not running": "خطأ: خادم TTS غير مشغّل",
-    "error: translator not running": "خطأ: المترجم غير مشغّل",
-}
-
-
-def set_ui_lang(code: str) -> str:
-    """Select the UI language ('en' / 'ar'; 'auto' -> system UI language). Returns the active code."""
-    global _UI_LANG
-    c = str(code or "auto").strip().lower()
-    if c == "auto":
-        c = _system_ui_lang()
-    _UI_LANG = "ar" if c == "ar" else "en"
-    return _UI_LANG
-
-
-def _t(s: str) -> str:
-    """Translate an English UI string for the current UI language (falls back to English)."""
-    return _UI_AR.get(s, s) if _UI_LANG == "ar" else s
-
-
-# Target-language dropdown entries (Arabic UI shows Arabic names; config still stores the codes).
-_TARGET_LABELS_AR = {
-    "English": "الإنجليزية", "Spanish": "الإسبانية", "French": "الفرنسية", "German": "الألمانية",
-    "Italian": "الإيطالية", "Portuguese": "البرتغالية", "Russian": "الروسية", "Japanese": "اليابانية",
-    "Korean": "الكورية", "Chinese": "الصينية",
-}
+# ---- UI language (app interface: English + all Target languages + العربية; "auto" = OS UI language) ----
+# Tables + selector labels live in scripts/ui_i18n.py (UI_LANGS, UI_STRINGS, _t, set_ui_lang, …).
+from ui_i18n import (  # noqa: E402
+    UI_LANGS, UI_LANG_LABEL_BY_CODE, UI_LANG_CODE_BY_LABEL, set_ui_lang, _t, current_ui_lang,
+    ui_target_label as _i18n_target_label,
+)
 
 
 def _ui_target_label(lbl: str) -> str:
     """Display label for a target-language combobox entry in the current UI language."""
-    if _UI_LANG == "ar":
-        if lbl.startswith("Auto (") and lbl.endswith(")"):
-            inner = lbl[6:-1]
-            return "تلقائي (" + _TARGET_LABELS_AR.get(inner, inner) + ")"
-        return _TARGET_LABELS_AR.get(lbl, lbl)
-    return lbl
+    return _i18n_target_label(lbl, current_ui_lang())
 
 
 def target_ui_code(label: str) -> str:
@@ -247,6 +131,8 @@ def target_ui_code(label: str) -> str:
     if _ui_target_label(AUTO_TARGET_LABEL) == label:
         return "auto"
     return "auto"
+
+
 LEGACY_VOICE_LABELS = {"Native English — default (bundled)": DEFAULT_VOICE_LABEL}
 
 
@@ -3094,7 +2980,7 @@ class OpenDubApp(_TkStub):
     def __init__(self):
         super().__init__()
         self.withdraw()
-        self.geometry("820x910")
+        self.geometry("820x930")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
         self._ui_lang = set_ui_lang(self.cfg.get("ui_lang", "auto"))
@@ -3278,7 +3164,7 @@ class OpenDubApp(_TkStub):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(self.cfg.get("win_geom") or "").strip())
         if not m:
-            w, h = min(820, sw), min(910, sh)      # tall enough for the whole layout incl. the log box
+            w, h = min(820, sw), min(930, sh)      # tall enough for the whole layout incl. the log box
             self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - 20)}")
             return
         w, h, x, y = (int(v) for v in m.groups())
@@ -3543,7 +3429,7 @@ class OpenDubApp(_TkStub):
         ttk.Label(langbox, text=_t("UI:"), style="Sub.TLabel").pack(side="left", padx=(0, 4))
         self.v_uilang = tk.StringVar(value=UI_LANG_LABEL_BY_CODE.get(self._ui_lang, "English"))
         self.cb_uilang = ttk.Combobox(langbox, textvariable=self.v_uilang, values=[lbl for _, lbl in UI_LANGS],
-                                      state="readonly", width=8)
+                                      state="readonly", width=10)
         self.cb_uilang.pack(side="left")
         self.cb_uilang.bind("<<ComboboxSelected>>", self._on_ui_lang_change)
         ttk.Button(tbox, text="—", style="TBar.TButton", width=3, command=self._win_min).pack(side="left")
@@ -3630,7 +3516,7 @@ class OpenDubApp(_TkStub):
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
         ttk.Checkbutton(a, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
                         command=self._on_background_change).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel")
+        self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel", wraplength=740, justify="left")
         self.lbl_sink_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self._update_sink_hint()
         a.columnconfigure(1, weight=1)
@@ -3666,7 +3552,7 @@ class OpenDubApp(_TkStub):
         self.v_target = tk.StringVar(value=_ui_target_label(cur_tlbl))
         self.cb_target = ttk.Combobox(e, textvariable=self.v_target,
                                       values=[_ui_target_label(l) for l in TARGET_LABEL_VALUES],
-                                      state="readonly", width=18 if _UI_LANG == "ar" else 15)
+                                      state="readonly", width=18 if current_ui_lang() != "en" else 15)
         self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
         ttk.Label(e, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
@@ -3778,27 +3664,19 @@ class OpenDubApp(_TkStub):
             vram, ram = getattr(self, "hw", (None, None))
             m = self.v_model.get()
             info = WHISPER_INFO.get(m, WHISPER_INFO["large-v3"])
-            ar = _UI_LANG == "ar"
-            parts = []
-            if vram:
-                parts.append(f"كرت رسوميات {vram / 1024:.0f} غ.ب VRAM" if ar else f"GPU {vram / 1024:.0f} GB VRAM")
-            else:
-                parts.append("لم يُعثر على كرت NVIDIA" if ar else "no NVIDIA GPU detected")
+            parts = [_t("GPU {v} GB VRAM").format(v=f"{vram / 1024:.0f}") if vram else _t("no NVIDIA GPU detected")]
             if ram:
-                parts.append(f"ذاكرة {ram / 1024:.0f} غ.ب" if ar else f"RAM {ram / 1024:.0f} GB")
+                parts.append(_t("RAM {r} GB").format(r=f"{ram / 1024:.0f}"))
             if vram is None:
-                fit = ("يتطلب كرت NVIDIA للزمن الحقيقي (CPU يعمل لكنه بطيء)" if ar
-                       else "needs an NVIDIA GPU for real-time (CPU-only works but is slow)")
+                fit = _t("needs an NVIDIA GPU for real-time (CPU-only works but is slow)")
             elif vram >= info["vram"]:
-                fit = "مناسب ✓" if ar else "fits ✓"
+                fit = _t("fits ✓")
             else:
-                fit = "ضيّق — قد يتراجع إلى CPU" if ar else "tight — may fall back to CPU"
-            if ar:
-                self.lbl_engine_info.config(
-                    text=f"{' · '.join(parts)}   |   whisper {m}: تنزيل {info['dl']}، يحتاج ~{info['vram'] / 1024:.0f} GB VRAM ({info['note']}) → {fit}")
-            else:
-                self.lbl_engine_info.config(
-                    text=f"{' · '.join(parts)}   |   whisper {m}: {info['dl']} download, needs ~{info['vram'] / 1024:.0f} GB VRAM ({info['note']}) → {fit}")
+                fit = _t("tight — may fall back to CPU")
+            self.lbl_engine_info.config(
+                text=_t("{parts}   |   whisper {m}: {dl} download, needs ~{v} GB VRAM ({note}) → {fit}").format(
+                    parts=" · ".join(parts), m=m, dl=info["dl"], v=f"{info['vram'] / 1024:.0f}",
+                    note=info["note"], fit=fit))
         except Exception:
             pass
 
@@ -4102,7 +3980,6 @@ class OpenDubApp(_TkStub):
     def _rebuild_ui(self, code: str):
         """Switch UI language live: snapshot widget state, rebuild the interface, keep the log text and the
         running engine (config saved with ui_lang). Engine logs/dialogs stay English."""
-        global _UI_LANG
         try:
             snap = self._collect_cfg()
         except Exception:
