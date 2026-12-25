@@ -1824,8 +1824,10 @@ class DubEngine:
                                                   condition_on_previous_text=False,
                                                   no_speech_threshold=1.0, temperature=0.0)
                     text = " ".join(s.text.strip() for s in segs2).strip()
-                    if text:
+                    if sum(ch.isalnum() for ch in text) >= 2:
                         self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — recovered on retry")
+                    else:
+                        text = ""            # a single stray symbol ("B", "♪", …) is noise, not speech
             except Exception as e:
                 self.log(f"whisper error: {e}")
                 continue
@@ -1833,9 +1835,12 @@ class DubEngine:
             if not text:
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
-            # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9])
+            # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
+            # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
+            # must never mark a long, different sentence as duplicate just because it contains those letters.
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            if norm and any(norm == p or (len(norm) >= 12 and (norm in p or p in norm)) for p in recent):
+            if norm and any(norm == p or (len(norm) >= 12 and len(p) >= 12 and (norm in p or p in norm))
+                            for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
             spoken = text
