@@ -858,6 +858,67 @@ def _short_err(e) -> str:
     return s[:180] if s else e.__class__.__name__
 
 
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?…؟۔。！？])\s+")
+_SENT_END = ".!?…؟۔。！？"
+
+
+def _alnum_key(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+def collapse_repeats(text: str):
+    """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
+    model loops the same sentence 13x). Returns (cleaned_text, removed_count).
+      - periodic sentence loop: 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 3x)
+      - consecutive identical sentences: 'A. A. A.' -> 'A.'
+      - word-level loop without punctuation: 'thank you thank you thank you' -> 'thank you'
+        (a single word needs >= 4 repeats, a multi-word unit >= 3)
+    """
+    t = (text or "").strip()
+    if not t:
+        return t, 0
+    removed = 0
+    # word-level loop: the whole text is a short unit repeated >= 3x (single word >= 4x)
+    words = t.split()
+    n = len(words)
+    if n >= 3:
+        for u in range(1, min(9, n // 3 + 1)):
+            if n % u:
+                continue
+            k = n // u
+            if k < (4 if u == 1 else 3):
+                continue
+            unit = [_alnum_key(w) for w in words[:u]]
+            if any(unit) and all(_alnum_key(words[i]) == unit[i % u] for i in range(n)):
+                t = " ".join(words[:u])
+                removed += k - 1
+                break
+    # sentence-level loops
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(t) if p.strip()]
+    if not parts:
+        return t, removed
+    keys = [_alnum_key(p) for p in parts]
+    if len(parts) >= 3:
+        for u in range(1, len(parts) // 3 + 1):
+            if len(parts) % u == 0 and keys == keys[:u] * (len(parts) // u) and any(keys[:u]):
+                removed += len(parts) - u
+                parts = parts[:u]
+                keys = keys[:u]
+                break
+    out = []
+    prev = None
+    for p in parts:
+        key = _alnum_key(p)
+        if key and key == prev:
+            removed += 1
+            if p[-1] in _SENT_END and out and out[-1][-1] not in _SENT_END:
+                out[-1] = p
+            continue
+        out.append(p)
+        prev = key
+    return " ".join(out).strip(), removed
+
+
 def _with_retries(what: str, fn, log, attempts: int = 4, delay: float = 3.0, cancel=None):
     """Run fn() and retry with backoff on failure; logs every failed attempt visibly."""
     last = None
@@ -2044,6 +2105,9 @@ class DubEngine:
             if not text:
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
+            text, n_rep = collapse_repeats(text)     # Whisper loop hallucination on music/noisy chunks
+            if n_rep:
+                self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
             # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.

@@ -485,3 +485,19 @@ Some bank voices are much quieter than others (TTS output level follows the refe
 Options: measure rendered loudness per bank voice and either drop the quiet outliers from `assets/voices/`
 or normalize — e.g. per-voice gain table (from RMS of a fixed preview phrase per voice) applied after TTS
 decode, or generic post-TTS RMS normalization/limiter. Also applies to custom reference clips. Not implemented.
+
+## 7. Adaptive dub speed-up when the dub falls behind (idea, 2026-12-25)
+
+Suggested after live dubbing: when the dub starts lagging behind the source, slightly modulate the voice
+speed (e.g. 1.0 → up to 1.15–1.2×, pitch-preserving) so it catches up instead of drifting further or dropping
+chunks. Current behaviour: the chunk queue keeps at most 3 waiting chunks (drops oldest and logs
+`processing slower than realtime: dropped N stale waiting chunk(s)`), but `audio_q` (TTS audio waiting for
+the player) is unbounded and playback never shortens.
+
+Possible approach: estimate backlog (sum of queued TTS durations / arrival time vs playback position); when
+it exceeds ~5–8 s, apply pitch-preserving time-stretch (WSOLA / phase vocoder / light OLA; NOT plain
+resampling, which changes pitch) at a modest ratio capped ~1.15–1.2× (briefly up to ~1.3× for big drifts,
+rushed/artifacty beyond that), easing back to 1.0× once caught up; also trim inter-utterance silence padding
+first (cheap). Log e.g. `dub speed 1.12× (catching up N s)`. No documented speed parameter on llama-server
+`/tts`, so it would be client-side post-processing of the decoded TTS audio in the player (or after
+`wav_bytes_to_float`). Not implemented.
