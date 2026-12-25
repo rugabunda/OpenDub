@@ -361,10 +361,11 @@ DEFAULTS = {
     "target_lang": "en",       # output language (Qwen3-TTS): en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 0.5,
-    "maxseg": 5.0,
+    "maxseg": 8.0,
     "minseg": 0.8,
     "auto_server": True,
     "dark": True,
+    "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
 }
 
 LANGS = ["AUTO", "AR", "EN", "FR", "ES", "DE", "IT", "PT", "RU", "TR", "FA", "UR", "HE",
@@ -1040,6 +1041,8 @@ class DubEngine:
         self.on_rms = on_rms
         self.stop_ev = threading.Event()
         self.playing = threading.Event()
+        self._retarget_ev = threading.Event()
+        self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"))
         self.chunks_q = queue.Queue()
         self.audio_q = queue.Queue()
         self.out_sr = 48000
@@ -1048,10 +1051,10 @@ class DubEngine:
         self._app_sink_state = None
         if IS_WIN:
             self._pa = pa.PyAudio()
-            if (self.cfg.get("capture_mode") or "loopback") == "app":
+            if self._target.get("mode") == "app":
                 self._switch_default_to_sink()
-        elif (self.cfg.get("capture_mode") or "loopback") == "app":
-            self._linux_prepare_app_sink()
+        elif self._target.get("mode") == "app":
+            self._linux_prepare_app_sink(self._target.get("pid"))
         self._threads = []
         for fn in (self._worker, self._player, self._capture):
             t = threading.Thread(target=fn, daemon=True)
@@ -1060,6 +1063,7 @@ class DubEngine:
 
     def stop(self, join_timeout: float = 4.0):
         self.stop_ev.set()
+        self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
         self.chunks_q.put(None)
         self.audio_q.put(None)
         deadline = time.time() + join_timeout
@@ -1079,7 +1083,38 @@ class DubEngine:
         else:
             self._linux_restore_app_sink()
 
+    # ---- live capture re-targeting (system loopback <-> app / other app or device, no dub restart) ----
+    @staticmethod
+    def _norm_target(mode, pid=0, capture=""):
+        m = (mode or "loopback").strip().lower()
+        if m == "app":
+            return {"mode": "app", "pid": int(pid or 0), "capture": ""}
+        return {"mode": "loopback", "pid": 0, "capture": (capture or "").strip()}
+
+    def target(self):
+        """Current normalized capture target: {'mode', 'pid', 'capture'}."""
+        return dict(getattr(self, "_target", {}) or {})
+
+    def retarget(self, mode, pid=0, capture=""):
+        """Switch capture live (loopback <-> app, other app/device) without restarting the dub."""
+        new = self._norm_target(mode, pid, capture)
+        if new == getattr(self, "_target", None):
+            return False
+        self._target = new
+        self.cfg["capture_mode"] = new["mode"]
+        self.cfg["app_pid"] = new["pid"]
+        if new["mode"] == "loopback":
+            self.cfg["capture"] = new["capture"]
+        self._retarget_ev.set()
+        if new["mode"] == "app":
+            self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, dubbing continues")
+        else:
+            self.log("capture: switching live to system loopback — original audio restored, dubbing continues")
+        return True
+
     def _switch_default_to_sink(self):
+        if getattr(self, "_sink_switched", False) and getattr(self, "_sink_id", None):
+            return                                   # already switched (e.g. live re-target kept app mode)
         try:
             import comtypes
             try:
@@ -1113,7 +1148,12 @@ class DubEngine:
             AudioUtilities.SetDefaultDevice(sink.id, roles=roles)
             self._sink_switched = True
             self._sink_id = sink.id
-            self._sink_thread = threading.Thread(target=self._sink_watchdog, daemon=True)
+            old_ev = getattr(self, "_sink_stop_ev", None)
+            if old_ev is not None:
+                old_ev.set()                         # retire any previous watchdog
+            ev = threading.Event()
+            self._sink_stop_ev = ev
+            self._sink_thread = threading.Thread(target=self._sink_watchdog, args=(ev, sink.id), daemon=True)
             self._sink_thread.start()
             self.log(f"app mode: default output switched to silent sink ({sink.FriendlyName}) — you hear only the dub")
         except Exception as e:
@@ -1131,8 +1171,10 @@ class DubEngine:
         except Exception:
             pass
 
-    def _sink_watchdog(self):
-        # keep the default output on the silent sink for the whole dubbing session
+    def _sink_watchdog(self, ev=None, sink_id=None):
+        # keep the default output on the silent sink while app mode is active
+        ev = ev or getattr(self, "_sink_stop_ev", None) or threading.Event()
+        sink_id = sink_id or getattr(self, "_sink_id", None)
         try:
             import comtypes
             try:
@@ -1140,18 +1182,21 @@ class DubEngine:
             except Exception:
                 pass
             from pycaw.pycaw import AudioUtilities
-            while not self.stop_ev.is_set():
+            while not self.stop_ev.is_set() and not ev.is_set():
                 try:
-                    if AudioUtilities.GetSpeakers().id != getattr(self, "_sink_id", None):
-                        AudioUtilities.SetDefaultDevice(self._sink_id)
+                    if AudioUtilities.GetSpeakers().id != sink_id:
+                        AudioUtilities.SetDefaultDevice(sink_id)
                         self.log("app mode: default output re-switched to silent sink")
                 except Exception:
                     pass
-                self.stop_ev.wait(1.5)
+                ev.wait(1.5)
         except Exception:
             pass
 
     def _restore_default_device(self):
+        ev = getattr(self, "_sink_stop_ev", None)
+        if ev is not None:
+            ev.set()                                 # stop the watchdog before restoring
         if getattr(self, "_sink_switched", False) and getattr(self, "_prev_default_ids", None):
             try:
                 import comtypes
@@ -1262,7 +1307,8 @@ class DubEngine:
                 try:
                     spoken = mt_translate(text, target_name)
                 except Exception as e:
-                    self.log(f"translator error: {e}")
+                    if not self.stop_ev.is_set():      # stopping/restarted engine: translator server may already be gone
+                        self.log(f"translator error: {e}")
                     continue
                 if not spoken:
                     continue
@@ -1406,16 +1452,42 @@ class DubEngine:
 
     # ---- capture + VAD ----
     def _capture(self):
-        mode = (self.cfg.get("capture_mode") or "loopback")
-        if IS_WIN:
-            if mode == "app":
-                self._capture_app()
-            else:
-                self._capture_loopback()
-        elif mode == "app":
-            self._capture_pulse_app()
-        else:
-            self._capture_pulse_loopback()
+        """Capture supervisor: runs the current target and re-targets live when retarget() is called
+        (system loopback <-> app mode, other app/device). Whisper/TTS/player threads keep running."""
+        while not self.stop_ev.is_set():
+            self._retarget_ev.clear()
+            tgt = dict(self._target)
+            mode = tgt.get("mode") or "loopback"
+            # route audio for the target: app mode mutes the original via the silent sink, loopback restores it
+            try:
+                if IS_WIN:
+                    if mode == "app":
+                        if not getattr(self, "_sink_switched", False):
+                            self._switch_default_to_sink()
+                    elif getattr(self, "_sink_switched", False):
+                        self._restore_default_device()
+                else:
+                    if mode == "app":
+                        self._linux_prepare_app_sink(tgt.get("pid") or 0)
+                    elif getattr(self, "_app_sink_state", None):
+                        self._linux_restore_app_sink()
+            except Exception as e:
+                self.log(f"capture routing error: {e}")
+            try:
+                if IS_WIN:
+                    if mode == "app":
+                        self._capture_app(tgt)
+                    else:
+                        self._capture_loopback(tgt)
+                else:
+                    if mode == "app":
+                        self._capture_pulse_app(tgt)
+                    else:
+                        self._capture_pulse_loopback(tgt)
+            except Exception as e:
+                self.log(f"capture error: {e}")
+            if not self.stop_ev.is_set() and not self._retarget_ev.is_set():
+                self._retarget_ev.wait(1.0)      # target ended by itself (error / no app): wait, then retry
 
     def _chunker(self):
         cfg = self.cfg
@@ -1437,11 +1509,12 @@ class DubEngine:
             pass
         self.chunks_q.put(seg)
 
-    def _capture_loopback(self):
-        cfg = self.cfg
+    def _capture_loopback(self, tgt=None):
         p = self._pa
+        want = ((tgt or {}).get("capture") if tgt is not None else (self.cfg.get("capture") or "")) or ""
+        want = want.strip()
+        stream = None
         try:
-            want = (cfg.get("capture") or "").strip()
             lb = None
             if want:
                 for d in p.get_loopback_device_info_generator():
@@ -1456,7 +1529,7 @@ class DubEngine:
                             input_device_index=lb["index"], frames_per_buffer=960)
             block = int(in_sr * 0.02)
             chunker = self._chunker()
-            while not self.stop_ev.is_set():
+            while not self.stop_ev.is_set() and not self._retarget_ev.is_set():
                 raw = stream.read(block, exception_on_overflow=False)
                 x = np.frombuffer(raw, dtype=np.float32).reshape(-1, in_ch).mean(axis=1)
                 x16 = resample_poly(x, 16000, in_sr).astype(np.float32) if in_sr != 16000 else x
@@ -1464,14 +1537,18 @@ class DubEngine:
                     chunker.reset()      # don't capture our own dub (system-loopback mode)
                     continue
                 chunker.push(x16)
-            stream.stop_stream()
-            stream.close()
         except Exception as e:
             self.log(f"capture error: {e}")
+        finally:
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
 
-    def _capture_app(self):
-        cfg = self.cfg
-        pid = int(cfg.get("app_pid") or 0)
+    def _capture_app(self, tgt=None):
+        pid = int((tgt.get("pid") if tgt is not None else self.cfg.get("app_pid")) or 0)
         if pid <= 0:
             self.log("app mode: no app selected")
             return
@@ -1485,7 +1562,7 @@ class DubEngine:
         try:
             chunker = self._chunker()
             pending = np.zeros(0, dtype=np.float32)
-            while not self.stop_ev.is_set():
+            while not self.stop_ev.is_set() and not self._retarget_ev.is_set():
                 a = cap.read()
                 if len(a) == 0:
                     time.sleep(0.004)
@@ -1515,7 +1592,7 @@ class DubEngine:
         pending = b""
         fd = proc.stdout.fileno() if proc.stdout else -1
         try:
-            while not self.stop_ev.is_set():
+            while not self.stop_ev.is_set() and not self._retarget_ev.is_set():
                 try:
                     data = os.read(fd, 2560)      # up to 80 ms of s16le mono @ 16 kHz
                 except Exception:
@@ -1542,10 +1619,10 @@ class DubEngine:
             except Exception:
                 pass
 
-    def _capture_pulse_loopback(self):
+    def _capture_pulse_loopback(self, tgt=None):
         import pulse
         try:
-            want = (self.cfg.get("capture") or "").strip()
+            want = (((tgt or {}).get("capture") if tgt is not None else self.cfg.get("capture")) or "").strip()
             sinks = pulse.list_sinks()
             device = label = ""
             if want:
@@ -1564,7 +1641,7 @@ class DubEngine:
         except Exception as e:
             self.log(f"capture error: {e}")
 
-    def _capture_pulse_app(self):
+    def _capture_pulse_app(self, tgt=None):
         # App mode: the tracking thread moves the app's streams into the silent null sink;
         # capture that sink's monitor (the muted original mix).
         import pulse
@@ -1575,15 +1652,22 @@ class DubEngine:
             self.log(f"capture error: {e}")
 
     # ---- Linux app mode: move the target app's audio streams to a silent null sink ----
-    def _linux_prepare_app_sink(self):
+    def _linux_prepare_app_sink(self, pid=None):
         import pulse
-        pid = int(self.cfg.get("app_pid") or 0)
-        state = {"sink": pulse.APP_SINK, "module": None, "moved": {}, "pid": pid}
+        pid = int(pid if pid is not None else (self.cfg.get("app_pid") or 0))
+        cur = getattr(self, "_app_sink_state", None)
+        if cur is not None:
+            th = cur.get("thread")
+            if cur.get("pid") == pid and th is not None and th.is_alive():
+                return cur                       # already prepared for this app
+            self._linux_restore_app_sink()       # app changed: restore the previous app first
+        state = {"sink": pulse.APP_SINK, "module": None, "moved": {}, "pid": pid,
+                 "stop": threading.Event(), "thread": None}
         self._app_sink_state = state
         try:
             if not pulse.available():
                 self.log("app mode: PulseAudio tools (pactl/pacat/parec) not found")
-                return
+                return state
             sinks = pulse.list_sinks()
             if not any(s["name"] == pulse.APP_SINK for s in sinks):
                 try:
@@ -1591,17 +1675,21 @@ class DubEngine:
                 except Exception as e:
                     self.log(f"app mode: could not create silent sink: {e}")
             self.log(f"app mode: silent sink '{pulse.APP_SINK}' ready for pid {pid}")
-            self._sink_thread = threading.Thread(target=self._linux_sink_tracker, daemon=True)
-            self._sink_thread.start()
+            t = threading.Thread(target=self._linux_sink_tracker, args=(state,), daemon=True)
+            state["thread"] = t
+            self._sink_thread = t
+            t.start()
         except Exception as e:
             self.log(f"app mode setup failed: {e}")
+        return state
 
-    def _linux_sink_tracker(self):
+    def _linux_sink_tracker(self, state=None):
         """Keep the target pid's sink-inputs on the silent sink (also latches streams that start later)."""
         import pulse
-        state = self._app_sink_state or {}
+        state = state if state is not None else (getattr(self, "_app_sink_state", None) or {})
         pid = state.get("pid") or 0
-        while not self.stop_ev.is_set():
+        stop = state.get("stop") or threading.Event()
+        while not self.stop_ev.is_set() and not stop.is_set():
             try:
                 ins = pulse.list_sink_inputs()
                 sinks = pulse.list_sinks()
@@ -1628,10 +1716,19 @@ class DubEngine:
                         self.log(f"app mode: muted '{i['name']}' (pid {pid}) → silent sink '{pulse.APP_SINK}'")
             except Exception:
                 pass
-            self.stop_ev.wait(0.4)
+            stop.wait(0.4)
 
     def _linux_restore_app_sink(self):
-        state = getattr(self, "_app_sink_state", None) or {}
+        state = getattr(self, "_app_sink_state", None)
+        if not state:
+            return
+        self._app_sink_state = None
+        st = state.get("stop")
+        if st is not None:
+            st.set()
+        th = state.get("thread")
+        if th is not None and th.is_alive() and th is not threading.current_thread():
+            th.join(timeout=1.0)
         try:
             import pulse
             if not pulse.available():
@@ -1678,6 +1775,7 @@ class OpenDubApp(_TkStub):
         self.geometry("820x700")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
+        self._restore_geom()
         self._native_theme = ttk.Style(self).theme_use()
         self.v_dark = tk.BooleanVar(value=bool(self.cfg.get("dark", True)))
         self.server = TTSServer()
@@ -1689,6 +1787,7 @@ class OpenDubApp(_TkStub):
         self._server_lock = threading.Lock()
         self._mt_lock = threading.Lock()
         self._mt_restarting = False
+        self._restart_after_mt = False
         self._auto_enabled = bool(self.cfg.get("auto_server", True))
         self._t0 = time.time()
         self._setup_thread = None
@@ -1844,6 +1943,37 @@ class OpenDubApp(_TkStub):
         return result["v"]
 
     # ---------- frameless window ----------
+    def _restore_geom(self):
+        """Restore the window geometry saved at the last close (clamped to the current screen);
+        with no saved geometry yet, open centered instead of top-left."""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(self.cfg.get("win_geom") or "").strip())
+        if not m:
+            w, h = min(820, sw), min(700, sh)
+            self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - 20)}")
+            return
+        w, h, x, y = (int(v) for v in m.groups())
+        w = max(780, min(w, sw))
+        h = max(620, min(h, sh))
+        x = max(-(w - 140), min(x, sw - 140))     # keep part of the window reachable on-screen
+        y = max(0, min(y, sh - 80))
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _win_geom_now(self):
+        """Current normal (non-maximized) geometry as 'WxH+X+Y' for the config."""
+        try:
+            if getattr(self, "_maximized", False):
+                g = getattr(self, "_normal_geom", "") or ""
+                if g:
+                    return g
+            if not getattr(self, "_splash_active", False):
+                w, h, x, y = self.winfo_width(), self.winfo_height(), self.winfo_x(), self.winfo_y()
+                if w > 10 and h > 10 and abs(x) < 20000 and abs(y) < 20000:
+                    return f"{w}x{h}+{x}+{y}"
+        except Exception:
+            pass
+        return str(self.cfg.get("win_geom") or "")
+
     def _make_frameless(self):
         self.overrideredirect(True)
         self.after(30, self._fix_taskbar)
@@ -1998,6 +2128,8 @@ class OpenDubApp(_TkStub):
             pass
         if abs(float(cfg.get("threshold", 0.003)) - 0.012) < 1e-9:
             cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
+        if abs(float(cfg.get("maxseg", 8.0)) - 5.0) < 1e-9:
+            cfg["maxseg"] = 8.0        # migrate old max-chunk default (5 s) to the new 8 s default
         return cfg
 
     def _collect_cfg(self):
@@ -2021,11 +2153,12 @@ class OpenDubApp(_TkStub):
             "target_lang": TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "en"),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 0.5),
-            "maxseg": fnum(self.v_maxseg, 5.0),
+            "maxseg": fnum(self.v_maxseg, 8.0),
             "minseg": float(self.cfg.get("minseg", 0.8)),
             "auto_server": bool(self.v_auto.get()),
             "dark": bool(self.v_dark.get()),
             "last_out_id": self.cfg.get("last_out_id", ""),
+            "win_geom": self._win_geom_now(),
         }
 
     def _save_cfg(self):
@@ -2100,16 +2233,20 @@ class OpenDubApp(_TkStub):
         mf = ttk.Frame(a)
         mf.grid(row=0, column=1, sticky="w", padx=4)
         self.v_mode = tk.StringVar(value=self.cfg.get("capture_mode", "app"))
-        ttk.Radiobutton(mf, text="System loopback", variable=self.v_mode, value="loopback").pack(side="left")
-        ttk.Radiobutton(mf, text="App (Mute and Dub Over)", variable=self.v_mode, value="app").pack(side="left", padx=(10, 0))
+        ttk.Radiobutton(mf, text="System loopback", variable=self.v_mode, value="loopback",
+                        command=self._on_capture_change).pack(side="left")
+        ttk.Radiobutton(mf, text="App (Mute and Dub Over)", variable=self.v_mode, value="app",
+                        command=self._on_capture_change).pack(side="left", padx=(10, 0))
         ttk.Label(a, text="Loopback device:").grid(row=1, column=0, sticky="w")
         self.v_cap = tk.StringVar()
         self.cb_cap = ttk.Combobox(a, textvariable=self.v_cap, state="readonly", width=56)
         self.cb_cap.grid(row=1, column=1, sticky="we", padx=4)
+        self.cb_cap.bind("<<ComboboxSelected>>", self._on_capture_change)
         ttk.Label(a, text="App to capture:").grid(row=2, column=0, sticky="w")
         self.v_app = tk.StringVar()
         self.cb_app = ttk.Combobox(a, textvariable=self.v_app, state="readonly", width=56)
         self.cb_app.grid(row=2, column=1, sticky="we", padx=4)
+        self.cb_app.bind("<<ComboboxSelected>>", self._on_capture_change)
         ttk.Label(a, text="Play dub to:").grid(row=3, column=0, sticky="w")
         self.v_out = tk.StringVar()
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, state="readonly", width=56)
@@ -2149,6 +2286,7 @@ class OpenDubApp(_TkStub):
                                                  if code == str(self.cfg.get("target_lang") or "en").lower()), "English"))
         self.cb_target = ttk.Combobox(e, textvariable=self.v_target, values=TARGET_LABELS, state="readonly", width=11)
         self.cb_target.grid(row=2, column=1, sticky="w", padx=4, pady=(6, 0))
+        self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
         ttk.Label(e, text="English = whisper translate (one pass)  ·  others: whisper transcribe → Hy-MT3 → Qwen3-TTS",
                   style="Hint.TLabel").grid(row=2, column=2, columnspan=4, sticky="w", padx=(8, 0), pady=(6, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
@@ -2291,6 +2429,11 @@ class OpenDubApp(_TkStub):
                             if not sel:
                                 sel = next(iter(self.app_map), "")
                             self.v_app.set(sel)
+                    try:
+                        if self.engine is not None and not self.engine_busy and self.v_mode.get() == "app":
+                            self._sync_engine_capture(quiet=True)
+                    except Exception:
+                        pass
                 elif kind == "setup_done":
                     ok, cancelled = val
                     if cancelled:
@@ -2304,10 +2447,21 @@ class OpenDubApp(_TkStub):
                                      "Partial files are kept. Check the log, then click "
                                      "'Setup / Models…' to retry — no need to restart OpenDub.")
                 elif kind == "mt_done":
+                    pending = bool(getattr(self, "_restart_after_mt", False)) and self.engine is not None
+                    self._restart_after_mt = False
                     if val:
-                        self._dialog("OpenDub — translator ready",
-                                     "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
+                        if pending and self._current_target_code() != self._engine_target_code():
+                            tlbl = next((l for c, l, _ in TARGET_LANGS if c == self._current_target_code()),
+                                        self.v_target.get())
+                            self._restart_dubbing(f"translator ready — target language → {tlbl}")
+                        elif pending:
+                            self._ui_log("translator ready — target language unchanged; dubbing continues")
+                        else:
+                            self._dialog("OpenDub — translator ready",
+                                         "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
                     else:
+                        if pending:
+                            self._revert_target_to_engine()
                         self._dialog("OpenDub — download failed",
                                      "The translator model did not finish downloading.\n\n"
                                      "Partial files are kept — press Start dubbing to retry.")
@@ -2315,6 +2469,15 @@ class OpenDubApp(_TkStub):
                     self.lbl_state.config(text=val)
                 elif kind == "btn_idle":
                     self.btn_toggle.config(text="▶  Start dubbing")
+                elif kind == "check_target":
+                    # target language / capture changed while the engine was starting/restarting -> apply it now
+                    try:
+                        if self.engine is not None and not self.engine_busy:
+                            if self._current_target_code() != self._engine_target_code():
+                                self._on_target_change()
+                            self._sync_engine_capture()
+                    except Exception:
+                        pass
         except queue.Empty:
             pass
         self.after(80, self._pump)
@@ -2534,6 +2697,13 @@ class OpenDubApp(_TkStub):
                             time.sleep(8.0)
                     finally:
                         self._mt_restarting = False
+                # translator VRAM: release Hy-MT3 once the live engine no longer needs it (safety net)
+                if (not self.engine_busy and not getattr(self, "_mt_restarting", False)
+                        and (self.cfg.get("target_lang") or "en") == "en"):
+                    eng_code = ((self.engine.cfg.get("target_lang") or "en")
+                                if self.engine is not None else "en")
+                    if eng_code == "en" and mt_healthy(0.5):
+                        self._release_mt_server("target language is English")
             except Exception:
                 self._server_restarting = False
                 self._mt_restarting = False
@@ -2711,6 +2881,154 @@ class OpenDubApp(_TkStub):
         threading.Thread(target=run, daemon=True).start()
 
     # ---------- start / stop ----------
+    def _current_target_code(self):
+        return TARGET_CODE_BY_LABEL.get(self.v_target.get().strip(), "en")
+
+    def _engine_target_code(self):
+        """Target language code the live engine is actually running with."""
+        try:
+            return str(self.engine.cfg.get("target_lang") or "en").lower()
+        except Exception:
+            return "en"
+
+    def _engine_target_label(self):
+        code = self._engine_target_code()
+        return next((l for c, l, _ in TARGET_LANGS if c == code), "English")
+
+    def _revert_target_to_engine(self):
+        lbl = self._engine_target_label()
+        self.v_target.set(lbl)
+        self._save_cfg()
+        self._ui_log(f"target language kept at {lbl} (dubbing still running in it)")
+
+    # ---------- capture target (mode / app / loopback device): applied live while dubbing ----------
+    def _ui_capture_target(self):
+        """Normalized capture target from the UI (same shape as DubEngine._norm_target)."""
+        mode = (self.v_mode.get() or "loopback").lower()
+        pid = int(self.app_map.get(self.v_app.get(), 0) or 0)
+        return DubEngine._norm_target(mode, pid, self.v_cap.get())
+
+    def _revert_capture_to_engine(self):
+        have = self.engine.target() if self.engine is not None else {}
+        if have.get("mode") == "app":
+            self.v_mode.set("app")
+            sel = next((k for k, v in self.app_map.items() if v == have.get("pid")), "")
+            if sel:
+                self.v_app.set(sel)
+        else:
+            self.v_mode.set("loopback")
+            if have.get("capture"):
+                self.v_cap.set(have["capture"])
+        self._save_cfg()
+
+    def _on_capture_change(self, *_):
+        """Capture mode / app / device picked: save it, and if dubbing is live switch capture without restarting."""
+        self._save_cfg()
+        self._sync_engine_capture()
+
+    def _sync_engine_capture(self, quiet=False):
+        if self.engine is None or self.engine_busy:
+            return
+        want = self._ui_capture_target()
+        have = self.engine.target()
+        if want == have:
+            return
+        if want["mode"] == "app" and not want["pid"]:
+            if quiet:
+                return
+            self._dialog("OpenDub", "App mode: pick the stream app from the list (or use System loopback).")
+            self._revert_capture_to_engine()
+            return
+        if want["mode"] == "app" and IS_WIN and find_silent_sink() is None:
+            if quiet:
+                return
+            choice = self._dialog(
+                "OpenDub — silent output device needed",
+                "App mode (Mute and Dub Over) needs a free virtual output device to park the original audio:\n\n"
+                "  • VB-CABLE (free, lightweight) or Voicemeeter — both from VB-Audio\n\n"
+                "Open the download page, install it (run the setup as administrator, then reboot), "
+                "click Refresh and try again.\n"
+                "Or keep using System loopback: the original stays audible and the dub plays over it.",
+                yesno=True, ok_text="Open download page", extra=("Keep System loopback", "loopback"))
+            if choice == "loopback":
+                self.v_mode.set("loopback")
+                self._save_cfg()
+            elif choice:
+                try:
+                    import webbrowser
+                    webbrowser.open(VB_CABLE_PAGE)
+                except Exception:
+                    pass
+            self._revert_capture_to_engine()
+            return
+        self.engine.retarget(want["mode"], want["pid"], want["capture"])
+
+    def _on_target_change(self, *_):
+        """Target language picked: save it, restart live dubbing in the new language, free translator VRAM for English."""
+        self._save_cfg()
+        tl = self._current_target_code()
+        tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
+        if self.engine is None or self.engine_busy:
+            if tl == "en" and mt_healthy(0.5):
+                threading.Thread(target=self._release_mt_server, args=("target language is English",),
+                                 daemon=True).start()
+            return
+        if tl == self._engine_target_code():
+            return
+        if getattr(self, "_restart_after_mt", False):
+            return                                  # translator download already pending; uses latest selection
+        if tl != "en" and not mt_model_ok():
+            if self._dialog(
+                    "OpenDub — translator model needed",
+                    f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                    "runs in the same llama.cpp runtime).\n\n"
+                    "Download it into models\\ now? Dubbing restarts in the new language automatically when "
+                    "the download finishes.", yesno=True):
+                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                self._restart_after_mt = True
+                threading.Thread(target=self._download_mt_worker, daemon=True).start()
+            else:
+                self._revert_target_to_engine()
+            return
+        self._restart_dubbing(f"target language → {tlbl}")
+
+    def _restart_dubbing(self, why):
+        """Stop the live engine and start it again with the current UI settings."""
+        if self.engine is None or self.engine_busy:
+            return
+        self._ui_log(f"{why} — restarting dubbing…")
+        self._toggle()                              # stop (joins the in-flight chunk inside _start_engine)
+        if self.engine is None and not self.engine_busy:
+            self._toggle()                          # start again with the new cfg
+
+    def _release_mt_server(self, reason=""):
+        """Stop the Hy-MT3 translator server once no live engine needs it (frees ~2 GB VRAM).
+        Thread-safe: only reads self.cfg / engine.cfg (no Tk calls)."""
+        try:
+            if not mt_healthy(0.5):
+                return False
+            with self._mt_lock:
+                if self.engine_busy:
+                    return False
+                if (self.cfg.get("target_lang") or "en") != "en":
+                    return False
+                if self.engine is not None and self._engine_target_code() != "en":
+                    return False
+                if not mt_healthy(0.5):
+                    return False
+                self._ui_log((f"{reason} — " if reason else "")
+                             + "stopping translator server (Hy-MT3) to free VRAM…")
+                ok = self.mt_server.stop(self._ui_log)
+                self._ui_log("translator server stopped — VRAM freed" if ok
+                             else "translator server stop failed")
+                return ok
+        except Exception as e:
+            try:
+                self._ui_log(f"translator server stop error: {_short_err(e)}")
+            except Exception:
+                pass
+            return False
+
     def _toggle(self):
         if self.engine is not None:
             eng = self.engine
@@ -2721,6 +3039,9 @@ class OpenDubApp(_TkStub):
             t = threading.Thread(target=eng.stop, daemon=True)
             t.start()
             self._stop_thread = t
+            if (self.cfg.get("target_lang") or "en") == "en" and mt_healthy(0.5):
+                threading.Thread(target=self._release_mt_server, args=("dubbing stopped",),
+                                 daemon=True).start()
             return
         if self.engine_busy:
             return
@@ -2761,6 +3082,7 @@ class OpenDubApp(_TkStub):
                     "runs in the same llama.cpp runtime).\n\n"
                     "Download it into models\\ now? When it finishes, press Start dubbing again.", yesno=True):
                 self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                self._restart_after_mt = False
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
             return
         label = cfg.get("voice_label") or ""
@@ -2825,6 +3147,13 @@ class OpenDubApp(_TkStub):
             self.ui_q.put(("btn_idle", True))
         finally:
             self.engine_busy = False
+            if self.engine is not None:
+                self.ui_q.put(("check_target", None))
+        # English target = whisper translate only: drop the translator server and its ~2 GB VRAM
+        if (self.engine is not None
+                and (self.engine.cfg.get("target_lang") or "en") == "en"
+                and (cfg.get("target_lang") or "en") == "en"):
+            self._release_mt_server("target language is English")
 
     # ---------- lifecycle ----------
     def _on_close(self):

@@ -4,9 +4,10 @@ __pycache__/
 /models/*.gguf
 /models/.cache/
 /llama-cpp/
+/llama-cpp-linux/
+/_clips/
 /outputs/
 /tmp/
 /opendub-config.json
 /.venv/
 *.log
-/_clips/

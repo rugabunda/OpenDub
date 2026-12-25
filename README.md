@@ -65,6 +65,8 @@ If Python packages are missing, the app offers to create a private virtual envir
 
 In App mode the original is silenced while dubbing — on Windows the default output is switched to a silent sink, auto-detected as **Voicemeeter Input** or **CABLE Input** (VB-CABLE, free — `vb-audio.com/Cable/`), restored on Stop; if neither is installed the app links to the download page or offers System loopback. On Linux the chosen app's stream is moved to a private `OpenDub` null sink (restored on Stop) — you hear only the English dub.
 
+While dubbing, changes apply live without pressing Stop: switching capture mode / app / device re-targets the capture in place (the dub keeps running), and changing the target language restarts dubbing in the new language — switching back to English stops the Hy-MT3 translator server to free its VRAM.
+
 ## Settings
 
 | Group | Options |
@@ -72,7 +74,7 @@ In App mode the original is silenced while dubbing — on Windows the default ou
 | Voice | dropdown: Native English default · any clip in `assets/voices/` · custom reference clip (3–30 s) + transcript · Preview voice |
 | Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device |
 | Engine | Whisper: large-v3 / medium / small · source language dropdown (35+) · **target language** (English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap · max chunk length |
-| App | dark/light theme · auto-start TTS server · live level meter · timing log |
+| App | dark/light theme · auto-start TTS server · live level meter · timing log · remembers window position & size (centered on first launch) |
 
 ## Repo layout
 
