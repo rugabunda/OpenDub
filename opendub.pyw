@@ -97,6 +97,7 @@ ASSETS_DIR = ROOT / "assets"
 TTS_MODEL = MODELS_DIR / "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
 TTS_MMPROJ = MODELS_DIR / "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
 DEFAULT_REF = MODELS_DIR / "zen-default-voice-ref.wav"
+DEFAULT_REF_ASSET = ASSETS_DIR / "zen-default-voice-ref.wav"     # bundled fallback copy (git-tracked)
 DEFAULT_REF_TEXT = ("The Minister of Interior said that the city is witnessing a rise in temperature levels "
                     "this week and advised residents to drink plenty of water and avoid going out in the open.")
 VOICES_DIR = ASSETS_DIR / "voices"
@@ -157,6 +158,101 @@ def list_voice_choices():
 CONFIG_FILE = Path(os.environ.get("OPENDUB_CONFIG") or (ROOT / "opendub-config.json"))
 TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
+_CFG_LOCK = threading.RLock()
+
+
+def _atomic_write_text(path: Path, text: str):
+    """Write text atomically (unique temp file + os.replace): a crash or a concurrent reader never sees
+    a torn file, and concurrent writers cannot collide on a shared temp name (last writer wins)."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        for _ in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                time.sleep(0.02)        # target briefly open by a reader/writer on Windows: retry
+        os.replace(tmp, path)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+
+
+def _as_float(v, default: float) -> float:
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def _acquire_instance_lock():
+    """Exclusive non-blocking lock on tmp/opendub.lock. Returns (file_handle, already_running).
+    file_handle None with already_running False means the lock mechanism is unavailable (never block startup)."""
+    f = None
+    try:
+        lock_path = TMP / "opendub.lock"
+        f = open(lock_path, "a+b")
+        if IS_WIN:
+            import msvcrt
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                f.write(b"x")
+                f.flush()
+            f.seek(0)
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                f.close()
+                return None, True
+        else:
+            import fcntl
+            try:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                return None, True
+        return f, False
+    except Exception:
+        if f is not None:
+            try:
+                f.close()
+            except Exception:
+                pass
+        return None, False
+
+
+def _release_instance_lock(f):
+    try:
+        if f is None:
+            return
+        if IS_WIN:
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        pass
+    try:
+        f.close()
+    except Exception:
+        pass
+
+
+def _other_instance_running(own_lock=None):
+    """True when another OpenDub process holds the instance lock (False when this process owns it)."""
+    if own_lock is not None:
+        return False
+    fh, running = _acquire_instance_lock()
+    if running:
+        return True
+    _release_instance_lock(fh)
+    return False
 
 LLAMA_RELEASE_TAG = "b13705"
 
@@ -210,25 +306,63 @@ def llama_linux_urls(build: str):
 
 
 def _extract_tar_strip(tgz: Path, dest: Path):
-    """Extract a .tar.gz while stripping the single top-level directory; chmod executables."""
+    """Extract a .tar.gz while stripping the single top-level directory.
+    Keeps regular files, directories and relative symlinks (llama.cpp ships lib*.so.1 -> lib*.so.1.x as
+    symlinks; without them llama-server cannot load), rejects absolute and '..' member paths, chmods
+    executables."""
     import tarfile
+    dest = dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
+
+    def _rel(name):
+        parts = [p for p in Path(name).parts if p not in ("", ".", "/")]
+        if len(parts) < 2 or any(p == ".." for p in parts):
+            return None
+        return Path(*parts[1:])
+
     with tarfile.open(tgz, "r:gz") as tf:
         for m in tf.getmembers():
-            if not m.isfile():
+            rel = _rel(m.name)
+            if rel is None:
                 continue
-            parts = Path(m.name).parts
-            if len(parts) < 2:
+            out = dest / rel
+            try:
+                out.parent.mkdir(parents=True, exist_ok=True)
+            except Exception:
                 continue
-            out = dest / Path(*parts[1:])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            src = tf.extractfile(m)
-            if src is None:
-                continue
-            with open(out, "wb") as f:
-                f.write(src.read())
+            if m.isdir():
+                try:
+                    out.mkdir(exist_ok=True)
+                except Exception:
+                    pass
+            elif m.issym():
+                target = m.linkname or ""
+                if not target or os.path.isabs(target) or ".." in Path(target).parts:
+                    continue
+                try:                                   # link must stay inside dest
+                    (out.parent / target).resolve().relative_to(dest)
+                except Exception:
+                    continue
+                try:
+                    if out.is_symlink() or out.exists():
+                        out.unlink()
+                    os.symlink(target, out)
+                except Exception:
+                    pass
+            elif m.isreg():
+                try:
+                    if out.is_symlink():
+                        out.unlink()
+                except Exception:
+                    pass
+                src = tf.extractfile(m)
+                if src is None:
+                    continue
+                with open(out, "wb") as f:
+                    f.write(src.read())
+            # hardlinks / devices / fifos are not needed by llama.cpp and are skipped
     for f in dest.iterdir():
-        if f.is_file() and ".so" not in f.name and f.name not in ("LICENSE", "README.md"):
+        if f.is_file() and not f.is_symlink() and ".so" not in f.name and f.name not in ("LICENSE", "README.md"):
             try:
                 f.chmod(0o755)
             except Exception:
@@ -265,14 +399,37 @@ def _has_display_gpu() -> bool:
         return False
 
 
+def _driver_cuda_version():
+    """(major, minor) CUDA version supported by the installed NVIDIA driver (cuDriverGetVersion), or None."""
+    try:
+        import ctypes
+        lib = ctypes.WinDLL("nvcuda.dll") if IS_WIN else ctypes.CDLL("libcuda.so.1")
+        v = ctypes.c_int(0)
+        if lib.cuDriverGetVersion(ctypes.byref(v)) != 0:
+            return None
+        n = int(v.value)
+        if n <= 0:
+            return None
+        return (n // 1000, (n % 1000) // 10)
+    except Exception:
+        return None
+
+
 def detect_llama_build() -> str:
-    """Pick the llama.cpp prebuilt matching this machine: CUDA (NVIDIA) -> Vulkan (real GPU) -> CPU-only."""
+    """Pick the llama.cpp prebuilt matching this machine:
+    CUDA 13.5 (compute >= 7.5 AND driver CUDA >= 13.5) -> CUDA 12.x (older GPU or older driver) -> Vulkan -> CPU."""
     if os.environ.get("OPENDUB_LLAMA_BUILD"):
         return os.environ["OPENDUB_LLAMA_BUILD"]
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
                            capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
         cc = float(r.stdout.strip().splitlines()[0].strip())
+        drv = _driver_cuda_version()
+        if drv is not None and drv < (13, 5):
+            # the 13.5 build silently fails to load on older drivers (missing cudart 13.5 symbols)
+            if drv >= (12, 0):
+                return "cuda-12.4"
+            return "vulkan" if _has_display_gpu() else "cpu"
         return "cuda-13.5" if cc >= 7.5 else "cuda-12.4"
     except Exception:
         pass
@@ -541,12 +698,23 @@ def whisper_cached(model: str) -> bool:
         return False
 
 
+def resolve_default_ref():
+    """Default voice reference clip: models/ copy if present, else the bundled assets/ copy (or None)."""
+    for p in (DEFAULT_REF, DEFAULT_REF_ASSET):
+        try:
+            if p.is_file():
+                return p
+        except Exception:
+            pass
+    return None
+
+
 def components_status(model: str) -> dict:
     return {
         "llama": find_llama_dir() is not None,
         "tts_model": _file_ok(TTS_MODEL, EXPECTED_SIZES[TTS_MODEL.name]),
         "tts_mmproj": _file_ok(TTS_MMPROJ, EXPECTED_SIZES[TTS_MMPROJ.name]),
-        "voice_ref": _file_ok(DEFAULT_REF) or _file_ok(ASSETS_DIR / DEFAULT_REF.name),
+        "voice_ref": resolve_default_ref() is not None,
         "whisper": whisper_cached(model),
     }
 
@@ -718,7 +886,7 @@ def setup_missing(model: str, log, cancel=None) -> bool:
                 if not _cancelled():
                     log(f"setup: download failed: {_short_err(e)}")
     if not _file_ok(DEFAULT_REF) and not _cancelled():
-        src = ASSETS_DIR / DEFAULT_REF.name
+        src = DEFAULT_REF_ASSET
         if src.is_file():
             import shutil
             shutil.copyfile(src, DEFAULT_REF)
@@ -749,7 +917,12 @@ def setup_missing(model: str, log, cancel=None) -> bool:
     return True
 
 
-_JOB_HANDLES = []
+def _close_handle(handle):
+    try:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(int(handle)))
+    except Exception:
+        pass
 
 
 def attach_kill_on_close_job(proc):
@@ -801,10 +974,11 @@ def attach_kill_on_close_job(proc):
         info = _EXT()
         info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            _close_handle(job)
             return None
         if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+            _close_handle(job)
             return None
-        _JOB_HANDLES.append(int(job))
         return job
     except Exception:
         return None
@@ -821,9 +995,10 @@ if IS_LINUX:
 
 def _linux_pdeathsig():
     """preexec_fn: the child gets SIGTERM when its parent thread dies. PR_SET_PDEATHSIG is
-    per-thread on Linux, so only use it when spawning from the main thread (a worker thread
-    exits right after starting the server and would take the child with it)."""
-    if _LIBC is None or threading.current_thread() is not threading.main_thread():
+    per-thread on Linux, so _llama_popen spawns through the long-lived spawner thread
+    (_linux_spawn_blocking): the signal fires when the whole OpenDub process exits, never when a
+    short-lived worker thread returns."""
+    if _LIBC is None:
         return None
 
     def _set():
@@ -835,12 +1010,62 @@ def _linux_pdeathsig():
     return _set
 
 
+_LINUX_SPAWN_Q = None
+
+
+def _linux_spawn_blocking(fn):
+    """Run fn() in one dedicated long-lived thread (the Linux server-spawner)."""
+    global _LINUX_SPAWN_Q
+    if _LINUX_SPAWN_Q is None:
+        _LINUX_SPAWN_Q = queue.Queue()
+
+        def loop():
+            while True:
+                f, box, ev = _LINUX_SPAWN_Q.get()
+                try:
+                    box.append(f())
+                except Exception as e:
+                    box.append(e)
+                finally:
+                    ev.set()
+
+        threading.Thread(target=loop, daemon=True, name="opendub-spawner").start()
+    box, ev = [], threading.Event()
+    _LINUX_SPAWN_Q.put((fn, box, ev))
+    if not ev.wait(30.0):
+        raise TimeoutError("process spawn timed out")
+    r = box[0] if box else None
+    if isinstance(r, Exception):
+        raise r
+    return r
+
+
+def _start_err_reader(stream, maxlen: int = 40):
+    """Drain a child's stderr in the background, keeping the last lines (deque) for error reports."""
+    from collections import deque
+    buf = deque(maxlen=maxlen)
+
+    def run():
+        try:
+            for line in iter(stream.readline, b""):
+                s = line.decode("utf-8", "replace").rstrip()
+                if s:
+                    buf.append(s)
+        except Exception:
+            pass
+
+    threading.Thread(target=run, daemon=True, name="opendub-logtail").start()
+    return buf
+
+
 def _llama_popen(ldir: Path, args: list, log=print):
-    """Start llama-server with platform-specific env/flags. Returns (proc, job)."""
+    """Start llama-server with platform-specific env/flags. Returns (proc, job).
+    stderr is drained into proc._err_tail (last lines) so startup failures can be logged."""
     exe = ldir / LLAMA_BIN
     if IS_WIN:
-        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        proc._err_tail = _start_err_reader(proc.stderr)
         try:
             job = attach_kill_on_close_job(proc)
         except Exception:
@@ -858,13 +1083,19 @@ def _llama_popen(ldir: Path, args: list, log=print):
             exe.chmod(0o755)
     except Exception:
         pass
-    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            env=env, preexec_fn=_linux_pdeathsig())
+
+    def _spawn():
+        return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                env=env, preexec_fn=_linux_pdeathsig())
+
+    proc = _linux_spawn_blocking(_spawn)
+    proc._err_tail = _start_err_reader(proc.stderr)
     return proc, None
 
 
-def _kill_llama_server_on_port(port: int) -> bool:
-    """Stop a llama-server listening on `port` (ours or external). Returns True if one was killed."""
+def _kill_llama_server_on_port(port: int, only_pid=None) -> bool:
+    """Stop a llama-server listening on `port`. With only_pid set, only that pid may be killed.
+    Returns True if one was killed."""
     killed = False
     if IS_WIN:
         try:
@@ -874,6 +1105,8 @@ def _kill_llama_server_on_port(port: int) -> bool:
                 parts = line.split()
                 if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{port}"):
                     pid = parts[4]
+                    if only_pid is not None and str(only_pid) != pid:
+                        continue
                     tl = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                                         capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW).stdout.lower()
                     if "llama-server" in tl:
@@ -892,6 +1125,8 @@ def _kill_llama_server_on_port(port: int) -> bool:
                 if not m:
                     continue
                 pid = int(m.group(1))
+                if only_pid is not None and pid != int(only_pid):
+                    continue
                 try:
                     cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore")
                 except Exception:
@@ -908,13 +1143,14 @@ def _kill_llama_server_on_port(port: int) -> bool:
 
 
 class _LlamaServer:
-    """Common lifecycle for a llama-server child (TTS or translator): start on demand, kill on Stop."""
+    """Common lifecycle for a llama-server child (TTS or translator): start on demand, stop what we own."""
     PORT = 0
     LABEL = "starting llama-server…"
 
     def __init__(self):
         self.proc = None
         self._job = None
+        self._owned_pid = None
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return False
@@ -931,42 +1167,77 @@ class _LlamaServer:
                 log(f"{LLAMA_BIN} not found — use 'Setup / Models…' to download the runtime")
                 return False
             log(self.LABEL)
-            self.proc, self._job = _llama_popen(ldir, self._args(ldir), log)
+            self._close_job()
+            proc, job = _llama_popen(ldir, self._args(ldir), log)
+            self.proc, self._job, self._owned_pid = proc, job, proc.pid
         for _ in range(140):
             if self.HEALTH():
                 return True
             if self.proc and self.proc.poll() is not None:
+                self._log_tail(log, f"exited during startup (code {self.proc.returncode})")
+                self._stop_owned_proc()
                 return False
             time.sleep(0.75)
+        self._log_tail(log, "did not become ready in time — stopping it")
+        self._stop_owned_proc()
         return False
 
-    def shutdown(self):
-        if self.proc and self.proc.poll() is None:
-            try:
-                self.proc.terminate()
-            except Exception:
-                pass
+    def _log_tail(self, log, why: str):
+        try:
+            tail = list(getattr(self.proc, "_err_tail", None) or [])[-8:]
+        except Exception:
+            tail = []
+        log(f"{LLAMA_BIN} {why}" + (": " + " | ".join(tail) if tail else ""))
 
-    def stop(self, log=print) -> bool:
-        """Stop our server or one left running externally (llama-server on self.PORT)."""
-        killed = False
-        if self.proc and self.proc.poll() is None:
+    def _close_job(self):
+        job, self._job = self._job, None
+        if job:
+            _close_handle(job)
+
+    def _stop_owned_proc(self):
+        """Terminate the server process this instance spawned (never touches other processes)."""
+        p, self.proc = self.proc, None
+        if p is not None and p.poll() is None:
             try:
-                self.proc.terminate()
-                killed = True
+                p.terminate()
             except Exception:
                 pass
-        if _kill_llama_server_on_port(self.PORT):
+            try:
+                p.wait(timeout=3.0)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+        self._close_job()
+
+    def shutdown(self):
+        self._stop_owned_proc()
+
+    def stop(self, log=print, own_only: bool = True) -> bool:
+        """Stop the server. own_only=True (default: app close, automatic translator release) stops only
+        the process this instance spawned. own_only=False (explicit 'Stop TTS server' button) also stops
+        an external llama-server listening on self.PORT."""
+        killed = False
+        p = self.proc
+        if p is not None and p.poll() is None:
             killed = True
-        for _ in range(20):
-            if not self.HEALTH(0.5):
-                break
-            time.sleep(0.25)
+            self._stop_owned_proc()
+        else:
+            self._close_job()
+            self.proc = None
+        if not own_only and _kill_llama_server_on_port(self.PORT):
+            killed = True
+        if killed:
+            for _ in range(20):
+                if not self.HEALTH(0.5):
+                    break
+                time.sleep(0.25)
         return killed
 
 
 class TTSServer(_LlamaServer):
-    """Starts llama-server (Qwen3-TTS) on demand; only kills what it started."""
+    """Starts llama-server (Qwen3-TTS) on demand; stops only what it started unless asked to stop the port."""
     PORT = TTS_PORT
     LABEL = "starting TTS server (llama-server · Qwen3-TTS 1.7B)…"
 
@@ -1031,6 +1302,9 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
     return x
 
 
+_GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
+
+
 class _VadChunker:
     """20 ms-block voice-activity chunker with an adaptive threshold.
 
@@ -1083,7 +1357,7 @@ class _VadChunker:
             if self.silent_blocks * 0.02 >= self.silence or dur >= self.maxseg:
                 seg = np.concatenate(self.speech).astype(np.float32)
                 self.speech, self.in_speech, self.silent_blocks, self.run, self.pre = [], False, 0, 0, []
-                if dur >= self.minseg:
+                if dur >= 0.12:      # emit short interjections too; the worker merges fragments < MERGE_MIN
                     self.emit(seg)
                     if self.log:
                         self.log(f"chunk {dur:.1f}s")
@@ -1136,6 +1410,10 @@ class DubEngine:
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
         self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"))
+        self._win_out = None          # active PortAudio output stream (aborted on stop)
+        self._win_cap = None          # active PortAudio loopback capture stream
+        self._linux_player_proc = None
+        self._linux_cap_proc = None
         self.chunks_q = queue.Queue()
         self.audio_q = queue.Queue()
         self.out_sr = 48000
@@ -1170,22 +1448,60 @@ class DubEngine:
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
         self.chunks_q.put(None)
         self.audio_q.put(None)
+        self._abort_io()             # unblock player/capture I/O: audio stops now, threads exit promptly
         deadline = time.time() + join_timeout
         for t in getattr(self, "_threads", []):
             t.join(timeout=max(0.05, deadline - time.time()))
         st = getattr(self, "_sink_thread", None)
         if st is not None:
             st.join(timeout=1.0)
+        try:                         # discard dub audio that was queued but never played
+            while True:
+                self.audio_q.get_nowait()
+        except Exception:
+            pass
         if IS_WIN:
             self._restore_default_device()
-            if getattr(self, "_pa", None) is not None:
+            threads = getattr(self, "_threads", [])
+            busy = any(t.is_alive() for t in threads[1:3])       # player / capture still inside PortAudio
+            if getattr(self, "_pa", None) is not None and not busy:
                 try:
                     self._pa.terminate()
                 except Exception:
                     pass
                 self._pa = None
+            elif busy and getattr(self, "_pa", None) is not None:
+                # never terminate PortAudio under running threads (segfault risk): let them finish first
+                pa_obj, self._pa = self._pa, None
+
+                def _later():
+                    for t in threads[1:3]:
+                        t.join(timeout=10.0)
+                    try:
+                        pa_obj.terminate()
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_later, daemon=True, name="opendub-pa-cleanup").start()
         else:
             self._linux_restore_app_sink()
+
+    def _abort_io(self):
+        """Abort PortAudio streams / terminate pacat pipes so blocked player/capture threads return now."""
+        for attr in ("_win_out", "_win_cap"):
+            s = getattr(self, attr, None)
+            if s is not None:
+                try:
+                    s.abort_stream()
+                except Exception:
+                    pass
+        for attr in ("_linux_player_proc", "_linux_cap_proc"):
+            p = getattr(self, attr, None)
+            if p is not None:
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
 
     # ---- live capture re-targeting (system loopback <-> app / other app or device, no dub restart) ----
     @staticmethod
@@ -1264,14 +1580,19 @@ class DubEngine:
             self.log(f"could not switch default device: {e}")
 
     def _remember_real_default(self, dev_id):
-        """Persist the last non-silent default output device id in the config file."""
+        """Persist the last non-silent default output device id in the config file (locked, atomic)."""
         try:
-            data = {}
-            if CONFIG_FILE.exists():
-                data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            if data.get("last_out_id") != dev_id:
-                data["last_out_id"] = dev_id
-                CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            with _CFG_LOCK:
+                data = {}
+                if CONFIG_FILE.exists():
+                    data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+                if data.get("last_out_id") != dev_id:
+                    data["last_out_id"] = dev_id
+                    _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
+                try:
+                    self.cfg["last_out_id"] = dev_id
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -1362,6 +1683,9 @@ class DubEngine:
                 continue
             if (not is_idle) and seg is None:
                 break
+            if seg is _GAP:
+                pending = None           # stale chunks were dropped: never splice non-contiguous audio
+                continue
             now = time.time()
             if not is_idle:
                 pending = seg if pending is None else np.concatenate([pending, seg])
@@ -1399,8 +1723,9 @@ class DubEngine:
             t2 = time.time()
             if not text:
                 continue
-            norm = " ".join(re.findall(r"[a-z0-9']+", text.lower()))
-            if norm and any(norm == p or (len(norm) >= 24 and (norm in p or p in norm)) for p in recent):
+            # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9])
+            norm = "".join(ch for ch in text.lower() if ch.isalnum())
+            if norm and any(norm == p or (len(norm) >= 12 and (norm in p or p in norm)) for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
             spoken = text
@@ -1438,10 +1763,11 @@ class DubEngine:
                         if self.stop_ev.is_set():
                             break
                     else:
-                        self.log(f"TTS error: {e}")
+                        if not self.stop_ev.is_set():
+                            self.log(f"TTS error: {e}")
                         r = None
                         break
-            if r is None:
+            if r is None or self.stop_ev.is_set():
                 continue
             if r.status_code != 200:
                 self.log(f"TTS HTTP {r.status_code}: {r.text[:160]}")
@@ -1452,6 +1778,8 @@ class DubEngine:
             except Exception as e:
                 self.log(f"TTS decode error: {e}")
                 continue
+            if self.stop_ev.is_set():
+                break                    # stopped while TTS was generating: never enqueue after Stop
             self.audio_q.put(au)
             recent.append(norm)
             del recent[:-3]
@@ -1459,33 +1787,40 @@ class DubEngine:
             self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
     # ---- playback ----
+    def _output_device_info(self, p, want):
+        """Pick a WASAPI render device by friendly name (fallback: any device with 'Speakers').
+        Accepts mono outputs too (>= 1 channel)."""
+        wasapi = p.get_host_api_info_by_type(pa.paWASAPI)["index"]
+        want = (want or "").strip()
+        if want:
+            for i in range(p.get_device_count()):
+                d = p.get_device_info_by_index(i)
+                if (d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 1
+                        and not d.get("isLoopbackDevice", False) and d["name"] == want):
+                    return d
+        for i in range(p.get_device_count()):
+            d = p.get_device_info_by_index(i)
+            if (d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 1
+                    and not d.get("isLoopbackDevice", False) and "Speakers" in d["name"]):
+                return d
+        return None
+
     def _player(self):
         if not IS_WIN:
             self._player_linux()
             return
         p = self._pa
+        out = None
         try:
-            wasapi = p.get_host_api_info_by_type(pa.paWASAPI)["index"]
-            want = (self.cfg.get("output") or "").strip()
-            dev = None
-            for i in range(p.get_device_count()):
-                d = p.get_device_info_by_index(i)
-                if d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 2 and not d.get("isLoopbackDevice", False):
-                    if want and d["name"] == want:
-                        dev = d
-                        break
-            if dev is None:
-                for i in range(p.get_device_count()):
-                    d = p.get_device_info_by_index(i)
-                    if d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 2 and not d.get("isLoopbackDevice", False) and "Speakers" in d["name"]:
-                        dev = d
-                        break
+            dev = self._output_device_info(p, self.cfg.get("output"))
             if dev is None:
                 raise RuntimeError("no output device found")
             self.out_sr = int(dev["defaultSampleRate"])
+            self._out_ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
             self.log(f"playback: {dev['name']} ({self.out_sr} Hz)")
-            out = p.open(format=pa.paFloat32, channels=2, rate=self.out_sr, output=True,
+            out = p.open(format=pa.paFloat32, channels=self._out_ch, rate=self.out_sr, output=True,
                          output_device_index=dev["index"], frames_per_buffer=1024)
+            self._win_out = out
             while not self.stop_ev.is_set():
                 try:
                     au = self.audio_q.get(timeout=0.2)
@@ -1494,24 +1829,45 @@ class DubEngine:
                 if au is None:
                     break
                 self.playing.set()
-                st = np.repeat(au[:, None], 2, axis=1).astype(np.float32)
-                pos = 0
-                while pos < len(st) and not self.stop_ev.is_set():
-                    blk = st[pos:pos + 2048]
-                    vol = self.volume
-                    if vol < 0.999:
-                        blk = blk * vol
-                    out.write(blk.tobytes())
-                    pos += 2048
-                time.sleep(0.05)
-                self.playing.clear()
-            out.stop_stream()
-            out.close()
+                try:
+                    st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
+                    pos = 0
+                    while pos < len(st) and not self.stop_ev.is_set():
+                        blk = st[pos:pos + 2048]
+                        vol = self.volume
+                        if vol < 0.999:
+                            blk = blk * vol
+                        out.write(blk.tobytes())
+                        pos += 2048
+                    if not self.stop_ev.is_set():
+                        # keep the loopback self-capture guard on until PortAudio's buffer has drained
+                        try:
+                            lat = float(out.get_output_latency())
+                        except Exception:
+                            lat = 0.0
+                        t_end = time.time() + min(1.5, max(0.08, lat + 0.15))
+                        while time.time() < t_end and not self.stop_ev.is_set():
+                            time.sleep(0.02)
+                finally:
+                    self.playing.clear()
         except Exception as e:
-            self.log(f"playback error: {e}")
+            if not self.stop_ev.is_set():
+                self.log(f"playback error: {e}")
+        finally:
+            self._win_out = None
+            if out is not None:
+                try:
+                    out.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    out.close()
+                except Exception:
+                    pass
 
     def _player_linux(self):
         import pulse
+        proc = None
         try:
             self.out_sr = 48000
             sinks = pulse.list_sinks()
@@ -1527,6 +1883,7 @@ class DubEngine:
             self.out_sink = s["name"]
             self.log(f"playback: {s['description']} ({self.out_sr} Hz)")
             proc = pulse.start_playback(s["name"], self.out_sr, 1, name="OpenDub dub")
+            self._linux_player_proc = proc
             while not self.stop_ev.is_set():
                 try:
                     au = self.audio_q.get(timeout=0.2)
@@ -1537,30 +1894,41 @@ class DubEngine:
                 self.playing.set()
                 try:
                     step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
+                    t_next = time.time()
                     for k in range(0, len(au), step):
                         if self.stop_ev.is_set():
                             break
                         blk = au[k:k + step]
                         vol = self.volume
                         pcm = (np.clip(blk * vol, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
-                        proc.stdin.write(pcm)
+                        proc.stdin.write(pcm)                # blocks only while pacat's pipe is full
                         proc.stdin.flush()
-                        time.sleep(len(blk) / float(self.out_sr))
+                        t_next += len(blk) / float(self.out_sr)
+                        delay = t_next - time.time()
+                        if delay > 0:
+                            time.sleep(min(delay, 0.25))
+                        elif delay < -0.5:
+                            t_next = time.time()             # stalled (server hiccup): resync, don't burst
                 except Exception as e:
-                    self.log(f"playback error: {e}")
+                    if not self.stop_ev.is_set():
+                        self.log(f"playback error: {e}")
                     break
                 finally:
                     self.playing.clear()
-            try:
-                proc.stdin.close()
-            except Exception:
-                pass
-            try:
-                proc.terminate()
-            except Exception:
-                pass
         except Exception as e:
-            self.log(f"playback error: {e}")
+            if not self.stop_ev.is_set():
+                self.log(f"playback error: {e}")
+        finally:
+            self._linux_player_proc = None
+            if proc is not None:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
 
     # ---- capture + VAD ----
     def _capture(self):
@@ -1617,9 +1985,13 @@ class DubEngine:
                 dropped += 1
             if dropped:
                 self.log(f"processing slower than realtime: dropped {dropped} stale waiting chunk(s)")
+                self.chunks_q.put(_GAP)      # worker resets its held fragment at this point
         except Exception:
             pass
-        self.chunks_q.put(seg)
+        try:
+            self.chunks_q.put(seg)
+        except Exception:
+            pass
 
     def _capture_loopback(self, tgt=None):
         p = self._pa
@@ -1639,6 +2011,7 @@ class DubEngine:
             self.log(f"capturing: {lb['name']} ({in_sr} Hz x{in_ch})")
             stream = p.open(format=pa.paFloat32, channels=in_ch, rate=in_sr, input=True,
                             input_device_index=lb["index"], frames_per_buffer=960)
+            self._win_cap = stream
             block = int(in_sr * 0.02)
             chunker = self._chunker()
             while not self.stop_ev.is_set() and not self._retarget_ev.is_set():
@@ -1650,11 +2023,17 @@ class DubEngine:
                     continue
                 chunker.push(x16)
         except Exception as e:
-            self.log(f"capture error: {e}")
+            if not self.stop_ev.is_set():
+                self.log(f"capture error: {e}")
         finally:
+            if getattr(self, "_win_cap", None) is stream:
+                self._win_cap = None
             if stream is not None:
                 try:
                     stream.stop_stream()
+                except Exception:
+                    pass
+                try:
                     stream.close()
                 except Exception:
                     pass
@@ -1689,7 +2068,8 @@ class DubEngine:
                     chunker.push(blocks[i:i + 320])
             cap.stop()
         except Exception as e:
-            self.log(f"app capture error: {e}")
+            if not self.stop_ev.is_set():
+                self.log(f"app capture error: {e}")
             try:
                 cap.stop()
             except Exception:
@@ -1699,6 +2079,7 @@ class DubEngine:
     def _pulse_read_loop(self, device, label, ignore_playback=False):
         import pulse
         proc = pulse.start_capture(device, 16000, 1, name="OpenDub capture")
+        self._linux_cap_proc = proc
         self.log(f"capturing: {label} ({device}, 16 kHz mono)")
         chunker = self._chunker()
         pending = b""
@@ -1724,8 +2105,11 @@ class DubEngine:
                         continue
                     chunker.push(x[i:i + 320])
         except Exception as e:
-            self.log(f"capture error: {e}")
+            if not self.stop_ev.is_set():
+                self.log(f"capture error: {e}")
         finally:
+            if getattr(self, "_linux_cap_proc", None) is proc:
+                self._linux_cap_proc = None
             try:
                 proc.terminate()
             except Exception:
@@ -2238,10 +2622,13 @@ class OpenDubApp(_TkStub):
                 cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
-        if abs(float(cfg.get("threshold", 0.003)) - 0.012) < 1e-9:
+        if abs(_as_float(cfg.get("threshold"), 0.003) - 0.012) < 1e-9:
             cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
-        if abs(float(cfg.get("maxseg", 8.0)) - 5.0) < 1e-9:
+        if abs(_as_float(cfg.get("maxseg"), 8.0) - 5.0) < 1e-9:
             cfg["maxseg"] = 8.0        # migrate old max-chunk default (5 s) to the new 8 s default
+        for k in ("threshold", "silence", "maxseg", "minseg"):
+            cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
+        cfg["volume"] = int(round(_as_float(cfg.get("volume"), 100.0)))
         return cfg
 
     def _collect_cfg(self):
@@ -2267,7 +2654,7 @@ class OpenDubApp(_TkStub):
             "silence": fnum(self.v_silence, 0.5),
             "maxseg": fnum(self.v_maxseg, 8.0),
             "volume": int(round(fnum(self.v_volume, 100.0))),
-            "minseg": float(self.cfg.get("minseg", 0.8)),
+            "minseg": _as_float(self.cfg.get("minseg"), 0.8),
             "auto_server": bool(self.v_auto.get()),
             "dark": bool(self.v_dark.get()),
             "last_out_id": self.cfg.get("last_out_id", ""),
@@ -2276,8 +2663,20 @@ class OpenDubApp(_TkStub):
 
     def _save_cfg(self):
         try:
-            self.cfg = self._collect_cfg()
-            CONFIG_FILE.write_text(json.dumps(self.cfg, indent=2), encoding="utf-8")
+            new = self._collect_cfg()
+            with _CFG_LOCK:
+                # merge into the file's current content: keeps keys written by other threads (last_out_id)
+                # and any unknown keys; atomic replace means a crash can never truncate the config
+                data = {}
+                try:
+                    if CONFIG_FILE.exists():
+                        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+                except Exception:
+                    data = {}
+                data.update(new)
+                data["last_out_id"] = data.get("last_out_id") or new.get("last_out_id") or ""
+                _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
+                self.cfg = dict(data)
         except Exception:
             pass
 
@@ -2860,7 +3259,7 @@ class OpenDubApp(_TkStub):
         def work():
             if tts_healthy():
                 self._ui_log("stopping TTS server…")
-                ok = self.server.stop(self._ui_log)
+                ok = self.server.stop(self._ui_log, own_only=False)   # explicit user request: also stop an external one
                 self._ui_log("TTS server stopped" if ok else "no TTS server found to stop")
                 self.ui_q.put(("server", tts_healthy()))
             else:
@@ -2869,7 +3268,10 @@ class OpenDubApp(_TkStub):
         threading.Thread(target=work, daemon=True).start()
 
     def _repair_stuck_default(self):
-        """If a previous session left Windows' default output on the silent sink, restore the last real device."""
+        """If a previous session left Windows' default output on the silent sink, restore the last real device.
+        Skipped while another OpenDub instance runs (it may be dubbing in App mode right now)."""
+        if _other_instance_running(getattr(self, "_instance_lock", None)):
+            return
         try:
             import comtypes
             try:
@@ -3164,7 +3566,7 @@ class OpenDubApp(_TkStub):
                     return False
                 self._ui_log((f"{reason} — " if reason else "")
                              + "stopping translator server (Hy-MT3) to free VRAM…")
-                ok = self.mt_server.stop(self._ui_log)
+                ok = self.mt_server.stop(self._ui_log, own_only=True)
                 self._ui_log("translator server stopped — VRAM freed" if ok
                              else "translator server stop failed")
                 return ok
@@ -3277,8 +3679,8 @@ class OpenDubApp(_TkStub):
             elif label in self._voice_map:
                 ref_b64 = base64.b64encode(open(self._voice_map[label], "rb").read()).decode("ascii")
                 ref_text = ""
-            elif DEFAULT_REF.is_file():
-                ref_b64 = base64.b64encode(DEFAULT_REF.read_bytes()).decode("ascii")
+            elif resolve_default_ref() is not None:
+                ref_b64 = base64.b64encode(resolve_default_ref().read_bytes()).decode("ascii")
                 ref_text = DEFAULT_REF_TEXT
             eng = DubEngine(cfg, ref_b64,
                             log=lambda s: self.ui_q.put(("log", s)),
@@ -3303,24 +3705,56 @@ class OpenDubApp(_TkStub):
 
     # ---------- lifecycle ----------
     def _on_close(self):
-        self._save_cfg()
+        """Close immediately from the UI's point of view: hide the window, stop engine + owned servers in
+        a background thread, then destroy the Tk root (12 s cap). main() joins the teardown thread."""
+        if getattr(self, "_closing", False):
+            return
+        self._closing = True
         try:
-            if self.engine:
-                self.engine.stop()
+            self._save_cfg()
         except Exception:
             pass
+        eng, self.engine = self.engine, None
         try:
-            self.server.stop(lambda s: None)
+            if self.winfo_exists():
+                self.lbl_state.config(text="closing…")
+                self.update_idletasks()
         except Exception:
+            pass
+
+        def teardown():
             try:
-                self.server.shutdown()
+                if eng is not None:
+                    eng.stop()
             except Exception:
                 pass
+            try:
+                self.server.stop(lambda s: None, own_only=True)
+            except Exception:
+                pass
+            try:
+                self.mt_server.stop(lambda s: None, own_only=True)
+            except Exception:
+                pass
+
+        t = threading.Thread(target=teardown, daemon=True, name="opendub-close")
+        self._teardown_thread = t
+        t.start()
         try:
-            self.mt_server.stop(lambda s: None)
+            self.withdraw()
         except Exception:
             pass
-        self.destroy()
+        self.after(150, lambda: self._finish_close(t, 0))
+
+    def _finish_close(self, t, n: int = 0):
+        """Destroy the Tk root once the teardown thread finished (or after ~12 s)."""
+        if t.is_alive() and n < 80:
+            self.after(150, lambda: self._finish_close(t, n + 1))
+            return
+        try:
+            self.destroy()
+        except Exception:
+            pass
 
 
 def main():
@@ -3365,16 +3799,29 @@ def main():
             messagebox.showerror("OpenDub", f"pip failed: {e}")
         r.destroy()
         return
+    lock_fh, already = _acquire_instance_lock()
+    if already:
+        try:
+            if not messagebox.askyesno(
+                    "OpenDub — already running",
+                    "OpenDub is already running.\n\nAnother instance shares the same config file, audio devices "
+                    "and TTS server port, so only one should dub at a time.\n\nStart another instance anyway?"):
+                return
+        except Exception:
+            pass
+        lock_fh = None
     app = OpenDubApp()
+    app._instance_lock = lock_fh
     import atexit
-    atexit.register(lambda: app.server.stop(lambda s: None))
-    atexit.register(lambda: app.mt_server.stop(lambda s: None))
+    atexit.register(lambda: _release_instance_lock(getattr(app, "_instance_lock", None)))
+    atexit.register(lambda: app.server.stop(lambda s: None, own_only=True))
+    atexit.register(lambda: app.mt_server.stop(lambda s: None, own_only=True))
     if not IS_WIN:
         import signal as _signal
 
         def _sig_term(signum, frame):
             try:
-                app._on_close()
+                app.after(0, app._on_close)      # Tk calls from signal context are unsafe: defer to the event loop
             except Exception:
                 pass
         for _sig in (_signal.SIGINT, _signal.SIGTERM):
@@ -3399,6 +3846,9 @@ def main():
                     pass
         app.after(4500, _fin)
     app.mainloop()
+    t = getattr(app, "_teardown_thread", None)       # let engine/server shutdown finish before exiting
+    if t is not None:
+        t.join(timeout=20.0)
 
 
 if __name__ == "__main__":
