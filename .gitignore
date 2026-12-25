@@ -2,6 +2,8 @@ __pycache__/
 *.pyc
 *.pyo
 /models/*.gguf
+/models/*.onnx
+/models/polyvoice/
 /models/.cache/
 /llama-cpp/
 /llama-cpp-linux/

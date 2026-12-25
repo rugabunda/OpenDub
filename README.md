@@ -16,7 +16,7 @@ OpenDub listens to whatever is playing on your PC — a browser stream, a live v
 - **Live dubbing for any application** — per-process audio capture (WASAPI process loopback on Windows, PulseAudio/PipeWire stream routing on Linux) latches onto a specific app (e.g. your browser); you hear only the dub.
 - **Real-time** — adaptive voice-activity chunking (9 s max chunk, 0.6 s silence gap by default) → `faster-whisper large-v3` (auto-detects 35+ source languages; translates directly to English, or transcribes → `Hy-MT3-1.8B` translator for Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese) → `Qwen3-TTS` speech. Short fragments are merged, repeated loops are suppressed, and a chunk Whisper's no-speech gate wrongly drops is retried once — chunks with no speech at all are logged as `no speech detected (skipped)`.
 - **Live controls** — switch capture mode / app / device or the target language while dubbing: applied in place, no restart and no model reload; the dub volume slider applies instantly.
-- **Voices** — a bundled default voice plus 20 ready-made clips in `assets/voices/`, or **zero-shot voice cloning** from a 3–30 s clip + transcript. Every voice speaks every target language (the timbre is cloned; the language comes from Target language).
+- **Voices** — a bundled default voice plus 20 ready-made clips in `assets/voices/`, or **zero-shot voice cloning** from a 3–30 s clip + transcript. Every voice speaks every target language (the timbre is cloned; the language comes from Target language). Optional CPU voice modes: **Match voice to speaker gender** (a 0.64 MB offline classifier picks a male/female bank voice per chunk) and **Different voice per speaker** (polyvoice speaker diarization gives each speaker in the session a distinct voice).
 - **100% local & open** — llama.cpp (CUDA / Vulkan / CPU) + faster-whisper + Qwen3-TTS; no internet after the one-time model download; the local TTS / translator servers are protected with a per-install API key.
 - **Simple** — one dark-themed desktop app for Windows & Linux, no CLI needed.
 
@@ -36,7 +36,7 @@ stream app (browser / player / OBS / …) ─► loopback capture (16 kHz)
 - Windows 10 2004+ / 11 x64, or Linux with PulseAudio (or PipeWire's pulse layer): `pactl` / `pacat` / `parec`, i.e. the `pulseaudio-utils` package
 - NVIDIA GPU with a CUDA 12.x or 13.x driver — the app auto-detects the matching llama.cpp build: CUDA 13.5 (driver CUDA ≥ 13.5, compute ≥ 7.5) · CUDA 12.x · Vulkan (any GPU) · CPU-only (works, slower). ≥ 8 GB VRAM recommended (12 GB for whisper large-v3 + a non-English target)
 - 16 GB+ RAM (64 GB comfortable) · ~8 GB disk for models
-- Python 3.11 / 3.12 with Tk (`python3-tk` on Linux)
+- Python 3.11 / 3.12 with Tk (`python3-tk` on Linux) — speaker diarization (`polyvoice`) needs Python 3.12
 
 ## Install & run
 
@@ -60,6 +60,7 @@ If Python packages are missing, the app offers to create a private virtual envir
    - Qwen3-TTS-12Hz-1.7B-Base Q8_0 + mmproj (~2.3 GB) → `models\`
    - bundled default voice reference → `models\`
    - whisper model (`Systran/faster-whisper-large-v3`, ~3 GB)
+   - optional voice modes: gender voice classifier (0.64 MB ONNX → `models\gender_classifier_200k.onnx`) and speaker diarization models (polyvoice, ~8.5 MB → `models\polyvoice\`)
 2. **Audio → Capture mode: App (Mute and Dub Over)** — pick your browser or stream app (Linux: pick the playing stream; it is listed from PulseAudio sink inputs).
 3. **▶ Start dubbing.**
 
@@ -73,7 +74,7 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 
 | Group | Options |
 |---|---|
-| Voice | dropdown: **Default voice (bundled)** · any clip in `assets/voices/` (`Female 03`, `Male 06 · Australian`, …) · custom reference clip (3–30 s) + transcript · Preview voice — any voice works with every target language (timbre cloned, language follows Target language) |
+| Voice | dropdown: **Default voice (bundled)** · any clip in `assets/voices/` (`Female 03`, `Male 06 · Australian`, …) · custom reference clip (3–30 s) + transcript · Preview voice — any voice works with every target language (timbre cloned, language follows Target language) · checkboxes: **Match voice to speaker gender** (per chunk: male/female bank voice matched to the speaker, keeps your chosen voice if its gender fits) · **Different voice per speaker (diarization)** (each speaker detected by polyvoice in the session gets its own bank voice, gender-matched on first detection; log shows `speaker N detected (…) → voice …` and `→ spk N`) — both apply live |
 | Audio | Capture mode: System loopback / App (Mute and Dub Over) · capture app · playback device · **Dub volume** slider (0–100 %, applies live while dubbing) |
 | Engine | Whisper: large-v3 / medium / small · source language dropdown (35+ named languages, or Auto = all whisper languages) · **target language** (Auto = this PC's language; English = whisper translate, one pass; others = whisper transcribe → Hy-MT3-1.8B translator → Qwen3-TTS) · adaptive VAD floor · silence gap (default 0.6 s) · max chunk length (default 9 s) |
 | App | dark/light theme · auto-start TTS server · live level meter + dub volume slider · timing log · remembers window position & size (centered on first launch) · single-instance guard · live config saved atomically (`opendub-config.json`) |
@@ -89,17 +90,19 @@ While dubbing, changes apply live without pressing Stop: switching capture mode 
 | `requirements.txt` | Python deps (Windows & Linux via environment markers) |
 | `scripts/procloop.py` | Windows per-process WASAPI loopback capture |
 | `scripts/pulse.py` | Linux audio backend (PulseAudio via `pactl`/`pacat`/`parec`) |
+| `scripts/speaker_gender.py` | tiny offline gender classifier (ONNX, 0.64 MB; pure numpy/scipy 40-MFCC front end) |
+| `scripts/speaker_diarize.py` | session-level speaker tracker (polyvoice; anchor-probe rolling identity across chunks) |
 | `scripts/` | dev & benchmark helpers (file dubbing, live-dub CLI, whisper tests, clip recorder, splash GIF renderer) — not needed by the app |
 | `assets/` | bundled default voice reference, splash GIF, demo clip (`opendub-demo.mp4`), 20 voice clips (`voices/`) |
 | `models/`, `llama-cpp/`, `llama-cpp-linux/` | auto-downloaded, git-ignored |
 | `docs/STATE-2026-12-24.md` | historical engineering record (pre-rename era: tests, measurements, caveats) |
 | `docs/LINUX-WSL-TESTING.md` | how Linux support was built & tested in WSL2 (reproducible steps) |
 | `docs/FIX-PLAN-2026-12-25.md` | code-review findings & fix plan (Phases 1–3) with verification records |
-| `docs/FUTURE-WORK-2026-12-25.md` | deferred ideas: source-language re-detection; research findings on tiny gender classifiers and speaker/person detection (diarization) |
+| `docs/FUTURE-WORK-2026-12-25.md` | future work: source-language re-detection; research findings + implementation notes for gender matching and speaker diarization |
 
 ## License
 
-App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT).
+App: MIT. Models: Qwen3-TTS (Apache-2.0), faster-whisper (MIT), llama.cpp (MIT), gender voice classifier (MIT), polyvoice (MIT).
 
 ---
 

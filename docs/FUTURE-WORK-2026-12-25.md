@@ -26,7 +26,17 @@ Proposed UI: a checkbox beside the source-language dropdown — **"Lock source l
   log `source language switched: ar → en (0.98)`.
 - Alternative without a checkbox: AUTO = follow the audio, an explicit language = locked.
 
-## 2. Speaker gender detection (small offline classifier) — findings shared 2026-12-25
+## 2. Speaker gender detection (small offline classifier) — findings shared 2026-12-25 — IMPLEMENTED
+
+> **Implemented 2026-12-25** (`scripts/speaker_gender.py`): numpy/scipy 40-MFCC front end replicating
+> librosa's defaults (Hann STFT centre-padded, Slaney mel + area norm, power→dB ref=1/top_db=80, ortho
+> DCT-II) + single-threaded ONNX Runtime; model `models/gender_classifier_200k.onnx` (0.64 MB) downloaded by
+> Setup / Models…; Voice checkbox **"Match voice to speaker gender"** (`gender_match` in config, live toggle).
+> Per chunk: classify the most energetic 3 s window, switch only when `p_female >= 0.65` or `<= 0.35`
+> (hysteresis; uncertain chunks keep the previous voice), keep the user's chosen bank voice if its gender
+> already matches, else first bank clip of that gender (`Female 03` / `Male 01`); log
+> `speaker gender: female (p_female 0.95) → voice Female 03`. Measured: 20/20 correct on the 20 bank clips,
+> ~5 ms/chunk after warm-up. Degrades gracefully (one log line) when the model/onnxruntime is missing.
 
 Goal: auto-pick a male/female default voice (the voice bank is already labelled `male_*` / `female_*`),
 per chunk or per session. Nothing in the current stack (Whisper, Qwen3-TTS) exposes gender.
@@ -110,7 +120,25 @@ Caveats: music/noise/whispered speech mis-classify; treat as a soft default, not
 pure pitch (F0) heuristic (autocorrelation/YIN on the 16 kHz chunk; median F0 ≈ 85–155 Hz male,
 165–255 Hz female) needs no dependency but is noisier.
 
-## 3. Speaker / person detection (diarization — "Speaker 1, 2, 3, 4, 5 …") — findings shared 2026-12-25
+## 3. Speaker / person detection (diarization — "Speaker 1, 2, 3, 4, 5 …") — findings shared 2026-12-25 — IMPLEMENTED
+
+> **Implemented 2026-12-25** (`scripts/speaker_diarize.py`, `polyvoice==1.0.0`): `Pipeline.balanced(
+> models_cache=models/polyvoice)`; the ~8.5 MB model files are downloaded by Setup / Models…; Voice checkbox
+> **"Different voice per speaker (diarization)"** (`speaker_voices` in config, live toggle). polyvoice 1.0.0
+> wheels are CPython 3.12 only → requirements marker `python_version >= "3.12"`, feature logs
+> `polyvoice unavailable (needs Python 3.12)` and stays off on 3.11.
+>
+> Design — `SpeakerTracker`, in-memory per dubbing session (Start → Stop): polyvoice exposes no embeddings,
+> so each `assign(chunk)` builds `probe = anchor_0 + 0.4 s silence + anchor_1 + … + chunk`, where each anchor
+> is a ≤ 2 s clip from a known session speaker's first turn; one `run(probe)` clusters anchors with the chunk
+> and every local label covering an anchor maps back to that anchor's session speaker id. Chunk labels with
+> no anchor mapping become new session speakers (anchor = their longest turn, ≤ 2 s; max 8 speakers, overflow
+> folds into speaker 1); the chunk's dominant speaker selects the voice. A new speaker's anchor goes through
+> the gender classifier (confident only) and receives an unused bank voice of that gender; chunks log
+> `→ spk N`, new speakers log `speaker N detected (male|female) → voice <label>`. If diarization fails,
+> gender-only matching applies when enabled, else the fixed voice. Measured: 0.4–0.6 s CPU per 4 s chunk /
+> 7–9 s probe on the 12-core dev box (probe grows ~2 s per extra speaker); real-model worker test: male,
+> male, female, male chunks → speaker 1 = Male 01, speaker 2 = Female 03, speaker 1 again.
 
 Short answer from the search: the gender classifier does **not** do speaker identity. Full speaker labels
 need **segmentation + speaker embeddings + clustering**; speaker IDs are globally consistent only if

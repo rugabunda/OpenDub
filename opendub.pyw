@@ -155,6 +155,45 @@ def list_voice_choices():
     return out
 
 
+# Optional voice-assist models (downloaded by Setup / Models…):
+#  • gender voice classifier — syntropicsignal-ai/gender-voice-classifier (MIT, 0.64 MB ONNX, 40 MFCCs)
+#  • speaker diarization — polyvoice 1.0.0 models (~8.5 MB: powerset_int8.onnx + resnet34_int8.onnx + PLDA)
+GENDER_MODEL = MODELS_DIR / "gender_classifier_200k.onnx"
+GENDER_MODEL_SIZE = 670311
+GENDER_MODEL_URL = ("https://huggingface.co/syntropicsignal-ai/gender-voice-classifier/resolve/main/"
+                    "gender_classifier_200k.onnx")
+POLYVOICE_DIR = MODELS_DIR / "polyvoice"
+POLYVOICE_FILES = ("powerset_int8.onnx", "resnet34_int8.onnx", "plda_lda.npy", "plda_mean1.npy",
+                   "plda_mean2.npy", "plda_mu.npy", "plda_phi_computed.npy", "plda_transform.npy")
+
+
+def bank_voice_files() -> dict:
+    """{display label: Path} for assets/voices/*.wav."""
+    out = {}
+    try:
+        if VOICES_DIR.is_dir():
+            for f in sorted(VOICES_DIR.glob("*.wav")):
+                out[voice_display_label(f.stem)] = f
+    except Exception:
+        pass
+    return out
+
+
+def bank_voice_labels(gender=None) -> list:
+    """Voice-bank labels; with gender='male'/'female' only clips whose stem starts with that gender."""
+    files = bank_voice_files()
+    if not gender:
+        return list(files.keys())
+    return [lbl for lbl, f in files.items() if f.stem.lower().startswith(gender)]
+
+
+def diarize_models_ok() -> bool:
+    try:
+        return all((POLYVOICE_DIR / f).is_file() for f in POLYVOICE_FILES)
+    except Exception:
+        return False
+
+
 CONFIG_FILE = Path(os.environ.get("OPENDUB_CONFIG") or (ROOT / "opendub-config.json"))
 TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
@@ -599,6 +638,8 @@ DEFAULTS = {
     "maxseg": 9.0,             # max chunk length (s)
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
+    "gender_match": False,     # per chunk: pick a male/female bank voice matching the detected speaker gender
+    "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
     "auto_server": True,
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
@@ -776,6 +817,9 @@ def resolve_default_ref():
     return None
 
 
+CORE_COMPONENTS = ("llama", "tts_model", "tts_mmproj", "voice_ref", "whisper")
+
+
 def components_status(model: str) -> dict:
     return {
         "llama": find_llama_dir() is not None,
@@ -783,6 +827,8 @@ def components_status(model: str) -> dict:
         "tts_mmproj": _file_ok(TTS_MMPROJ, EXPECTED_SIZES[TTS_MMPROJ.name]),
         "voice_ref": resolve_default_ref() is not None,
         "whisper": whisper_cached(model),
+        "gender": _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE),
+        "diarize": diarize_models_ok(),
     }
 
 
@@ -792,6 +838,8 @@ COMPONENT_NAMES = {
     "tts_mmproj": "Qwen3-TTS mmproj Q8_0 (0.42 GB)",
     "voice_ref": "default voice reference clip (bundled assets)",
     "whisper": "whisper model (Hugging Face cache)",
+    "gender": "gender voice classifier (0.64 MB — voice gender matching)",
+    "diarize": "speaker diarization models (polyvoice, ~8.5 MB — voice per speaker)",
 }
 
 
@@ -972,14 +1020,49 @@ def setup_missing(model: str, log, cancel=None) -> bool:
         except Exception as e:
             if not _cancelled():
                 log(f"setup: whisper download failed: {_short_err(e)}")
+    if not _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE) and not _cancelled():
+        log("setup: downloading gender voice classifier (~0.64 MB)…")
+        try:
+            _with_retries("gender classifier download",
+                          lambda: _download_file(GENDER_MODEL_URL, GENDER_MODEL, log, "gender classifier", cancel),
+                          log, cancel=cancel)
+        except Exception as e:
+            if not _cancelled():
+                log(f"setup: gender classifier download failed: {_short_err(e)}")
+        if _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE):
+            log("setup: gender voice classifier ready ✓")
+    if not diarize_models_ok() and not _cancelled():
+        try:
+            import polyvoice as _pv  # noqa: F401
+            pv_ok = True
+        except Exception:
+            pv_ok = False
+        if not pv_ok:
+            log("setup: polyvoice package not installed (needs Python 3.12: pip install polyvoice==1.0.0) — "
+                "speaker diarization will be off")
+        else:
+            log("setup: downloading speaker diarization models (polyvoice, ~8.5 MB)…")
+            try:
+                _with_retries("diarization models download",
+                              lambda: _pv.Pipeline.balanced(models_cache=str(POLYVOICE_DIR)),
+                              log, cancel=cancel)
+            except Exception as e:
+                if not _cancelled():
+                    log(f"setup: diarization models download failed: {_short_err(e)}")
+            if diarize_models_ok():
+                log("setup: speaker diarization models ready ✓")
     st = components_status(model)
-    miss = [COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok]
+    miss = [COMPONENT_NAMES.get(k, k) for k in CORE_COMPONENTS if not st.get(k)]
+    opt = [COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok and k not in CORE_COMPONENTS]
     if _cancelled():
         log("setup: download cancelled — click 'Setup / Models…' to resume (partial files are kept).")
         return False
     if miss:
         log("setup: still missing → " + "; ".join(miss) + " — click 'Setup / Models…' to retry")
         return False
+    if opt:
+        log("setup: core components ready ✓ (optional not installed: " + "; ".join(opt) + ")")
+        return True
     log("setup: all components ready ✓")
     return True
 
@@ -1488,6 +1571,9 @@ class DubEngine:
         self.chunks_q = queue.Queue()
         self.audio_q = queue.Queue()
         self.out_sr = 48000
+        self._base_label = cfg.get("voice_label") or DEFAULT_VOICE_LABEL
+        self._bank_files = None
+        self._b64_cache = {}
         try:
             self.volume = max(0.0, min(1.0, float(cfg.get("volume", 100)) / 100.0))
         except Exception:
@@ -1498,6 +1584,22 @@ class DubEngine:
         self._mt_ready = threading.Event()
         if self._target_code == "en":
             self._mt_ready.set()
+
+    def voice_payload(self, label=None):
+        """(ref_b64, ref_text) for a voice label; None / the engine's start-up label -> its payload."""
+        if not label or label == self._base_label:
+            return self.ref_b64, self.ref_text
+        if self._bank_files is None:
+            self._bank_files = bank_voice_files()
+        p = self._bank_files.get(label)
+        if p is None:
+            return self.ref_b64, self.ref_text
+        if label not in self._b64_cache:
+            try:
+                self._b64_cache[label] = base64.b64encode(p.read_bytes()).decode("ascii")
+            except Exception:
+                return self.ref_b64, self.ref_text
+        return self._b64_cache[label], ""
 
     def set_volume(self, percent):
         """Live dub playback volume, 0-100 % (applies to the next audio blocks)."""
@@ -1770,6 +1872,74 @@ class DubEngine:
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
+
+        # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
+        g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
+        d_state = {"tracker": None, "failed": False, "voices": {}}             # session speaker id -> voice label
+
+        def _ensure_gender():
+            if g_state["clf"] is not None or g_state["failed"]:
+                return g_state["clf"]
+            try:
+                if not _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE):
+                    g_state["failed"] = True
+                    self.log("gender classifier model missing — click 'Setup / Models…' (gender matching off)")
+                    return None
+                import speaker_gender
+                clf = speaker_gender.GenderClassifier(str(GENDER_MODEL))
+                if not clf.available():
+                    raise RuntimeError("onnxruntime unavailable")
+                clf.classify(np.zeros(16000, dtype=np.float32))      # warm up (loads onnxruntime/scipy once)
+                g_state["clf"] = clf
+            except Exception as e:
+                g_state["failed"] = True
+                self.log(f"gender classifier unavailable: {_short_err(e)}")
+            return g_state["clf"]
+
+        def _ensure_tracker():
+            if d_state["tracker"] is not None or d_state["failed"]:
+                return d_state["tracker"]
+            try:
+                if not diarize_models_ok():
+                    d_state["failed"] = True
+                    self.log("speaker diarization models missing — click 'Setup / Models…' (speaker voices off)")
+                    return None
+                import speaker_diarize
+                tr = speaker_diarize.SpeakerTracker(models_cache=str(POLYVOICE_DIR))
+                if not tr.available():
+                    raise RuntimeError("polyvoice unavailable (needs Python 3.12)")
+                d_state["tracker"] = tr
+                self.log("speaker diarization ready (polyvoice)")
+            except Exception as e:
+                d_state["failed"] = True
+                self.log(f"speaker diarization unavailable: {_short_err(e)}")
+            return d_state["tracker"]
+
+        def _gender_voice(g):
+            """Gender mode: keep the chosen bank voice if its gender matches, else first matching bank clip."""
+            files = bank_voice_files()
+            base = self._base_label
+            if g and base in files and files[base].stem.lower().startswith(g):
+                return base
+            pool = bank_voice_labels(g) or bank_voice_labels(None)
+            return pool[0] if pool else None
+
+        def _new_speaker_voice(g):
+            """Speaker mode: an unused bank voice of the detected gender (fallback: any unused bank voice)."""
+            pool = bank_voice_labels(g) if g else []
+            pool = pool or bank_voice_labels(None)
+            if not pool:
+                return None
+            used = set(d_state["voices"].values())
+            for v in pool:
+                if v not in used:
+                    return v
+            return pool[len(d_state["voices"]) % len(pool)]
+
+        if self.cfg.get("gender_match") or self.cfg.get("speaker_voices"):
+            _ensure_gender()
+        if self.cfg.get("speaker_voices"):
+            _ensure_tracker()
         while not self.stop_ev.is_set():
             try:
                 seg = self.chunks_q.get(timeout=0.25)
@@ -1868,12 +2038,58 @@ class DubEngine:
                 if not spoken:
                     continue
                 mt_t = time.time() - t_mt
+            # ---- optional voice choice: speaker diarization (per speaker) / gender matching ----
+            use_diar = bool(self.cfg.get("speaker_voices"))
+            use_gender = bool(self.cfg.get("gender_match"))
+            voice_label = None            # None -> the engine's start-up voice payload
+            spk_part = ""
+            if use_diar or use_gender:
+                res = None
+                if use_diar:
+                    tr = _ensure_tracker()
+                    if tr is not None:
+                        res = tr.assign(audio)
+                if res is not None and res.get("known"):
+                    sid = res["speaker"]
+                    voices = d_state["voices"]
+                    if sid in voices:
+                        voice_label = voices[sid]
+                        spk_part = f" → spk {sid + 1}"
+                    else:
+                        g = None
+                        clf = _ensure_gender()
+                        if clf is not None:
+                            g_c, p_f = clf.classify(res.get("anchor") if res.get("anchor") is not None else audio)
+                            if g_c is not None and (p_f >= 0.65 or p_f <= 0.35):
+                                g = g_c
+                        v = _new_speaker_voice(g)
+                        if v:
+                            voices[sid] = v
+                            voice_label = v
+                            spk_part = f" → spk {sid + 1}"
+                            self.log(f"speaker {sid + 1} detected" + (f" ({g})" if g else "") +
+                                     f" → voice {v}")
+                elif use_gender and (not use_diar or res is None):
+                    clf = _ensure_gender()
+                    if clf is not None:
+                        g_c, p_f = clf.classify(audio)
+                        if g_c is not None and (p_f >= 0.65 or p_f <= 0.35):
+                            g = g_c
+                            if g != g_state["last"]:
+                                g_state["last"] = g
+                                v = _gender_voice(g)
+                                if v and v != g_state["voice"]:
+                                    g_state["voice"] = v
+                                    self.log(f"speaker gender: {g} (p_female {p_f:.2f}) → voice {v}")
+                        if g_state["voice"]:
+                            voice_label = g_state["voice"]
+            ref_b64, ref_text = self.voice_payload(voice_label)
             t2b = time.time()
             body = {"input": spoken, "lang": target_code}
-            if self.ref_b64:
-                body["speaker_ref_b64"] = self.ref_b64
-                if self.ref_text:
-                    body["speaker_ref_text"] = self.ref_text
+            if ref_b64:
+                body["speaker_ref_b64"] = ref_b64
+                if ref_text:
+                    body["speaker_ref_text"] = ref_text
             r = None
             for attempt in range(2):
                 try:
@@ -1910,7 +2126,7 @@ class DubEngine:
             recent.append(norm)
             del recent[:-3]
             mt_part = f" → mt {mt_t:.1f}s" if whisper_task == "transcribe" else ""
-            self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part} → tts {t3 - t2b:.1f}s | {spoken}")
+            self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
     # ---- playback ----
     def _output_device_info(self, p, want):
@@ -2394,7 +2610,7 @@ class OpenDubApp(_TkStub):
         super().__init__()
         self.withdraw()
         self.title("OpenDub — Realtime Local Translation & Dubbing")
-        self.geometry("820x700")
+        self.geometry("820x840")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
         self._restore_geom()
@@ -2576,7 +2792,7 @@ class OpenDubApp(_TkStub):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(self.cfg.get("win_geom") or "").strip())
         if not m:
-            w, h = min(820, sw), min(700, sh)
+            w, h = min(820, sw), min(840, sh)      # tall enough for the whole layout incl. the log box
             self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - 20)}")
             return
         w, h, x, y = (int(v) for v in m.groups())
@@ -2776,6 +2992,8 @@ class OpenDubApp(_TkStub):
             "voice_label": self.v_voice.get(),
             "ref_path": self.v_ref.get().strip(),
             "ref_text": self.v_reftext.get().strip(),
+            "gender_match": bool(self.v_gender.get()),
+            "speaker_voices": bool(self.v_diar.get()),
             "capture": self.v_cap.get(),
             "capture_mode": self.v_mode.get(),
             "app_pid": int(self.app_map.get(self.v_app.get(), 0) or 0),
@@ -2863,14 +3081,22 @@ class OpenDubApp(_TkStub):
             sel = CUSTOM_VOICE_LABEL if self.cfg.get("voice_mode") in ("clone", "custom") else DEFAULT_VOICE_LABEL
         self.v_voice.set(sel)
         ttk.Label(v, text=VOICE_HINT, style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
+        self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
+        vmf = ttk.Frame(v)
+        vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(vmf, text="Match voice to speaker gender", variable=self.v_gender,
+                        command=self._on_voice_mode_change).pack(side="left")
+        ttk.Checkbutton(vmf, text="Different voice per speaker (diarization)", variable=self.v_diar,
+                        command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
         ttk.Label(v, text="Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
-                  style="Hint.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
+                  style="Hint.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
-        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=3, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
-        ttk.Button(v, text="Browse…", command=self._pick_ref).grid(row=3, column=2, sticky="e", pady=(2, 2))
+        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
+        ttk.Button(v, text="Browse…", command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
         self.v_reftext = tk.StringVar(value=self.cfg["ref_text"])
-        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4))
-        ttk.Label(v, text="transcript (optional)", style="Hint.TLabel").grid(row=4, column=2, sticky="w", padx=(4, 0))
+        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4))
+        ttk.Label(v, text="transcript (optional)", style="Hint.TLabel").grid(row=5, column=2, sticky="w", padx=(4, 0))
         v.columnconfigure(1, weight=1)
 
         # audio
@@ -3285,6 +3511,22 @@ class OpenDubApp(_TkStub):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _on_voice_mode_change(self, *_):
+        """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""
+        self.cfg["gender_match"] = bool(self.v_gender.get())
+        self.cfg["speaker_voices"] = bool(self.v_diar.get())
+        if self.engine is not None:
+            try:
+                self.engine.cfg["gender_match"] = self.cfg["gender_match"]
+                self.engine.cfg["speaker_voices"] = self.cfg["speaker_voices"]
+            except Exception:
+                pass
+        self._ui_log("voice mode: different voice per detected speaker (diarization)"
+                     if self.cfg["speaker_voices"] else
+                     "voice mode: match voice to speaker gender" if self.cfg["gender_match"] else
+                     "voice mode: fixed voice")
+        self._save_cfg()
+
     def _pick_ref(self):
         fn = filedialog.askopenfilename(
             title="Reference voice clip (3–30 s)",
@@ -3510,6 +3752,10 @@ class OpenDubApp(_TkStub):
                 parts.append("voice reference (copied from bundled assets)")
             if not st.get("whisper"):
                 parts.append(f"whisper {model} ({info['dl']})")
+            if not st.get("gender"):
+                parts.append("gender voice classifier (~0.6 MB)")
+            if not st.get("diarize"):
+                parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
             ans = self._dialog(
                 "OpenDub — download models",
                 "Components:\n\n" + "\n".join(lines) +
