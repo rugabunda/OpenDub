@@ -856,7 +856,7 @@ class OpenDubApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.withdraw()
-        self.title("OpenDub — Realtime Translation & Dubbing")
+        self.title("OpenDub — Realtime Local Translation & Dubbing")
         self.geometry("820x700")
         self.minsize(780, 620)
         self.cfg = self._load_cfg()
@@ -1014,7 +1014,7 @@ class OpenDubApp(tk.Tk):
                        highlightbackground="#2c3a55")
         cv.pack()
         cv.create_text(W // 2, 104, text="OpenDub", fill="#7cc0ff", font=("Segoe UI", 34, "bold"))
-        cv.create_text(W // 2, 150, text="Realtime Translation & Dubbing", fill="#9aa4b8", font=("Segoe UI", 12))
+        cv.create_text(W // 2, 150, text="Realtime Local Translation & Dubbing", fill="#9aa4b8", font=("Segoe UI", 12))
         cv.create_text(W // 2, 240, text="loading…", fill="#5c6478", font=("Segoe UI", 9))
         n, bw, gap = 21, 8, 4
         x0 = (W - (n * bw + (n - 1) * gap)) // 2
@@ -1171,7 +1171,7 @@ class OpenDubApp(tk.Tk):
         hdr.pack(fill="x")
         lbl_title = ttk.Label(hdr, text="OpenDub", style="Title.TLabel")
         lbl_title.pack(side="left")
-        lbl_sub = ttk.Label(hdr, text="Realtime Translation & Dubbing", style="Sub.TLabel")
+        lbl_sub = ttk.Label(hdr, text="Realtime Local Translation & Dubbing", style="Sub.TLabel")
         lbl_sub.pack(side="left", padx=(10, 0), pady=(6, 0))
         tbox = ttk.Frame(hdr)
         tbox.pack(side="right", anchor="n")

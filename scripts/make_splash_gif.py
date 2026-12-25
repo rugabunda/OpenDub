@@ -30,7 +30,7 @@ for fi in range(N):
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, W * SS - 1, H * SS - 1], outline=BORDER, width=SS)
     d.text((W * SS // 2, 104 * SS), "OpenDub", font=f_title, fill=TITLE_C, anchor="mm")
-    d.text((W * SS // 2, 150 * SS), "Realtime Translation & Dubbing", font=f_sub, fill=SUB_C, anchor="mm")
+    d.text((W * SS // 2, 150 * SS), "Realtime Local Translation & Dubbing", font=f_sub, fill=SUB_C, anchor="mm")
     d.text((W * SS // 2, 240 * SS), "loading…", font=f_load, fill=LOAD_C, anchor="mm")
     for i in range(BAR_N):
         env = 0.35 + 0.65 * math.exp(-((i - BAR_N // 2) / 7.0) ** 2)

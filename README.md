@@ -1,4 +1,4 @@
-# OpenDub — Realtime Translation & Dubbing
+# OpenDub — Realtime Local Translation & Dubbing
 
 <p align="center"><img src="assets/splash.gif" width="560" alt="OpenDub splash screen"></p>
 
