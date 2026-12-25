@@ -4,6 +4,9 @@
 
 **Free, local, real-time audio translation & dubbing for any app on Windows & Linux.**
 
+<p align="center"><video src="assets/opendub-demo.mp4" controls width="560" title="OpenDub demo — live Arabic to English dubbing"></video></p>
+<p align="center"><sub>Demo — live Arabic → English dubbing · App (Mute and Dub Over) mode</sub></p>
+
 OpenDub listens to whatever is playing on your PC — a browser stream, a live video, a podcast, any application — and speaks an English dub in real time while the original audio is silent to you. 100% local and offline: no cloud, no API keys, no accounts.
 
 **Any language → English · live dubbing · voice cloning · Windows & Linux**
@@ -80,7 +83,7 @@ In App mode the original is silenced while dubbing — on Windows the default ou
 | `scripts/procloop.py` | Windows per-process WASAPI loopback capture |
 | `scripts/pulse.py` | Linux audio backend (PulseAudio via `pactl`/`pacat`/`parec`) |
 | `scripts/` | CLI tools & tests (file dubbing, whisper benchmarks) |
-| `assets/` | bundled default voice reference |
+| `assets/` | bundled default voice reference, splash GIF, demo clip (`opendub-demo.mp4`) |
 | `models/`, `llama-cpp/`, `llama-cpp-linux/` | auto-downloaded, git-ignored |
 | `docs/STATE-2026-12-24.md` | engineering record: tests, measurements, caveats |
 | `docs/LINUX-WSL-TESTING.md` | how Linux support was built & tested in WSL2 (reproducible steps) |
