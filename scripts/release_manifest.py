@@ -13,12 +13,12 @@ Runtime archive metadata (`runtime.json` at archive root; extracted to runtime/r
   {"id": "cpython-3.12.16-win64", "python": "3.12.16", "requirements_sha256": "<sha256 of requirements.txt>"}
 
 Release example (from the tagged commit):
-  git archive --format=zip -o outputs/OpenDub-full.zip v0.2.0
+  git archive --format=zip -o outputs/OpenDub-full.zip v0.1.2
   python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip \
-    --app-out outputs/OpenDub-0.2.0-app.zip --assets-out outputs/OpenDub-0.2.0-assets.zip
-  python scripts/release_manifest.py --tag v0.2.0 \
-    --app-archive outputs/OpenDub-0.2.0-app.zip \
-    --assets-archive outputs/OpenDub-0.2.0-assets.zip \
+    --app-out outputs/OpenDub-0.1.2-app.zip --assets-out outputs/OpenDub-0.1.2-assets.zip
+  python scripts/release_manifest.py --tag v0.1.2 \
+    --app-archive outputs/OpenDub-0.1.2-app.zip \
+    --assets-archive outputs/OpenDub-0.1.2-assets.zip \
     --runtime-archive outputs/OpenDub-runtime-cpython-3.12.16-win64.zip \
     --runtime-id cpython-3.12.16-win64 --runtime-python 3.12.16 \
     --out outputs/latest.json
@@ -269,7 +269,7 @@ def main() -> int:
     ap.add_argument("--split-archive", default="", help="split a full git-archive zip into app/assets archives and exit")
     ap.add_argument("--app-out", default="", help="output app zip for --split-archive")
     ap.add_argument("--assets-out", default="", help="output assets zip for --split-archive")
-    ap.add_argument("--tag", default="", help="release tag (e.g. v0.2.0); used for default GitHub asset URLs")
+    ap.add_argument("--tag", default="", help="release tag (e.g. v0.1.2); used for default GitHub asset URLs")
     ap.add_argument("--repo", default=DEFAULT_REPO, help="GitHub owner/repo for default URLs")
     ap.add_argument("--version", default="", help="app version (default: VERSION file)")
     ap.add_argument("--app-archive", default="", help="app files ZIP (files at archive root; no assets/ if --assets-archive)")

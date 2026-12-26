@@ -411,16 +411,16 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
     "channel": "stable",
     "published_at": "2026-12-26T00:00:00Z",
     "app": {
-      "version": "0.2.0",
-      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-app.zip",
+      "version": "0.1.2",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-app.zip",
       "sha256": "<64 hex>",
       "size": 123456,
-      "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.2.0",
+      "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.1.2",
       "requirements_sha256": "<64 hex: sha256 of requirements.txt>"
     },
     "assets": {
       "digest": "<64 hex: assets/ tree digest>",
-      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-assets.zip",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-assets.zip",
       "sha256": "<64 hex>",
       "size": 8123456
     },
@@ -428,7 +428,7 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
       "id": "cpython-3.12.16-win64",
       "python": "3.12.16",
       "platform": "win64",
-      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-runtime-cpython-3.12.16-win64.zip",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-runtime-cpython-3.12.16-win64.zip",
       "sha256": "<64 hex>",
       "size": 209484071,
       "requirements_sha256": "<64 hex: must match app.requirements_sha256>"
@@ -449,12 +449,12 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
 - **Release assets:** publish `OpenDub-<version>-app.zip` (app files at archive root without `assets/`), optional `OpenDub-<version>-assets.zip` (top-level `assets/`), `OpenDub-runtime-<runtime-id>.zip` (`runtime.json` + top-level `python/`), `latest.json`, plus the full portable ZIP and `SHA256SUMS.txt`. Split a full `git archive` and build the manifest (the builder preflight-validates archive contents, paths, `VERSION`, requirements hashes, and `runtime.json`):
 
   ```bash
-  git archive --format=zip -o outputs/OpenDub-full.zip v0.2.0
+  git archive --format=zip -o outputs/OpenDub-full.zip v0.1.2
   python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip \
-    --app-out outputs/OpenDub-0.2.0-app.zip --assets-out outputs/OpenDub-0.2.0-assets.zip
-  python scripts/release_manifest.py --tag v0.2.0 \
-    --app-archive outputs/OpenDub-0.2.0-app.zip \
-    --assets-archive outputs/OpenDub-0.2.0-assets.zip \
+    --app-out outputs/OpenDub-0.1.2-app.zip --assets-out outputs/OpenDub-0.1.2-assets.zip
+  python scripts/release_manifest.py --tag v0.1.2 \
+    --app-archive outputs/OpenDub-0.1.2-app.zip \
+    --assets-archive outputs/OpenDub-0.1.2-assets.zip \
     --runtime-archive outputs/OpenDub-runtime-cpython-3.12.16-win64.zip \
     --runtime-id cpython-3.12.16-win64 --runtime-python 3.12.16 \
     --out outputs/latest.json

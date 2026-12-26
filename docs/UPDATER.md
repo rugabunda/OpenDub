@@ -1,6 +1,6 @@
 # Update, release, and portable runtime architecture
 
-**Status:** implemented on `dev` (2026-12-26) for the next release (`VERSION` = `0.2.0`). For user-facing behavior and commands see [Updating and syncing an installed copy](../README.md#updating-and-syncing-an-installed-copy).
+**Status:** implemented on `dev` (2026-12-26) for the next release (`VERSION` = `0.1.2`). For user-facing behavior and commands see [Updating and syncing an installed copy](../README.md#updating-and-syncing-an-installed-copy).
 
 ## Two update paths
 
@@ -13,7 +13,7 @@ Both paths run in the footer **Check for updates** / **Install update** controls
 
 ## Version identity and manifest
 
-- **`VERSION`** at the app root is the single app-version source (`0.2.0`), matching the release tag without `v`. App archives must contain `VERSION` matching the manifest; `VERSION` is copied last so a partial apply never advertises the new version.
+- **`VERSION`** at the app root is the single app-version source (`0.1.2`), matching the release tag without `v`. App archives must contain `VERSION` matching the manifest; `VERSION` is copied last so a partial apply never advertises the new version.
 - **Manifest URL:** `update_manifest_url` config → `OPENDUB_UPDATE_MANIFEST` → `https://github.com/rugabunda/OpenDub/releases/latest/download/latest.json`.
 - **Schema 1, stable only:** `schema` must be `1`; `channel` must be `stable` (non-stable manifests are rejected, so `dev` never reaches portable installs).
 - **Version ordering:** SemVer-style; `+build` metadata is ignored for precedence, dotted prerelease identifiers compare numerically when numeric, numeric identifiers sort below alphanumeric.
@@ -25,16 +25,16 @@ Both paths run in the footer **Check for updates** / **Install update** controls
   "channel": "stable",
   "published_at": "2026-12-26T00:00:00Z",
   "app": {
-    "version": "0.2.0",
-    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-app.zip",
+    "version": "0.1.2",
+    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-app.zip",
     "sha256": "<64 lowercase hex>",
     "size": 123456,
-    "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.2.0",
+    "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.1.2",
     "requirements_sha256": "<64 hex sha256 of requirements.txt>"
   },
   "assets": {
     "digest": "<64 hex assets/ tree digest>",
-    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-assets.zip",
+    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-assets.zip",
     "sha256": "<64 lowercase hex>",
     "size": 8123456
   },
@@ -42,7 +42,7 @@ Both paths run in the footer **Check for updates** / **Install update** controls
     "id": "cpython-3.12.16-win64",
     "python": "3.12.16",
     "platform": "win64",
-    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-runtime-cpython-3.12.16-win64.zip",
+    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-runtime-cpython-3.12.16-win64.zip",
     "sha256": "<64 lowercase hex>",
     "size": 209484071,
     "requirements_sha256": "<64 hex; must equal app.requirements_sha256>"

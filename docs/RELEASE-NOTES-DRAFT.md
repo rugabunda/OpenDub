@@ -1,8 +1,23 @@
-# Draft release notes — next release (not yet published)
+# Draft release notes — v0.1.2 (not yet published)
 
 **Status:** working notes accumulated on `dev`; edit/prune before tagging. Latest published release is `v0.1.1`.
 
 **Scope:** incremental only — list changes since the previous published release (`v0.1.1`). Do **not** copy or carry forward prior release notes (`v0.1.1`, `v0.1.0`, …); older notes stay on their own release pages.
+
+> ## ⚠ Upgrading from v0.1.1: portable ZIP users must update manually once
+>
+> **If you use the `v0.1.1` Windows portable ZIP:** it predates the release-manifest updater and **cannot auto-update to v0.1.2**. You must update manually **one time**:
+> 1. Download `OpenDub-0.1.2-win64-portable.zip` and `SHA256SUMS.txt` from this release.
+> 2. Extract the new ZIP to a fresh folder.
+> 3. Copy your data from the old folder into the new one: `opendub-config.json`, `models\`, `llama-cpp\` / `llama-cpp-linux\`, `outputs\`, `_clips\`, and any custom files (models and config are never bundled in app updates).
+> 4. Run the new `OpenDub.vbs` or `OpenDub.cmd`. Your settings carry over (the old `Default voice (bundled)` selection migrates to Realtime clone).
+>
+> **Source/git installs on v0.1.1** do not need a manual ZIP: they can update via their existing git updater (`Check for updates` / `git pull`).
+>
+> ### How updates work from v0.1.2 onward
+> - **Auto-update off (default):** startup and every-4-hour checks read the release manifest and show **Update available**. Click **Install update**, then restart OpenDub.
+> - **Auto-update on:** the same checks run at startup and every 4 h and automatically stage/install the update; restart OpenDub to apply it.
+> - **Small future updates:** in-app updates download only `OpenDub-<version>-app.zip`, plus `OpenDub-<version>-assets.zip` only when the assets digest changes; a runtime archive is downloaded only when the runtime ID changes. Models, config, outputs, llama.cpp runtimes, and user files are never touched. The previous runtime is kept for fallback, and full portable ZIPs remain available for manual/offline installs.
 
 ## Realtime clone (live speaker)
 
@@ -28,10 +43,9 @@
 
 - Portable installs now check the published release manifest (`latest.json`, schema 1, stable channel only) from the footer like git installs; **Auto-update** remains opt-in.
 - New footer **Changelog** button opens the release notes (`notes_url` from the manifest) or a GitHub compare/releases page for git source installs. Source git checks and update sync no longer flash console windows (git child processes use `CREATE_NO_WINDOW`).
-- New app version is `0.2.0` (`VERSION` file). Portable updates download `OpenDub-<version>-app.zip` and verify SHA-256/size before applying changed app files atomically; models, config, outputs, llama.cpp runtimes and user files are never touched.
+- New app version is `0.1.2` (`VERSION` file). Portable updates download `OpenDub-<version>-app.zip` and verify SHA-256/size before applying changed app files atomically; models, config, outputs, llama.cpp runtimes and user files are never touched.
 - Runtimes are versioned: `runtime/runtimes/<runtime-id>/python/` with `runtime/active.txt` / `runtime/previous.txt`. A runtime archive (~200 MB) is downloaded only when the manifest runtime ID changes; the previous runtime is kept for fallback and older runtimes are pruned. Launchers (`OpenDub.vbs`, `OpenDub.cmd`, `opendub.sh`) resolve active → previous → legacy `runtime/python` → `.venv` → system Python.
 - Source git installs keep the faster incremental `git fetch/pull --ff-only` + changed-file sync path (`runtime/` is now excluded from sync).
-- `v0.1.1` portable ZIPs predate this updater, so those users need one manual replacement with the new portable ZIP; from then on in-app updates work. Full portable ZIP stays available for offline installs.
 - Added `scripts/release_manifest.py` to generate and preflight-validate `latest.json` for releases; documented schema, layout, security, release steps, and rollback limits in `docs/UPDATER.md`.
 - App-only updates now use a split app archive (without static `assets/`); an optional `assets` archive downloads only when its tree digest changes, and runtime archives carry `runtime.json` tying the runtime to `requirements.txt`.
 - Hardened updater: SemVer ordering (build metadata/prerelease identifiers), resumable downloads (valid leftover `.part` promoted; HTTP 416 recovery), partial-apply reporting (footer prompts restart/retry rather than misreporting "Update available"), check-only error status preservation, and release-manifest archive preflight checks.
