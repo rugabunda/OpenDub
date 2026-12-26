@@ -187,6 +187,7 @@ Understanding where audio comes from — and where the original goes — prevent
 
 - Want to *replace* the original voice in your headphones? Use **App mode**.
 - Want zero virtual-cable setup or want to monitor speakers while dubbing to headphones? Use **System loopback**.
+- App mode selected a PID but OpenDub detects no audio? Click **Refresh** and pick the current PID; if the meter stays flat while media is playing, **relaunch the target program**, start playback, and reselect it.
 - Want to dub your own voice for a call or stream? Use **Microphone** with headphones or a virtual cable selected in **Play dub to**. Enable **Mute mic while dub plays** only when speakers are unavoidable.
 - On Linux, click **Refresh** and start playing audio in the target app before selecting it — App mode lists active PulseAudio sink inputs, not installed programs. Microphone mode lists input sources and filters out monitor sources.
 
@@ -482,6 +483,7 @@ python scripts/updater.py update --app-root /path/to/portable
 | Microphone is missing from the list, or Start says to pick an input | Click **Refresh**; on Windows allow desktop apps to use the microphone in **Settings → Privacy & security → Microphone**. On Linux verify `pactl list sources` works under the same user/PulseAudio server. |
 | Voice echoes, repeats, or cuts out in Microphone mode | Play the dub through headphones or a virtual cable in **Play dub to**. If speakers are unavoidable, enable **Mute mic while dub plays**; OpenDub then pauses mic capture while the dub is speaking. |
 | Your browser/player does not appear under **App to capture** | The list comes from live audio sessions, not installed apps. Start playing sound in the app, click **Refresh**, and reopen the dropdown. |
+| App mode has an app/PID selected but **no audio is detected** (meter flat, no chunks) | The app's audio session/PID may be stale. Click **Refresh** and pick the current PID; if it is still silent while media is clearly playing, **relaunch the target program**, start playback, then reselect its new PID. |
 | You hear no dub, or only silence | Set **Play dub to** explicitly to real headphones/speakers (when left blank, Windows fallback looks for an endpoint with `Speakers` in its name — never pick the virtual cable). Check **Vol**. Confirm the TTS server indicator is ready. |
 | Original audio stays loud in System loopback, or phrases disappear | That is expected in System loopback: original sound is not muted, and OpenDub suppresses loopback capture while its own dub is playing. Switch to **App mode** for clean dub-only listening. |
 | App mode silences other Windows apps | Windows default output is moved to the silent sink across console/multimedia/communications roles. Apps pinned to a specific non-default device may still play. Click **Stop** or close OpenDub cleanly to restore defaults. |
