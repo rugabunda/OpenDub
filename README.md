@@ -214,6 +214,8 @@ Understanding where audio comes from — and where the original goes — prevent
   | Cost | No diarization overhead (lowest latency) | Polyvoice adds ~0.4–0.6 s CPU per 4 s chunk before TTS |
   | Logs | `→ live voice (4.1s)` | `→ live spk N (6.2s)` |
 
+  With Realtime clone + diarization on, at most 8 session speakers are tracked: in long sessions beyond 8 speakers, extra speakers fold into speaker 1 (`sid 0`) and keep reusing the voices locked earlier at the beginning of the session rather than creating new ones.
+
   **Match voice to speaker gender** is ignored/disabled in both modes while Realtime clone is selected.
 - **Preview voice** synthesizes a short sample in the currently selected **Target language**. Every voice can speak every target language: Qwen3-TTS transfers timbre, not the spoken language.
 - **Changing the Voice dropdown or reference clip applies on the next dub** (Stop → Start). Live speaker/gender controls below can override the per-chunk voice during a running session.
@@ -221,7 +223,7 @@ Understanding where audio comes from — and where the original goes — prevent
 ### Speaker-aware voice selection (CPU, live-toggleable)
 
 - **Match voice to speaker gender:** classifies each chunk with a tiny 40-MFCC ONNX classifier and selects an appropriate male/female preset-bank voice, keeping your chosen voice when its gender already fits. Low-confidence classifications do not force a change.
-- **Different voice per speaker (diarization):** `polyvoice` tracks speakers across the session and assigns a persistent bank voice to each speaker, choosing a gender-compatible voice on first detection when confident. It labels anonymous speakers within the session (`speaker 2 detected … → voice …`, `→ spk 2`); it does not identify real people. With **Realtime clone (live speaker)** selected, each tracked speaker instead gets their own live reference profile (up to 8) and no gender classification is run. Requires Python 3.12 and the polyvoice models.
+- **Different voice per speaker (diarization):** `polyvoice` tracks speakers across the session and assigns a persistent bank voice to each speaker, choosing a gender-compatible voice on first detection when confident. It labels anonymous speakers within the session (`speaker 2 detected … → voice …`, `→ spk 2`); it does not identify real people. With **Realtime clone (live speaker)** selected, each tracked speaker instead gets their own live reference profile (up to 8; beyond 8, additional speakers fold into speaker 1 (`sid 0`) and keep using the voices locked earlier in the session) and no gender classification is run. Requires Python 3.12 and the polyvoice models.
 
 > **Known limitation — speaker voices can wobble:** neither gender matching nor diarization is flawless yet. Both make decisions from short, independently processed chunks rather than a continuous speaker stream, so quiet speech, overlapping voices, background music, unusual pitch, or very brief utterances can confuse them. Gender matching may occasionally pick the wrong bank voice for a chunk, and diarization may briefly split one person into multiple anonymous speakers or reassign a voice — which can look like the voice switching sporadically in the middle of a stream. Treat both modes as best-effort enhancements rather than guarantees, and turn them off when you want one consistent voice. Improving speaker-tracking stability and moving to stronger models over time is ongoing work.
 
