@@ -1420,3 +1420,57 @@ _UPDATES_TIP_T = {
 }
 for _lang, _txt in _UPDATES_TIP_T.items():
     UI_STRINGS.setdefault(_lang, {})[_UPDATES_TIP_EN] = _txt
+
+# ---------- terse voice / gender / diarization info cards ----------
+_TIPS_VOICE_DIAR = {
+    "voice": (
+        "Preset clip, or Realtime clone: clones the live speaker (one shared voice with diarization off; "
+        "per tracked speaker, up to 8, with it on).",
+        {
+            "es": "Clip predefinido o Clon en tiempo real: clona al hablante en vivo (una voz compartida con diarización desactivada; una por hablante, hasta 8, con diarización activada).",
+            "fr": "Extrait préréglé, ou Clone en temps réel : clone le locuteur en direct (une voix partagée sans diarisation ; une par locuteur suivi, jusqu'à 8, avec elle).",
+            "de": "Preset-Clip oder Echtzeit-Klon: klont den Sprecher live (eine gemeinsame Stimme ohne Diarisierung; eine pro erkanntem Sprecher, bis zu 8, mit ihr).",
+            "it": "Clip predefinito o Clone in tempo reale: clona il parlante dal vivo (una voce condivisa senza diarizzazione; una per parlante tracciato, fino a 8, con diarizzazione).",
+            "pt": "Clipe predefinido ou Clone em tempo real: clona o falante ao vivo (uma voz compartilhada sem diarização; uma por falante rastreado, até 8, com ela).",
+            "ru": "Пресет-клип или Клон в реальном времени: клонирует живого говорящего (общий голос без диаризации; свой на говорящего, до 8, с ней).",
+            "ja": "プリセットまたはリアルタイムクローン：ライブ話者をクローン（話者分離オフは共有1声、オンは追跡話者ごと最大8声）。",
+            "ko": "프리셋 또는 실시간 복제: 라이브 화자를 복제(화자 분리 꺼짐 시 공유 1음성, 켜짐 시 추적 화자별 최대 8음성).",
+            "zh": "预设片段或实时克隆：克隆实时说话人（说话人分离关闭时共用一个声音；开启时每个追踪说话人一个，最多 8 个）。",
+            "ar": "مقطع جاهز أو استنساخ مباشر: يستنسخ المتحدث الحي (صوت مشترك دون تمييز المتحدثين؛ صوت لكل متحدث متتبَّع، حتى 8، معه).",
+        },
+    ),
+    "gender": (
+        "Per-chunk male/female bank voice (ignored with Realtime clone).",
+        {
+            "es": "Voz masculina/femenina del banco por fragmento (se ignora con Clon en tiempo real).",
+            "fr": "Voix banque homme/femme par segment (ignorée avec Clone en temps réel).",
+            "de": "Männliche/weibliche Bankstimme pro Block (wird beim Echtzeit-Klon ignoriert).",
+            "it": "Voce maschile/femminile dal banco per segmento (ignorata con Clone in tempo reale).",
+            "pt": "Voz masculina/feminina do banco por trecho (ignorada com Clone em tempo real).",
+            "ru": "Мужской/женский голос из банка на фрагмент (игнорируется с Клоном в реальном времени).",
+            "ja": "チャンクごとの男女バンク音声（リアルタイムクローン時は無視）。",
+            "ko": "청크별 남/여 음성 은행(실시간 복제 시 무시).",
+            "zh": "按片段匹配男/女声库（实时克隆时忽略）。",
+            "ar": "صوت ذكري/أنثوي من المكتب لكل مقطع (يُتجاهل مع الاستنساخ المباشر).",
+        },
+    ),
+    "diar": (
+        "Live-tracked speakers (up to 8). With Realtime clone, each gets their own live voice; "
+        "uncertain chunks reuse the last voice.",
+        {
+            "es": "Hablantes seguidos en vivo (hasta 8). Con Clon en tiempo real, cada uno recibe su propia voz en vivo; los fragmentos inciertos reutilizan la última voz.",
+            "fr": "Locuteurs suivis en direct (jusqu'à 8). Avec Clone en temps réel, chacun a sa propre voix en direct ; les segments incertains réutilisent la dernière voix.",
+            "de": "Live verfolgte Sprecher (bis zu 8). Beim Echtzeit-Klon erhält jeder eine eigene Live-Stimme; unsichere Blöcke nutzen die letzte Stimme weiter.",
+            "it": "Parlanti tracciati dal vivo (fino a 8). Con Clone in tempo reale ognuno ha la propria voce dal vivo; i segmenti incerti riusano l'ultima voce.",
+            "pt": "Falantes rastreados ao vivo (até 8). Com Clone em tempo real, cada um recebe sua própria voz ao vivo; trechos incertos reutilizam a última voz.",
+            "ru": "Живые говорящие (до 8). С Клоном в реальном времени у каждого свой живой голос; неуверенные фрагменты используют последний голос.",
+            "ja": "ライブ追跡する話者（最大8）。リアルタイムクローン時は各自のライブ音声。不確実なチャンクは直前の音声を再利用。",
+            "ko": "실시간 추적 화자(최대 8명). 실시간 복제 시 각자 고유 라이브 음성; 불확실한 청크는 마지막 음성 재사용.",
+            "zh": "实时跟踪说话人（最多 8 人）。实时克隆时每人使用各自的实时声音；不确定片段沿用上一个声音。",
+            "ar": "متحدثون متتبَّعون مباشرة (حتى 8). مع الاستنساخ المباشر لكل منهم صوته المباشر؛ المقاطع غير المؤكدة تعيد استخدام آخر صوت.",
+        },
+    ),
+}
+for _key, (_en, _tr) in _TIPS_VOICE_DIAR.items():
+    for _lang, _txt in _tr.items():
+        UI_STRINGS.setdefault(_lang, {})[_en] = _txt
