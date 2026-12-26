@@ -107,6 +107,7 @@ VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
 DEFAULT_VOICE_LABEL = "Default voice (bundled)"
+REALTIME_CLONE_LABEL = "Realtime clone (live speaker)"
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
 VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
 
@@ -173,8 +174,8 @@ def _voice_label_aliases() -> dict:
 
 
 def list_voice_choices():
-    """[(label, ref_path)] — default, assets/voices/*.wav, custom."""
-    out = [(DEFAULT_VOICE_LABEL, None)]
+    """[(label, ref_path)] — default, realtime clone, assets/voices/*.wav, custom."""
+    out = [(DEFAULT_VOICE_LABEL, None), (REALTIME_CLONE_LABEL, "live")]
     try:
         if VOICES_DIR.is_dir():
             for f in sorted(VOICES_DIR.glob("*.wav")):
@@ -221,6 +222,80 @@ def bank_voice_labels(gender=None) -> list:
     if not gender:
         return list(files.keys())
     return [lbl for lbl, f in files.items() if f.stem.lower().startswith(gender)]
+
+
+LIVE_VOICE_MAX_S = 8.0     # freeze the live reference once this much clean speech is gathered
+LIVE_VOICE_MIN_S = 0.6     # shorter than this -> fall back to the configured reference
+
+
+def normalize_voice_ref(audio, target_rms=0.10, peak=0.89):
+    """Level-normalize a float mono reference clip (comparable to the bundled normalized clips)."""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return x
+    x = x - float(np.mean(x))
+    rms = float(np.sqrt(np.mean(x * x)))
+    if rms < 1e-5:
+        return x
+    gain = min(target_rms / rms, peak / max(float(np.max(np.abs(x))), 1e-9))
+    return (x * gain).astype(np.float32)
+
+
+def wav16_b64(audio, sr=16000):
+    """Encode float mono audio as 16-bit PCM WAV bytes, base64 ASCII (Qwen3-TTS speaker_ref_b64)."""
+    x = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sr))
+        w.writeframes((x * 32767.0).astype("<i2").tobytes())
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class LiveVoiceBook:
+    """Per-session 'Realtime clone (live speaker)' voice references.
+
+    Each speaker id (0 when diarization is off) accumulates clean captured speech up to max_s. The
+    reference is level-normalized and encoded to WAV/base64; once max_s is reached it freezes so the
+    timbre stays stable for the rest of the session. Callers fall back to their configured reference
+    when add() returns None (not enough speech yet)."""
+
+    def __init__(self, max_s=LIVE_VOICE_MAX_S, min_s=LIVE_VOICE_MIN_S, sr=16000, on_lock=None):
+        self.max_n = int(max_s * sr)
+        self.min_n = int(min_s * sr)
+        self.sr = int(sr)
+        self.on_lock = on_lock
+        self.profiles = {}          # sid -> {"audio": np.ndarray, "b64": str|None}
+
+    def add(self, sid, audio):
+        """Append speech for speaker `sid`; returns the base64 WAV once at least min_s is available."""
+        prof = self.profiles.get(sid)
+        if prof is None:
+            prof = {"audio": np.zeros(0, dtype=np.float32), "b64": None}
+            self.profiles[sid] = prof
+        if prof["b64"] is None:
+            seg = np.asarray(audio, dtype=np.float32).reshape(-1)
+            room = self.max_n - prof["audio"].size
+            if seg.size and room > 0:
+                add = seg[:room].astype(np.float32, copy=True)
+                prof["audio"] = (np.concatenate([prof["audio"], add]) if prof["audio"].size
+                                 else add.copy())
+                if prof["audio"].size >= self.max_n:
+                    prof["b64"] = wav16_b64(normalize_voice_ref(prof["audio"]), self.sr)
+                    if self.on_lock is not None:
+                        try:
+                            self.on_lock(sid, prof["audio"].size / float(self.sr))
+                        except Exception:
+                            pass
+            if prof["b64"] is None and prof["audio"].size >= self.min_n:
+                return wav16_b64(normalize_voice_ref(prof["audio"]), self.sr)
+            return prof["b64"]
+        return prof["b64"]
+
+    def seconds(self, sid):
+        prof = self.profiles.get(sid)
+        return 0.0 if prof is None else prof["audio"].size / float(self.sr)
 
 
 def diarize_models_ok() -> bool:
@@ -659,7 +734,7 @@ def find_silent_sink():
 
 
 DEFAULTS = {
-    "voice_mode": "default",   # "default" (Qwen3-TTS native voice) | "clone"
+    "voice_mode": "default",   # "default" (bundled ref) | "live" (realtime clone) | "preset" | "custom"
     "ref_path": "",
     "ref_text": "",
     "capture": "",             # loopback device name ("" = system default loopback)
@@ -2024,6 +2099,10 @@ class DubEngine:
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
         d_state = {"tracker": None, "failed": False, "voices": {}}             # session speaker id -> voice label
+        live_clone = (self._base_label == REALTIME_CLONE_LABEL)                # Realtime clone (live speaker)
+        live_book = LiveVoiceBook(
+            on_lock=lambda sid, sec: self.log(
+                f"realtime clone: speaker {sid + 1} live voice locked ({sec:.1f}s captured audio)"))
 
         def _ensure_gender():
             if g_state["clf"] is not None or g_state["failed"]:
@@ -2084,10 +2163,13 @@ class DubEngine:
                     return v
             return pool[len(d_state["voices"]) % len(pool)]
 
-        if self.cfg.get("gender_match") or self.cfg.get("speaker_voices"):
+        if not live_clone and (self.cfg.get("gender_match") or self.cfg.get("speaker_voices")):
             _ensure_gender()
         if self.cfg.get("speaker_voices"):
             _ensure_tracker()
+        if live_clone:
+            self.log("realtime clone: live voice from captured speech"
+                     + (" per speaker (diarization)" if self.cfg.get("speaker_voices") else ""))
         while not self.stop_ev.is_set():
             try:
                 seg = self.chunks_q.get(timeout=0.25)
@@ -2220,12 +2302,49 @@ class DubEngine:
                 if not spoken:
                     continue
                 mt_t = time.time() - t_mt
-            # ---- optional voice choice: speaker diarization (per speaker) / gender matching ----
+            # ---- optional voice choice: speaker diarization (per speaker) / gender matching / realtime clone ----
             use_diar = bool(self.cfg.get("speaker_voices"))
             use_gender = bool(self.cfg.get("gender_match"))
             voice_label = None            # None -> the engine's start-up voice payload
             spk_part = ""
-            if use_diar or use_gender:
+            live_ref = None
+            if live_clone:
+                use_gender = False        # the live clone already follows the actual speaker
+                live_sid = 0
+                seg_for_ref = audio
+                spk_part = " → live voice"
+                try:
+                    if use_diar:
+                        tr = _ensure_tracker()
+                        if tr is not None:
+                            res = tr.assign(audio)
+                            if res is not None and res.get("known"):
+                                live_sid = int(res.get("speaker", 0))
+                                parts = []
+                                for turn in (res.get("turns") or []):
+                                    try:
+                                        if int(turn.get("speaker", -1)) != live_sid:
+                                            continue
+                                        a0 = max(0, int(float(turn["start"]) * 16000))
+                                        a1 = min(audio.size, int(float(turn["end"]) * 16000))
+                                        if a1 > a0:
+                                            parts.append(audio[a0:a1])
+                                    except Exception:
+                                        pass
+                                if parts:
+                                    seg_for_ref = np.concatenate(parts)
+                                spk_part = f" → live spk {live_sid + 1}"
+                except Exception as e:
+                    # a bad chunk in the optional voice assistants must never kill the dubbing worker
+                    live_sid = 0
+                    seg_for_ref = audio
+                    spk_part = ""
+                    self.log(f"realtime clone error (using the fallback voice for this chunk): {_short_err(e)}")
+                if spk_part:
+                    b64 = live_book.add(live_sid, seg_for_ref)
+                    if b64:
+                        live_ref = (b64, "")
+            elif use_diar or use_gender:
                 try:
                     res = None
                     if use_diar:
@@ -2271,7 +2390,10 @@ class DubEngine:
                     voice_label = None
                     spk_part = ""
                     self.log(f"voice mode error (using the default voice for this chunk): {_short_err(e)}")
-            ref_b64, ref_text = self.voice_payload(voice_label)
+            if live_ref is not None:
+                ref_b64, ref_text = live_ref
+            else:
+                ref_b64, ref_text = self.voice_payload(voice_label)
             t2b = time.time()
             body = {"input": spoken, "lang": target_code}
             if ref_b64:
@@ -3203,7 +3325,8 @@ INFO_TIPS = {
            "~8 GB of free graphics-card memory (set in opendub-config.json)."),
     "voice": ("Voice:",
               "Timbre for the dub. Presets and cloned reference clips work with every target language — "
-              "the spoken language follows Target language."),
+              "the spoken language follows Target language. Realtime clone (live speaker) clones the actual "
+              "speaker from live captured speech, per speaker when diarization is on (up to 8 speakers)."),
     "gender": ("Match voice to speaker gender",
                "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
                "speaker; keeps your chosen voice if its gender fits."),
@@ -3788,7 +3911,8 @@ class OpenDubApp(_TkStub):
                 return default
 
         return {
-            "voice_mode": "custom" if self.v_voice.get() == CUSTOM_VOICE_LABEL else "preset",
+            "voice_mode": ("custom" if self.v_voice.get() == CUSTOM_VOICE_LABEL
+                           else "live" if self.v_voice.get() == REALTIME_CLONE_LABEL else "preset"),
             "voice_label": self.v_voice.get(),
             "ref_path": self.v_ref.get().strip(),
             "ref_text": self.v_reftext.get().strip(),
@@ -3893,7 +4017,7 @@ class OpenDubApp(_TkStub):
         v = ttk.LabelFrame(frm, text=_t("Voice"), padding=(10, 6))
         v.pack(fill="x", pady=(4, 2))
         self.voice_choices = list_voice_choices()
-        self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p != "custom"}
+        self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p not in ("custom", "live")}
         labels = [lbl for lbl, _ in self.voice_choices]
         self.v_voice = tk.StringVar()
         self._lbl_info(v, "Voice:", *INFO_TIPS["voice"]).grid(row=0, column=0, sticky="w")
@@ -3903,7 +4027,9 @@ class OpenDubApp(_TkStub):
         sel = self.cfg.get("voice_label") or ""
         sel = _voice_label_aliases().get(sel, sel)
         if sel not in labels:
-            sel = CUSTOM_VOICE_LABEL if self.cfg.get("voice_mode") in ("clone", "custom") else DEFAULT_VOICE_LABEL
+            mode = self.cfg.get("voice_mode")
+            sel = (CUSTOM_VOICE_LABEL if mode in ("clone", "custom")
+                   else REALTIME_CLONE_LABEL if mode == "live" else DEFAULT_VOICE_LABEL)
         self.v_voice.set(sel)
         ttk.Label(v, text=_t(VOICE_HINT), style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
@@ -5031,6 +5157,8 @@ class OpenDubApp(_TkStub):
                     self._ui_log("TTS server not available")
                     return
                 body = {"input": PREVIEW_TEXTS.get(prev_code, PREVIEW_TEXTS["en"]), "lang": prev_code}
+                if label == REALTIME_CLONE_LABEL:
+                    self._ui_log("realtime clone: preview uses the default voice; live cloning starts when dubbing")
                 if label == CUSTOM_VOICE_LABEL:
                     if not ref_p or not os.path.isfile(ref_p):
                         self._ui_log("custom voice: pick a reference clip first")
@@ -5395,7 +5523,7 @@ class OpenDubApp(_TkStub):
             if not cfg["ref_path"] or not os.path.isfile(cfg["ref_path"]):
                 self._dialog("OpenDub", "Custom voice: pick a reference clip file (or choose the default voice).")
                 return
-        elif label != DEFAULT_VOICE_LABEL and label not in self._voice_map:
+        elif label not in (DEFAULT_VOICE_LABEL, REALTIME_CLONE_LABEL) and label not in self._voice_map:
             self._dialog("OpenDub", "Voice choice not found — pick a listed voice or a custom clip.")
             return
         self._save_cfg()

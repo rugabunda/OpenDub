@@ -34,7 +34,7 @@ After the initial runtime and model downloads, speech processing stays on your m
 - **Dubs applications, not just files.** Capture one specific process, system loopback, or your microphone, then listen to the dubbed speech on the output device you pick **in realtime.**
 - **Understands Whisper's 100 languages.** Use **Auto** source language, or choose from 34 explicit language presets in the dropdown.
 - **Speaks 10 target languages.** English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, and Chinese — plus **Auto**, which follows your PC's language when supported and otherwise falls back to English.
-- **Clones voices across languages.** Start from the bundled voice, 20 included reference clips, or your own 3–30 s clip. The reference supplies the timbre; **Target language** determines what language it speaks.
+- **Clones voices across languages.** Start from the bundled voice, 20 included reference clips, your own 3–30 s clip, or **Realtime clone (live speaker)** to clone the actual speaker from live captured audio. The reference supplies the timbre; **Target language** determines what language it speaks.
 - **Adapts to multiple speakers.** Optional CPU voice gender matching and session speaker diarization can choose different preset voices as speakers change.
 - **Keeps the atmosphere.** In App mode, an optional HT-Demucs vocals separator removes original speech and plays the remaining background music/noise bed underneath the dub.
 - **Changes most things live.** Retarget capture, change the dub language, adjust volumes, toggle source-language lock or speaker modes, and turn the background layer on or off without restarting the session.
@@ -198,6 +198,7 @@ Understanding where audio comes from — and where the original goes — prevent
 - **20 preset clips (`assets/voices/`):** ready-to-use references, listed in the dropdown by readable names such as `Female 03` or `Male 06 · Australian`. Drop your own 3–30 s `*.wav` files into that folder to extend the bank.
 - **Level-matched references:** all bundled clips — the default and 20 presets — are normalized to **-18 LUFS-I** with true peak below **-1.5 dBTP** (linear gain, plus a light lookahead limiter only where peaks need headroom). Custom clips are used as supplied.
 - **Custom reference clip:** choose **Custom reference clip…**, browse to a clean 3–30 s recording (file picker accepts WAV, MP3, FLAC, M4A, OGG), and optionally enter its exact transcript. A matching transcript improves cloning fidelity; presets work without one.
+- **Realtime clone (live speaker):** clones whoever is speaking in the captured audio. It builds a per-session reference from live speech (level-normalized, capped at 8 s, then frozen for stability) and sends it to Qwen3-TTS in place of a saved clip. Enable **Different voice per speaker (diarization)** for one live reference per tracked speaker (up to 8 speakers; extra speakers fold into speaker 1); with diarization off, one profile is shared by the capture. The reference grows during the first chunks and falls back to the bundled default reference only until enough speech exists. Live references inherit capture quality (music/noise, mic distance). **Preview voice** plays the default voice because there is no live audio yet, and **Match voice to speaker gender** does not apply while realtime clone is selected.
 - **Preview voice** synthesizes a short sample in the currently selected **Target language**. Every voice can speak every target language: Qwen3-TTS transfers timbre, not the spoken language.
 - **Changing the Voice dropdown or reference clip applies on the next dub** (Stop → Start). Live speaker/gender controls below can override the per-chunk voice during a running session.
 
@@ -314,7 +315,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `capture_mode` / `mic_device` / `mic_bleed_guard` | `"app"` / `""` / `false` | Capture source (`"app"`, `"loopback"`, `"mic"`), selected input device for Microphone mode, and pause mic capture while the dub plays |
 | `threshold` / `silence` / `maxseg` | `0.003` / `2.0` / `9.0` | VAD floor, silence gap (s), and maximum chunk length (s) |
 | `volume` / `background_volume` | `100` / `100` | Dub and background-bed playback volume (0–100) |
-| `voice_label`, `ref_path`, `ref_text` | default voice / empty | Selected voice label, custom reference file, and optional custom transcript |
+| `voice_label`, `ref_path`, `ref_text` | default voice / empty | Selected voice label (including `Realtime clone (live speaker)`), custom reference file, and optional custom transcript |
 | `gender_match` / `speaker_voices` | `false` / `false` | Per-chunk gender voice matching / session speaker voice assignment |
 | `collapse_repeats` | `true` | Whisper repetition-loop guard |
 | `keep_background` / `keep_background_device` | `false` / `"cpu"` | Music/noise bed in App mode; set device to `"cuda"` to opt into GPU separation |

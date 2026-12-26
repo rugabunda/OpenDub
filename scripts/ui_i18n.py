@@ -1376,3 +1376,24 @@ for _lang, _extra in _UI_EXTRA_T.items():
 
 for _lang, _vals in _INFO_T.items():
     UI_STRINGS.setdefault(_lang, {}).update(dict(zip(_INFO_EN, _vals)))
+
+# ---------- realtime clone (live speaker) voice info card ----------
+_VOICE_TIP_LIVE_EN = (
+    "Timbre for the dub. Presets and cloned reference clips work with every target language — "
+    "the spoken language follows Target language. Realtime clone (live speaker) clones the actual "
+    "speaker from live captured speech, per speaker when diarization is on (up to 8 speakers)."
+)
+_VOICE_TIP_LIVE_T = {
+    "es": "Timbre para el doblaje. Los ajustes y clips de referencia clonados funcionan con todos los idiomas de destino — el idioma hablado sigue al idioma de destino. Clon en tiempo real (hablante en vivo) clona al hablante real a partir del audio capturado en vivo, por hablante cuando la diarización está activada (hasta 8 hablantes).",
+    "fr": "Timbre du doublage. Les préréglages et clips de référence clonés fonctionnent avec toutes les langues cibles — la langue parlée suit la langue cible. Clone en temps réel (locuteur en direct) clone le locuteur réel à partir de l'audio capturé en direct, par locuteur quand la diarisation est activée (jusqu'à 8 locuteurs).",
+    "de": "Klangfarbe für den Dub. Voreinstellungen und geklonte Referenzclips funktionieren mit jeder Zielsprache — die gesprochene Sprache folgt der Zielsprache. Echtzeit-Klon (Live-Sprecher) klont den tatsächlichen Sprecher aus live aufgenommenem Audio, pro Sprecher bei aktivierter Diarisierung (bis zu 8 Sprecher).",
+    "it": "Timbro del doppiaggio. Preset e clip di riferimento clonati funzionano con tutte le lingue di destinazione — la lingua parlata segue la lingua di destinazione. Clone in tempo reale (parlante dal vivo) clona il parlante reale dall'audio catturato dal vivo, per parlante con la diarizzazione attiva (fino a 8 parlanti).",
+    "pt": "Timbre da dublagem. Predefinições e clipes de referência clonados funcionam com todos os idiomas de destino — o idioma falado segue o idioma de destino. Clone em tempo real (falante ao vivo) clona o falante real a partir do áudio capturado ao vivo, por falante quando a diarização está ativada (até 8 falantes).",
+    "ru": "Тембр для дубляжа. Пресеты и клонированные референс-клипы работают с любым целевым языком — язык речи задаётся целевым языком. Клон в реальном времени (живой говорящий) клонирует реального говорящего из живого захваченного звука, по каждому говорящему при включённой диаризации (до 8 говорящих).",
+    "ja": "ダブの声質。プリセットやクローン参照クリップは全ターゲット言語で使用可能 — 話す言語はターゲット言語に従います。リアルタイムクローン（ライブ話者）はキャプチャしたライブ音声から実際の話者をクローンします。話者分離オン時は話者ごと（最大 8 人）。",
+    "ko": "더빙 음색. 프리셋과 복제 참조 클립은 모든 대상 언어에서 작동 — 말하는 언어는 대상 언어를 따릅니다. 실시간 복제(라이브 화자)는 캡처된 라이브 오디오에서 실제 화자를 복제하며, 화자 분리 켜짐 시 화자별로 적용됩니다(최대 8명).",
+    "zh": "配音音色。预设和克隆参考片段适用于所有目标语言 — 说的语言由目标语言决定。实时克隆（实时说话人）从实时采集的音频中克隆真实说话人，开启说话人分离时按说话人区分（最多 8 人）。",
+    "ar": "جرس صوت الدبلجة. الإعدادات والمقاطع المرجعية المستنسخة تعمل مع كل لغة هدف — اللغة المنطوقة تتبع لغة الهدف. الاستنساخ المباشر (المتحدث الحي) يستنسخ المتحدث الفعلي من الصوت الملتقط مباشرة، ولكل متحدث عند تفعيل تمييز المتحدثين (حتى 8 متحدثين).",
+}
+for _lang, _txt in _VOICE_TIP_LIVE_T.items():
+    UI_STRINGS.setdefault(_lang, {})[_VOICE_TIP_LIVE_EN] = _txt
