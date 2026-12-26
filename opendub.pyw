@@ -1103,6 +1103,30 @@ def collapse_repeats(text: str):
                 parts = parts[:u]
                 keys = keys[:u]
                 break
+    # repeated consecutive block after an intro (e.g. Whisper loops one sentence containing an
+    # abbreviation/decimal like "Super Mario Bros. 3D." that the sentence splitter breaks into
+    # several parts, so neither the whole-text periodic check nor single-sentence dedupe matches)
+    i = 0
+    while i < len(parts) - 1:
+        found = False
+        max_u = min(12, (len(parts) - i) // 2)
+        for u in range(1, max_u + 1):
+            block = keys[i:i + u]
+            if not any(block):
+                continue
+            end = i + u
+            reps = 1
+            while end + u <= len(parts) and keys[end:end + u] == block:
+                end += u
+                reps += 1
+            if reps >= 2:
+                removed += (reps - 1) * u
+                parts = parts[:i + u] + parts[i + u * reps:]
+                keys = keys[:i + u] + keys[i + u * reps:]
+                found = True
+                break
+        if not found:
+            i += 1
     out = []
     prev = None
     for p in parts:
