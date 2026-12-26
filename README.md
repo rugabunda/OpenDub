@@ -200,6 +200,21 @@ Understanding where audio comes from — and where the original goes — prevent
 - **Level-matched references:** all bundled clips — the bundled voice reference and 20 presets — are normalized to **-18 LUFS-I** with true peak below **-1.5 dBTP** (linear gain, plus a light lookahead limiter only where peaks need headroom). Custom clips are used as supplied.
 - **Custom reference clip:** choose **Custom reference clip…**, browse to a clean 3–30 s recording (file picker accepts WAV, MP3, FLAC, M4A, OGG), and optionally enter its exact transcript. A matching transcript improves cloning fidelity; presets work without one.
 - **Realtime clone cost:** the live profile itself adds little per-chunk work. Gender classification is skipped (saving roughly 5 ms/chunk), reference encoding is cached once the ~8 s profile locks, and `/tts` already receives a similarly sized reference clip for preset voices, so synthesis cost is unchanged. With **Different voice per speaker** on, polyvoice diarization adds about **0.4–0.6 s CPU per 4 s chunk** on the critical path before TTS (measured on a 12-core desktop); with diarization off, a single shared live profile is the lowest-latency mode. Memory for up to 8 live profiles is about **4 MB**.
+- **Realtime clone — diarization off vs on:**
+
+  | | Diarization off | Diarization on |
+  |---|---|---|
+  | Profiles | One shared profile for the capture | One profile per tracked session speaker (max 8; extra IDs fold into speaker 1) |
+  | What feeds it | All captured speech (whoever dominates) | Only that speaker's sliced turns from each chunk |
+  | Voice behavior | Grows until ~8 s, then freezes; early chunks may shift, and multiple speakers can blend/skew toward whoever spoke most | Each speaker's profile grows until ~8 s, then freezes; voice switches when the tracked speaker changes |
+  | Uncertain speaker | n/a | Reuses the previous live voice; does not update any speaker profile |
+  | Overlapping speakers in one chunk | One voice (shared) | One voice (that chunk's speaker); true simultaneous overlap still gets one TTS voice |
+  | Wrong-voice risk | No speaker IDs to misassign, but the shared voice may not match any individual with multiple speakers | Right voice per speaker when tracking is correct; a bad merge/split or first-match ID can lock the wrong voice for the session |
+  | Live toggle | Reverting to off returns to the shared profile (kept separately) | Enabling loads polyvoice lazily on the next chunk and starts speaker profiles from that point; it does not know earlier speakers. Profiles are namespaced by mode |
+  | Cost | No diarization overhead (lowest latency) | Polyvoice adds ~0.4–0.6 s CPU per 4 s chunk before TTS |
+  | Logs | `→ live voice (4.1s)` | `→ live spk N (6.2s)` |
+
+  **Match voice to speaker gender** is ignored/disabled in both modes while Realtime clone is selected.
 - **Preview voice** synthesizes a short sample in the currently selected **Target language**. Every voice can speak every target language: Qwen3-TTS transfers timbre, not the spoken language.
 - **Changing the Voice dropdown or reference clip applies on the next dub** (Stop → Start). Live speaker/gender controls below can override the per-chunk voice during a running session.
 
