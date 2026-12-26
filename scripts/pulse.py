@@ -6,8 +6,8 @@
 #   * capture a monitor source (parec, raw s16le)     -> system loopback / muted app mix
 #   * play raw PCM to a sink (pacat)                  -> English dub / preview
 #
-# Tools are looked up on PATH first; if missing, a user-extracted copy under
-# ~/.local/opt/wslpulse/root (see D:\Tools\wsl\WSL-NOTES.md) is used automatically.
+# Tools are looked up on PATH first; if missing, a user-managed copy under
+# ~/.local/opt/wslpulse/root is used automatically.
 # Override the location with OPENDUB_PULSE_ROOT=<root containing usr/bin/...>.
 from __future__ import annotations
 

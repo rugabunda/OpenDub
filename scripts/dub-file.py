@@ -1,27 +1,33 @@
-# dub-file.py - DEV TOOL (standalone CLI; not used by the OpenDub app; paths below are machine-specific)
-# local Arabic -> English audio-to-audio dubbing (file in -> dubbed wav out)
-# stage 1: faster-whisper (task=translate)                 -> English text
-# stage 2: Qwen3-TTS-1.7B-Base via llama-tts (zero-shot)   -> English speech in cloned voice
+# dub-file.py - DEV TOOL (standalone CLI; not used by the OpenDub app)
+# Local Arabic -> English audio-to-audio dubbing (file in -> dubbed wav out)
+# stage 1: faster-whisper (task=translate)                    -> English text
+# stage 2: Qwen3-TTS-1.7B-Base via llama-tts (zero-shot)      -> English speech in cloned voice
 #
 # usage:
-#   D:\AI\miniconda3\python.exe scripts\dub-file.py INPUT -o OUT.wav \
+#   python scripts/dub-file.py INPUT -o OUT.wav \
 #       --ref REF_VOICE.wav --ref-text "exact transcript of the reference clip" \
 #       [--model large-v3] [--device cpu|cuda] [--ngl 0|99] [--lang en]
 #
-# CPU: --device cpu --ngl 0          (works while strata holds the GPU)
-# GPU: --device cuda --ngl 99        (needs free VRAM; faster-whisper cuda needs cuDNN9 libs)
+# Resolves tools from the app folder (llama-cpp/llama-tts[.exe]) or PATH.
+# Overrides: OPENDUB_LLAMA_TTS=/path/to/llama-tts, FFMPEG=/path/to/ffmpeg
+#
+# CPU: --device cpu --ngl 0          (works without a GPU)
+# GPU: --device cuda --ngl 99        (needs free VRAM; faster-whisper CUDA needs cuDNN 9 libs)
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # ...\Zen-Audio
-LLAMA_BIN = r"D:\AI\Audio\Qwen3-Omni\llama-cpp\llama-tts.exe"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_LLAMA_NAME = "llama-tts.exe" if os.name == "nt" else "llama-tts"
+LLAMA_BIN = (os.environ.get("OPENDUB_LLAMA_TTS") or shutil.which("llama-tts")
+             or os.path.join(ROOT, "llama-cpp", _LLAMA_NAME))
 TTS_MODEL = os.path.join(ROOT, "models", "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf")
 TTS_MMPROJ = os.path.join(ROOT, "models", "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf")
-FFMPEG = r"C:\FFmpeg\bin\ffmpeg.exe"
+FFMPEG = os.environ.get("FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
 
 
 def main() -> None:

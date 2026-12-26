@@ -7,8 +7,9 @@
 #   arr = cap.read()            # float32 mono 16 kHz, whatever is available (maybe empty)
 #   cap.stop()
 #
-# Self-test (spawns a child that plays the Arabic clip, captures, then mutes its session):
-#   python procloop.py
+# Self-test (spawns a child that plays WAV, captures, then mutes its session):
+#   python scripts/procloop.py WAV_FILE
+#   or set OPENDUB_TEST_WAV to the WAV path.
 import ctypes
 import threading
 import time
@@ -250,12 +251,16 @@ class ProcessLoopback:
 
 # ------------------------------------------------------------------ self-test
 def _run_test():
+    import os
     import subprocess
     import sys
     from pycaw.pycaw import AudioUtilities
 
-    wav = r"D:\AI\Audio\Qwen3-Omni\samples\test-ar-16k.wav"
-    code = f"import winsound; winsound.PlaySound(r'{wav}', winsound.SND_FILENAME)"
+    wav = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("OPENDUB_TEST_WAV", "")
+    if not wav or not os.path.isfile(wav):
+        print("Usage: python scripts/procloop.py WAV_FILE   (or set OPENDUB_TEST_WAV)")
+        return
+    code = f"import winsound; winsound.PlaySound({wav!r}, winsound.SND_FILENAME)"
     child = subprocess.Popen([sys.executable, "-c", code])
     print("child pid:", child.pid, flush=True)
     time.sleep(0.6)

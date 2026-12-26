@@ -23,7 +23,6 @@ from pathlib import Path
 
 import sync_installed
 
-DEFAULT_INSTALL = sync_installed.DEFAULT_TARGET
 BUILD_FILE = sync_installed.BUILD_FILE
 
 
@@ -96,8 +95,8 @@ def resolve_source(app_root: Path, configured: str = "") -> Path | None:
 
 
 def resolve_target(app_root: Path, source: Path, configured: str = "") -> Path | None:
-    """Installed plain folder to sync into (None when the app runs from the source repo
-    and no installed copy is known)."""
+    """Installed plain folder to sync into: an explicit/env target, or the running
+    app folder when it is an installed copy rather than the source checkout."""
     app_root = Path(app_root).resolve()
     source = source.resolve()
     raw = str(configured or os.environ.get("OPENDUB_INSTALL_DIR") or "").strip().strip('"')
@@ -110,10 +109,6 @@ def resolve_target(app_root: Path, source: Path, configured: str = "") -> Path |
             return p
     if app_root != source:
         return app_root if (app_root / "opendub.pyw").is_file() else None
-    # running from the git checkout: default installed copy on this machine, if present
-    p = DEFAULT_INSTALL.resolve()
-    if p != source and p.is_dir() and (p / "opendub.pyw").is_file():
-        return p
     return None
 
 
@@ -283,7 +278,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="OpenDub update checker / updater.")
     ap.add_argument("action", nargs="?", choices=("check", "update"), default="check")
     ap.add_argument("--repo", default="", help="source git checkout (default: auto-detect)")
-    ap.add_argument("--target", default="", help="installed folder to sync (default: auto-detect)")
+    ap.add_argument("--target", default="", help="installed folder to sync (default: OPENDUB_INSTALL_DIR or the running install)")
     ap.add_argument("--app-root", default=str(sync_installed.REPO), help="app folder being run")
     ap.add_argument("--json", action="store_true", help="print the result dict as JSON")
     a = ap.parse_args()

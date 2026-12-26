@@ -1,11 +1,16 @@
-# Quality comparison: faster-whisper small vs medium vs large-v3 — same Arabic clip.
-# task=translate -> English. CPU int8 (strata holds GPU). RTF measured per model.
-# Ground truth = faithful translation of samples\ar-text.txt (see bottom).
+# Quality comparison: faster-whisper small vs medium vs large-v3 — same audio clip.
+# task=translate -> English. CPU int8; RTF measured per model.
+# Ground truth = your benchmark reference translation (see bottom).
+#
+# usage: python scripts/test-whisper-quality.py AUDIO_FILE
+import sys
 import time
 import gc
 from faster_whisper import WhisperModel
 
-WAV = r"D:\AI\Audio\Qwen3-Omni\samples\test-ar-16k.wav"
+if len(sys.argv) != 2:
+    sys.exit("Usage: python scripts/test-whisper-quality.py AUDIO_FILE")
+WAV = sys.argv[1]
 MODELS = ["small", "medium", "large-v3"]
 
 for name in MODELS:

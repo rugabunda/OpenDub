@@ -2,6 +2,7 @@
 # (same layout / colors / equalizer phase math as the Tk splash in opendub.pyw)
 from pathlib import Path
 import math
+import os
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -12,8 +13,20 @@ SS = 2  # supersample for crisp text
 BG, BORDER = "#14161c", "#2c3a55"
 TITLE_C, SUB_C, LOAD_C, BAR_C = "#7cc0ff", "#9aa4b8", "#5c6478", "#3b82f6"
 
-FB = r"C:\Windows\Fonts\segoeuib.ttf"
-FR = r"C:\Windows\Fonts\segoeui.ttf"
+def _pick_fonts():
+    candidates = []
+    win_dir = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
+    if win_dir:
+        candidates.append((os.path.join(win_dir, "Fonts", "segoeuib.ttf"),
+                           os.path.join(win_dir, "Fonts", "segoeui.ttf")))
+    candidates.append(("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                       "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
+    for bold, regular in candidates:
+        if Path(bold).is_file() and Path(regular).is_file():
+            return bold, regular
+    raise SystemExit("No usable fonts found (expected Segoe UI on Windows or DejaVu Sans on Linux).")
+
+FB, FR = _pick_fonts()
 f_title = ImageFont.truetype(FB, 44 * SS)
 f_sub = ImageFont.truetype(FR, 16 * SS)
 f_load = ImageFont.truetype(FR, 12 * SS)

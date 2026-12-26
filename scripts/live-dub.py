@@ -6,7 +6,7 @@
 # play:    default output (capture is suppressed while playing to avoid self-loop)
 #
 # usage:
-#   D:\AI\miniconda3\python.exe scripts\live-dub.py --ref REF.wav --ref-text "transcript" ^
+#   python scripts/live-dub.py --ref REF.wav --ref-text "transcript" ^
 #       [--server http://127.0.0.1:8081] [--model large-v3] [--lang ar] [--silence 0.5] ^
 #       [--maxseg 8] [--seconds 60]
 import argparse

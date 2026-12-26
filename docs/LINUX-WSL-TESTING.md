@@ -3,8 +3,8 @@
 Goal: OpenDub runs on Linux (same app, same models, no re-download) and was verified in WSL2
 (Ubuntu-24.04, mirrored networking, WSLg) on an RTX 3080 Ti.
 
-General WSL2 environment notes (sudo, pip, networking, CUDA, Pulse, cleanup ledger) live in
-`D:\Tools\wsl\WSL-NOTES.md`; this file records the OpenDub-specific port and test procedure.
+General WSL2 environment notes (sudo, pip, networking, CUDA, Pulse, cleanup ledger) are
+kept separately from this repository; this file records the OpenDub-specific port and test procedure.
 
 ## What changed for Linux
 
@@ -29,7 +29,7 @@ can run headlessly without Tk.
 
 ## WSL test bed (what had to be provided user-level; no sudo)
 
-All under `~/.local` or `/mnt/d` (see `D:\Tools\wsl\WSL-NOTES.md` for commands):
+All under `~/.local` or the mounted Windows drive (for example `/mnt/d`):
 
 ```bash
 # Python ML stack (GPU): faster-whisper 1.2.1, ctranslate2 4.9.5, av 13.1.0 (pinned),
@@ -38,7 +38,7 @@ python3 -m pip install --user --break-system-packages faster-whisper numpy scipy
     nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-nvrtc-cu12 "av==13.1.0"
 
 # llama.cpp Linux CUDA 13.5 build + matching cudart (extracted on the Windows side to
-# /mnt/d/AI/Audio/Zen-Audio/llama-cpp-linux/{llama-server,libggml-cuda.so,...,cudart/})
+# <app-dir>/llama-cpp-linux/{llama-server,libggml-cuda.so,...,cudart/})
 #   llama-b13705-bin-ubuntu-cuda-13.5-x64.tar.gz          (227.6 MB)
 #   cudart-llama-b13705-bin-ubuntu-cuda-13.5-x64.tar.gz   (444 MB extracted; libcudart/cublas/cublasLt .so.13)
 
@@ -58,13 +58,14 @@ python3 -m pip install --user --break-system-packages faster-whisper numpy scipy
 Environment the app needs in WSL (what `tmp/wsl_opendub_gui.sh` sets):
 
 ```bash
-ROOT=/home/pc/.local/opt/wslpulse/root
+APP_DIR=/path/to/OpenDub
+ROOT=$HOME/.local/opt/wslpulse/root
 export LD_LIBRARY_PATH="$ROOT/usr/lib:$ROOT/usr/lib/x86_64-linux-gnu:$ROOT/usr/lib/x86_64-linux-gnu/pulseaudio"
 export PYTHONPATH="$ROOT/tkmods:$ROOT/usr/lib/python3.12"
 export TCL_LIBRARY="$ROOT/usr/share/tcltk/tcl8.6" TK_LIBRARY="$ROOT/usr/share/tcltk/tk8.6"
-export HF_HOME=/mnt/c/Users/Ty/.cache/huggingface        # reuse the Windows HF cache
-export OPENDUB_CONFIG=/mnt/d/AI/Audio/Zen-Audio/tmp/opendub-config-linux.json
-cd /mnt/d/AI/Audio/Zen-Audio && python3 opendub.pyw
+export HF_HOME=/mnt/c/Users/<you>/.cache/huggingface      # reuse the Windows HF cache
+export OPENDUB_CONFIG="$APP_DIR/tmp/opendub-config-linux.json"
+cd "$APP_DIR" && python3 opendub.pyw
 ```
 
 The app itself auto-detects WSL (`/proc/version`, `/mnt/wslg/PulseServer`), picks the WSL
@@ -75,7 +76,7 @@ interface IP (`hostname -I`) as `TTS_HOST`, binds llama-server to `0.0.0.0`, set
 ## Test A — live stream playing inside WSL (audio source)
 
 ```bash
-FF=/mnt/d/AI/Audio/Zen-Audio/tmp/wsl-ffmpeg/ffmpeg-master-latest-linux64-gpl/bin/ffmpeg
+FF=/path/to/ffmpeg/bin/ffmpeg
 M3U8=$(~/.local/bin/yt-dlp --no-warnings --no-playlist -f 234 -g "https://www.youtube.com/watch?v=oIuWBQeglfs" | tail -1)
 "$FF" -hide_banner -loglevel error -i "$M3U8" -vn -ac 2 -ar 44100 -f s16le -acodec pcm_s16le pipe:1 \
   | pacat --playback --raw --format=s16le --rate=44100 --channels=2 --device=RDPSink &
@@ -191,7 +192,7 @@ cleaned by `atexit`.
    `RDPSink` + `RDPSink.monitor` as a self-contained playback/loopback pair. Audibility on
    Windows speakers via WSLg was not verified.
 9. **`/tmp` under WSL was wiped mid-session** → keep extracted tools/test assets under
-   `~/.local/opt` or `/mnt/d/...`.
+   `~/.local/opt` or the mounted Windows drive.
 10. **Config shared folder**: WSL and Windows both see `opendub-config.json`; use
     `OPENDUB_CONFIG` for Linux test runs so the Windows config isn't overwritten.
 11. **Root window stayed hidden after the splash on Linux**: Windows shows the main window from
@@ -218,7 +219,7 @@ cleaned by `atexit`.
 
 ## Cleanup (later)
 
-- WSL user-level: pip packages (`faster-whisper ctranslate2 av numpy scipy nvidia-* onnxruntime tokenizers protobuf flatbuffers tqdm huggingface_hub yt-dlp`), `~/.local/opt/wslpulse/` (Pulse tools + Tk/Tcl), `~/.local/bin` converter scripts; VHDX grew ~4 GB (shrink per `D:\Tools\tmp\compact-wsl.txt`).
+- WSL user-level: pip packages (`faster-whisper ctranslate2 av numpy scipy nvidia-* onnxruntime tokenizers protobuf flatbuffers tqdm huggingface_hub yt-dlp`), `~/.local/opt/wslpulse/` (Pulse tools + Tk/Tcl), `~/.local/bin` converter scripts; the WSL VHDX grew ~4 GB (use the standard WSL disk-compaction procedure).
 - Windows-side: `tmp/wsl-ffmpeg/`, `tmp/*.sh`, `tmp/wsl_engine_test.py`, `tmp/*.raw`, `tmp/*.wav`, `tmp/opendub-config-linux.json`, `tmp/new_block_capture.txt`.
 
 ## Follow-up 2026-12-25 — fixes after the code review (see `docs/FIX-PLAN-2026-12-25.md`)

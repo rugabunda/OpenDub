@@ -1,12 +1,17 @@
-# Small-stack stage-1 test: faster-whisper (MIT) — Arabic audio -> English text.
-# Compares against the OPOD 30B output (Qwen3-Omni README, test T2).
-# CPU int8 on purpose: strata.exe holds the GPU. For GPU later: device="cuda"
+# Small-stack stage-1 test: faster-whisper (MIT) — speech audio -> English text.
+# Compare against the reference translation in your benchmark notes.
+# CPU int8 by default; switch to device="cuda" / compute_type="float16" for GPU
 # (needs cuDNN 9 + CUDA 12 libs via pip: nvidia-cudnn-cu12 nvidia-cublas-cu12).
-# First run auto-downloads Systran/faster-whisper-small (~460 MB) to HF cache.
+# First run auto-downloads Systran/faster-whisper-small (~460 MB) to the HF cache.
+#
+# usage: python scripts/test-whisper-ar.py AUDIO_FILE
+import sys
 import time
 from faster_whisper import WhisperModel
 
-WAV = r"D:\AI\Audio\Qwen3-Omni\samples\test-ar-16k.wav"
+if len(sys.argv) != 2:
+    sys.exit("Usage: python scripts/test-whisper-ar.py AUDIO_FILE")
+WAV = sys.argv[1]
 
 t0 = time.time()
 model = WhisperModel("small", device="cpu", compute_type="int8")

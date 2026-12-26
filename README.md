@@ -133,7 +133,7 @@ python3 -m venv .venv
 
 Launch the GUI:
 
-- **Windows:** double-click **`OpenDub.vbs`** (silent `pythonw` start, no console flash) or **`OpenDub.cmd`**. Both prefer `.venv\Scripts\pythonw.exe` and otherwise fall back to a Python on the machine/PATH.
+- **Windows:** double-click **`OpenDub.vbs`** (silent `pythonw` start, no console flash) or **`OpenDub.cmd`**. Both resolve, in order: `.venv\Scripts\pythonw.exe`, `OPENDUB_PYTHONW`, standard 64-bit Python installs (3.12/3.13/3.14/3.11 in per-user, `%SystemDrive%`, or Program Files locations), `pyw.exe` / `py.exe -3.12`, then `pythonw.exe` on PATH (ignoring WindowsApps Store stubs). If no usable Python exists, they show install instructions. Get 64-bit Python 3.12 from [python.org](https://www.python.org/downloads/windows/) if needed.
 - **Linux:** run `chmod +x opendub.sh` once, then `./opendub.sh`.
 
 If core Python packages are missing when the app starts, OpenDub offers to create `.venv` and install `requirements.txt` into it (or install into the current interpreter), then asks you to relaunch.
@@ -328,6 +328,8 @@ Useful environment overrides:
 | Variable | Purpose |
 |---|---|
 | `OPENDUB_CONFIG` | Alternate `opendub-config.json` path |
+| `OPENDUB_PYTHONW` | Explicit Python executable for the Windows launchers (tested after `.venv`) |
+| `OPENDUB_LLAMA_DIR` | Additional/preferred folder containing `llama-server` |
 | `OPENDUB_TTS_PORT` / `OPENDUB_MT_PORT` | Override local TTS (default 8081) and translator (default TTS port + 1) ports |
 | `OPENDUB_LLAMA_BUILD` | Force llama.cpp build family (`cuda-13.5`, `cuda-12.4`, `vulkan`, `cpu`) for selection/download parameters |
 | `HF_HOME` | Hugging Face cache directory (WSL auto-detects the Windows user cache when possible) |
@@ -353,16 +355,16 @@ python scripts/sync_installed.py /path/to/installed --dry-run
 python scripts/sync_installed.py /path/to/installed
 ```
 
-If you omit `target`, it uses `OPENDUB_INSTALL_DIR` or the built-in workstation default `D:\AI\Audio\Zen-Audio`. Logs go to `tmp/sync-installed.log` in the source checkout. A successful sync writes **`.opendub-build.json`** into the target with `source_repo`, short commit, branch, tracked-dirty flag, and timestamp so the installed copy can find its source checkout later.
+If you omit `target`, the script uses `OPENDUB_INSTALL_DIR`; if neither is provided it exits with an error. Logs go to `tmp/sync-installed.log` in the source checkout. A successful sync writes **`.opendub-build.json`** into the target with `source_repo`, short commit, branch, tracked-dirty flag, and timestamp so the installed copy can find its source checkout later.
 
-> `Sync-Installed.vbs` on this workstation is a **local, git-ignored** convenience launcher that runs `scripts/sync_installed.py` with no arguments (so it uses the default target). A fresh clone does not include it; use the Python command above with an explicit target on other machines.
+> A local, git-ignored convenience launcher (for example `Sync-Installed.vbs`) can run `scripts/sync_installed.py` with an explicit target. The repo ships no machine-specific paths; pass the target or set `OPENDUB_INSTALL_DIR`.
 
 ### 2. In-app update controls (bottom footer)
 
 The footer shows status, **Check for updates** / **Install update**, **Auto-update**, and an **(i)** card.
 
 - **Source checkout resolution:** `update_repo` in config → `OPENDUB_UPDATE_REPO` → the app's own folder if it is a git checkout → `source_repo` from `.opendub-build.json`.
-- **Target resolution:** `update_target` / `OPENDUB_INSTALL_DIR` (when it points at a valid separate install) → the running folder when the app runs from a plain install (not its source checkout) → the default workstation install if the app is running from source and that folder exists.
+- **Target resolution:** `update_target` / `OPENDUB_INSTALL_DIR` (when it points at a valid separate install) → the running folder when the app runs from a plain install (not its source checkout) → otherwise no target (a source checkout updates itself; set `update_target` or `OPENDUB_INSTALL_DIR` to also sync to a separate install).
 - **What a check does:**
   - dry-runs a file sync to count local source files that differ from the installed copy;
   - if the source checkout has an `origin` remote and an attached branch, runs `git fetch --quiet --no-tags origin <branch>` and counts commits behind and ahead.
@@ -387,6 +389,7 @@ For a packaged end-user release without source checkouts, a GitHub Releases vers
 
 | Symptom | What is happening / what to do |
 |---|---|
+| Windows launcher reports Python not found | Install 64-bit Python 3.12 from [python.org](https://www.python.org/downloads/windows/). The launchers check `.venv`, standard Python 3.12–3.14/3.11 installs, the `py` launcher, and PATH, ignoring WindowsApps Store stubs. |
 | App mode prompts for a silent output device, or refuses to Start | Windows App mode needs an active `CABLE Input` (VB-CABLE) or `Voicemeeter Input` endpoint. Install VB-CABLE **as administrator and reboot**, click **Refresh**, or switch to **System loopback**. |
 | Microphone is missing from the list, or Start says to pick an input | Click **Refresh**; on Windows allow desktop apps to use the microphone in **Settings → Privacy & security → Microphone**. On Linux verify `pactl list sources` works under the same user/PulseAudio server. |
 | Voice echoes, repeats, or cuts out in Microphone mode | Play the dub through headphones or a virtual cable in **Play dub to**. If speakers are unavoidable, enable **Mute mic while dub plays**; OpenDub then pauses mic capture while the dub is speaking. |
@@ -436,8 +439,8 @@ python opendub.pyw --selftest
 These scripts were written as engineering harnesses. Some carry legacy defaults or machine-specific paths — inspect them before running on a new machine:
 
 - `scripts/live-dub.py` — Windows WASAPI live Arabic → English test loop (defaults `silence=0.5`, `maxseg=8`, direct loopback capture rather than App-mode muting).
-- `scripts/dub-file.py` — legacy Arabic → English file dubbing script; hard-codes `LLAMA_BIN` (`D:\AI\Audio\Qwen3-Omni\...`) and `FFMPEG` (`C:\FFmpeg\bin\ffmpeg.exe`) and runs Whisper's `translate` task. Edit those paths before using elsewhere.
-- `scripts/test-whisper-ar.py`, `scripts/test-whisper-quality.py`, `scripts/test-audio-routing.py` — recognition and audio-routing checks.
+- `scripts/dub-file.py` — Arabic → English file dubbing helper; resolves `llama-tts` from `llama-cpp/`, PATH, or `OPENDUB_LLAMA_TTS`, and ffmpeg from PATH or `FFMPEG`, and runs Whisper's `translate` task.
+- `scripts/test-whisper-ar.py AUDIO_FILE`, `scripts/test-whisper-quality.py AUDIO_FILE`, `scripts/test-audio-routing.py` — recognition and audio-routing checks; `scripts/procloop.py WAV_FILE` runs the process-loopback self-test.
 - `scripts/win-clip-recorder.pyw`, `scripts/make_splash_gif.py` — voice reference and splash asset tools.
 
 ## Documentation

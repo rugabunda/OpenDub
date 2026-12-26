@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Sync this OpenDub checkout into the installed copy (default: D:\\AI\\Audio\\Zen-Audio).
+"""Sync this OpenDub checkout into a separate installed copy.
+
+Usage: python scripts/sync_installed.py TARGET [--dry-run]
+TARGET may also be supplied through the OPENDUB_INSTALL_DIR environment variable.
 
 Copies only app files tracked / not-ignored by git; models, llama-cpp runtimes, outputs,
 tmp and opendub-config.json in the installed folder are left untouched. Files whose
-contents already match are skipped. Writes a short log to tmp/sync-installed.log and a
+contents already match are skipped. Writes a short log to tmp/sync-installed.log and an
 .opendub-build.json marker in the target (source repo + commit, used by the updater).
-Intended to be started detached by Sync-Installed.vbs.
 """
 from __future__ import annotations
 
@@ -22,7 +24,6 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_TARGET = Path(r"D:\AI\Audio\Zen-Audio")
 LOG_FILE = REPO / "tmp" / "sync-installed.log"
 BUILD_FILE = ".opendub-build.json"
 SKIP_PARTS = {".git", ".venv", "__pycache__", "tmp", "models", "llama-cpp",
@@ -188,11 +189,14 @@ def sync_tree(repo: Path, target: Path, dry_run: bool = False, write_build: bool
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sync this OpenDub checkout into the installed copy.")
     ap.add_argument("target", nargs="?", default=None,
-                    help=f"install folder (default: {DEFAULT_TARGET}; or env OPENDUB_INSTALL_DIR)")
+                    help="install folder (or set OPENDUB_INSTALL_DIR)")
     ap.add_argument("--dry-run", action="store_true", help="list changes without copying")
     a = ap.parse_args()
 
-    target = Path(a.target or os.environ.get("OPENDUB_INSTALL_DIR") or DEFAULT_TARGET).expanduser().resolve()
+    raw_target = (a.target or os.environ.get("OPENDUB_INSTALL_DIR") or "").strip()
+    if not raw_target:
+        ap.error("install folder is required (pass TARGET or set OPENDUB_INSTALL_DIR)")
+    target = Path(raw_target).expanduser().resolve()
     repo = REPO.resolve()
     lines = [f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] sync -> {target}"]
     res = sync_tree(repo, target, dry_run=a.dry_run)

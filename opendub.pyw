@@ -86,12 +86,15 @@ except Exception as _e:  # missing pip packages -> app still opens and offers to
 ROOT = Path(__file__).resolve().parent
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-# local-first layout (self-contained repo folder); legacy machine paths kept as fallback
+# local-first layout (self-contained app folder); optional OPENDUB_LLAMA_DIR override
 LLAMA_BIN = "llama-server.exe" if IS_WIN else "llama-server"
 if IS_WIN:
-    LLAMA_DIRS = [ROOT / "llama-cpp", Path(r"D:\AI\Audio\Qwen3-Omni\llama-cpp")]
+    LLAMA_DIRS = [ROOT / "llama-cpp"]
 else:
     LLAMA_DIRS = [ROOT / "llama-cpp-linux", ROOT / "llama-cpp"]
+_env_llama_dir = os.environ.get("OPENDUB_LLAMA_DIR", "").strip()
+if _env_llama_dir:
+    LLAMA_DIRS.insert(0, Path(_env_llama_dir).expanduser())
 MODELS_DIR = ROOT / "models"
 ASSETS_DIR = ROOT / "assets"
 TTS_MODEL = MODELS_DIR / "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
