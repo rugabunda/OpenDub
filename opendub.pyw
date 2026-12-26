@@ -4788,6 +4788,7 @@ class OpenDubApp(_TkStub):
         """Realtime clone follows the actual speaker, so gender matching does not apply."""
         try:
             if self.v_voice.get() == REALTIME_CLONE_LABEL:
+                self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
             else:
                 self.chk_gender.state(["!disabled"])
