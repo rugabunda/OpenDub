@@ -9,10 +9,19 @@ Project rules for agents working in this repository. See also `docs/UPDATER.md` 
 - Release notes are **incremental only**: list changes since the previous published tag. Never copy or carry forward older release notes.
 - Run tests before tagging; never rewrite published releases or notes silently.
 
+### Ask-first rule (mandatory)
+
+- **Releases require explicit user confirmation before acting.** Do not jump ahead or start release work in an unconfirmed burst. Before fast-forwarding `main`, creating or pushing a tag, creating/publishing/editing/deleting a GitHub release, creating/uploading/replacing/renaming/deleting release assets, changing `latest.json` or `SHA256SUMS.txt`, or editing published release notes: present the exact plan and wait for the user's clear “go”.
+- The plan must state: version/tag, exact asset filenames + sizes (and total upload size), which assets are manual vs updater-only, release title and notes body summary, manifest contents, and the publish/verification steps. Keep the steps separate — draft/verify first, publish only after confirmation.
+- **Never rename, replace, or delete a published asset or edit published notes without the user's explicit confirmation** (unless they just asked for that exact fix). Report the current state first.
+- Long uploads are silent with `gh`; say how big the upload is and that it will take a few minutes before starting. If interrupted, inspect release/draft state, clean up orphaned `gh` processes, report what exists, and ask before retrying.
+- If a release mistake happens, stop, report exact state, and ask before repairing it.
+
 ## Publishing a GitHub release (mandatory checklist)
 
 Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, and follow it exactly. In particular:
 
+0. **Get explicit confirmation first** (see the ask-first rule above): show the full plan with asset names/sizes, notes title/body, manifest details, and upload/publish steps. Do not tag, push `main`, create/edit releases, or upload/replace/delete assets until the user confirms. Verify locally before touching GitHub; publish only after the user approves.
 1. **The GitHub release title is the headline; the release body must NOT contain an H1 (`# ...`) or repeat the title.** GitHub renders the title above the body, so a leading H1 duplicates the heading.
 2. `docs/RELEASE-NOTES-DRAFT.md` carries **no H1** — its visible body starts with the upgrade callout or summary. Strip the hidden internal `<!-- ... -->` metadata comment, pass the headline with `--title`, and pass the stripped body with `--notes-file`.
 3. Before and after publishing, verify the rendered title/body:

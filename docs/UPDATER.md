@@ -92,6 +92,8 @@ The new portable ZIP should ship `runtime/runtimes/<id>/python/` + `runtime.json
 
 ## Release workflow
 
+**Ask-first gate (mandatory):** releases are public and some actions are destructive. Before fast-forwarding `main`, tagging, creating/publishing/editing/deleting the GitHub release, uploading/replacing/renaming/deleting assets, changing `latest.json`/`SHA256SUMS.txt`, or editing published notes, show the user the exact plan and wait for explicit confirmation. The plan lists the version/tag, every asset name + size (and total upload size), which file is the single manual download, which files are updater-only, the release title and notes, manifest contents, and verification steps. Do the work in verifiable stages: build/verify locally, then publish only after the user's go. Do not run a silent multi-minute upload without warning the user of its size; if interrupted, inspect state, clean up orphaned `gh` processes, report, and ask before retrying. Never rename/delete published assets or edit published notes without confirmation unless the user explicitly asked for that exact fix.
+
 1. Work on `dev`; update `VERSION` before the release; fast-forward `main`; tag `vX.Y.Z` (never move published tags).
    - Release notes are **incremental**: write only changes since the previous published release/tag (e.g. a `0.1.2` release lists only changes after `0.1.1`). Do not copy or carry forward previous release notes; older notes remain on their own release pages.
 2. Full source archive: `git archive --format=zip -o outputs/OpenDub-full.zip vX.Y.Z`.
