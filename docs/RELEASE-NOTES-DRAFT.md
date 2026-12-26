@@ -56,13 +56,13 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 | Growth | Follows each chunk's live audio | Each speaker's profile grows to ~8 s, then freezes |
 | Voice changes | Follows whoever is speaking in each chunk; overlapping speakers blend in that chunk's clone | Voice switches as the tracked speaker changes |
 | Uncertain speaker | n/a | Reuses the previous live voice without updating any profile |
-| Overlap in one chunk | One voice (that chunk's clone, speakers blended) | One voice (that chunk's assigned speaker) |
+| Overlap in one chunk | One voice; overlapping speakers blend in that chunk's clone | One voice; overlapping speakers blend in that chunk's clone too (no source separation) |
 | Wrong-voice risk | No speaker IDs to misassign; the per-chunk clone can blend speakers or shift when the speaker changes | Correct when tracking is right; a bad merge/split or first match can lock the wrong voice for the session |
 | Cost & logs | Lowest latency; `→ live voice (4.1s)` | Polyvoice adds ~0.4–0.6 s CPU per 4 s chunk; `→ live spk 1 (6.2s)` |
 
 - **Speaker cap with diarization on:** up to **8** speakers get live profiles. Extra speakers fold into speaker 1 (`sid 0`) and keep reusing the voices locked earlier in the session rather than creating new ones. Profiles log once when locked.
 - **Live toggle, no restart:** enabling diarization loads polyvoice lazily on the next chunk and starts per-speaker profiles from that point (it has no retroactive speaker history); disabling returns to per-chunk cloning. Profiles are namespaced by mode so voices cannot mix.
-- **Overlapping speakers** in one chunk still receive a single TTS voice; **gender matching is ignored/disabled** while realtime clone is selected.
+- **Overlapping speakers** in one chunk receive a single TTS voice and blend in that chunk's clone in both modes (there is no source separation); **gender matching is ignored/disabled** while realtime clone is selected.
 
 ### 3. Clear voices button
 
