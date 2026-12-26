@@ -63,13 +63,13 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 - **Live toggle, no restart:** enabling diarization loads polyvoice lazily on the next chunk and starts per-speaker profiles from that point (it has no retroactive speaker history); disabling returns to per-chunk cloning. Profiles are namespaced by mode so voices cannot mix.
 - **Overlapping speakers** in one chunk receive a single TTS voice and blend in that chunk's clone in both modes (there is no source separation); **gender matching is ignored/disabled** while realtime clone is selected.
 
-### 3. Clear voices + auto-clear
+### 3. Clear voices + auto-reset
 
-New **Clear voices** button beside **Preview voice**, plus an **Auto-clear voices every** option (seconds spinner, 1–3600 s; default 60; off by default), each with its own **(i)** card:
+New **Clear voices** button beside **Preview voice**, plus an **Auto-reset voices every** option (seconds spinner, 1–3600 s; default 120; off by default) to the right of the diarization checkbox, each with its own **(i)** card:
 
 - Enabled only with Realtime clone; disabled (with an explanatory log) otherwise.
 - **Clear voices** (live, manual): clears all live voice profiles and per-chunk clone state, resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 s to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
-- **Auto-clear voices every** repeats the same reset automatically on the chosen interval while dubbing, so a wrong locked voice cannot persist; toggling or changing the interval saves and applies live. Logs `realtime clone: voices cleared (auto every 60s) — rebuilding live profiles`.
+- **Auto-reset voices every** repeats the same reset automatically on the chosen interval while dubbing, so a wrong locked voice cannot persist; toggling or changing the interval saves and applies live. Logs `realtime clone: voices reset (auto-reset every 120s) — rebuilding live profiles`.
 - Use either when a wrong voice gets locked or speakers change.
 
 ### 4. Whisper repetition guard fix
