@@ -239,3 +239,17 @@ cleaned by `atexit`.
   `mt_ready` set, ES dub line with `→ mt → tts`; back to English in place with delayed `stopping translator
   server (Hy-MT3)…` → `translator server stopped — VRAM freed`, MT down; idle switch saved with no logs.
   Test script updated (`tmp/wsl_live_retarget_test.py`); servers run with the per-install `--api-key`.
+
+## Follow-up 2026-12-26 — Realtime clone, i18n cards, and portable updater in WSL2
+
+Run in Ubuntu-24.04 (WSL2 mirrored) on `dev`. Temporary scripts lived under `tmp/` and were removed; GUI selftest ran with `auto_server:false` and `OPENDUB_TTS_PORT=18081`.
+
+- `py_compile` of `opendub.pyw`, `scripts/updater.py`, `scripts/release_manifest.py`, `scripts/sync_installed.py`, `scripts/ui_i18n.py`: passed (Python 3.12.3).
+- Headless logic: `IS_LINUX`/`IS_WSL` detection (`pa is None`), `DEFAULTS.voice_label = Realtime clone (live speaker)` + first dropdown entry, old `Default voice (bundled)` → Realtime clone alias, `LiveVoiceBook` speech trimming / ~8 s freeze / key isolation / hard-cap freeze, `collapse_repeats` abbreviation-loop regression, full-original + appended notes for Voice/gender/diarization and updates info cards with 10-language translations, `runtime` sync exclusion — all passed.
+- Portable updater on Linux paths (`file://` manifest + Linux runtime archive with `runtime.json`): `release_manifest.split_app_assets_zip` / `build_manifest` preflight, `updater.check`/`update` applying app + assets + runtime into `runtime/runtimes/<id>`, keeping previous runtime, preserving config/models, and up-to-date follow-up check — passed. Not a live GitHub HTTPS fetch.
+- Launcher `opendub.sh` with fake runtimes: active → `previous.txt` → legacy `runtime/python` → `.venv` precedence passed.
+- Pulse system loopback: generated 44.1 kHz stereo tone played to `RDPSink`; `DubEngine._capture_pulse_loopback` logged `capturing: RDP Sink [Monitor] (RDPSink.monitor, 16 kHz mono)` and `chunk 2.7s` (meter max ~0.68); `LiveVoiceBook` built a 2.32 s reference (RMS 0.100, peak 0.171).
+- Pulse App mode: `pacat` sink-input moved to the `OpenDub` null sink; logs `app mode: muted 'pacat' (pid …) → silent sink 'OpenDub'`, `capturing: muted app mix (OpenDub) (OpenDub.monitor, 16 kHz mono)`, `chunk 3.0s`; live reference 2.92 s RMS 0.100; no leftover OpenDub modules/sink-inputs after restore.
+- GUI WSLg selftest: Tk 8.6.14 root OK with the user-level Tk/Tcl env; `opendub.pyw --selftest` exit 0 with dark theme, devices cap=1 out=1 (`RDP Sink [Monitor]` / `RDP Sink`), expected missing-components and update log lines. Visible window not checked (known WSLg msrdc/weston issue).
+- Not covered: real polyvoice diarization (`polyvoice` is not installed in WSL user site), live TTS/MT GPU synthesis (skipped to avoid contending with Windows OpenDub/VRAM), live GitHub HTTPS manifest download.
+- Cleanup: temp scripts/dirs removed on Windows and WSL; no leftover `opendub.pyw`/`llama-server`/`pacat`/`parec` processes or OpenDub Pulse modules.
