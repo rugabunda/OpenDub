@@ -4315,32 +4315,36 @@ class OpenDubApp(_TkStub):
         ttk.Checkbutton(vmf, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
                         command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
         self._info_btn(vmf, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
-        self.chk_auto_reset = ttk.Checkbutton(vmf, text=_t("Auto-reset voices every"), variable=self.v_auto_reset,
+        v_auto_stack = ttk.Frame(vmf)
+        v_auto_stack.pack(side="left", padx=(10, 0))
+        vaf_top = ttk.Frame(v_auto_stack)
+        vaf_top.pack(anchor="w")
+        self.chk_auto_reset = ttk.Checkbutton(vaf_top, text=_t("Auto-reset voices every"), variable=self.v_auto_reset,
                                               command=self._on_auto_reset_change)
-        self.chk_auto_reset.pack(side="left", padx=(10, 0))
-        self.sp_auto_reset = ttk.Spinbox(vmf, from_=1, to=3600, increment=5, textvariable=self.v_auto_reset_s,
+        self.chk_auto_reset.pack(side="left")
+        self.sp_auto_reset = ttk.Spinbox(vaf_top, from_=1, to=3600, increment=5, textvariable=self.v_auto_reset_s,
                                          width=6, command=self._on_auto_reset_change)
         self.sp_auto_reset.pack(side="left", padx=(4, 0))
         self.sp_auto_reset.bind("<FocusOut>", self._on_auto_reset_change)
         self.sp_auto_reset.bind("<Return>", self._on_auto_reset_change)
-        ttk.Label(vmf, text="s", style="Hint.TLabel").pack(side="left", padx=(2, 0))
-        self._info_btn(vmf, *INFO_TIPS["autoreset"]).pack(side="left", padx=(1, 0))
-        vgf = ttk.Frame(v)
-        vgf.grid(row=3, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        self.chk_auto_reset_graceful = ttk.Checkbutton(vgf, text=_t("Graceful reset"), variable=self.v_auto_reset_graceful,
+        ttk.Label(vaf_top, text="s", style="Hint.TLabel").pack(side="left", padx=(2, 0))
+        self._info_btn(vaf_top, *INFO_TIPS["autoreset"]).pack(side="left", padx=(1, 0))
+        vaf_bot = ttk.Frame(v_auto_stack)
+        vaf_bot.pack(anchor="w", pady=(2, 0))
+        self.chk_auto_reset_graceful = ttk.Checkbutton(vaf_bot, text=_t("Graceful reset"), variable=self.v_auto_reset_graceful,
                                                        command=self._on_auto_reset_graceful_change)
         self.chk_auto_reset_graceful.pack(side="left")
-        self._info_btn(vgf, *INFO_TIPS["autoresetgraceful"]).pack(side="left", padx=(1, 0))
+        self._info_btn(vaf_bot, *INFO_TIPS["autoresetgraceful"]).pack(side="left", padx=(1, 0))
         self._sync_voice_choice_ui()
         self._lbl_info(v, "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
                        *INFO_TIPS["customref"], style="Hint.TLabel").grid(
-                           row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+                           row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
-        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
-        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=5, column=2, sticky="e", pady=(2, 2))
+        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
+        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
         self.v_reftext = tk.StringVar(value=self.cfg["ref_text"])
-        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=6, column=0, columnspan=2, sticky="we", padx=(0, 4))
-        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=6, column=2, sticky="w", padx=(4, 0))
+        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4))
+        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=5, column=2, sticky="w", padx=(4, 0))
         v.columnconfigure(1, weight=1)
 
         # audio
