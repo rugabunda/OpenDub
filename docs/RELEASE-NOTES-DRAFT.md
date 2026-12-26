@@ -65,12 +65,13 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 
 ### 3. Clear voices + auto-reset
 
-New **Clear voices** button beside **Preview voice**, plus an **Auto-reset voices every** option (seconds spinner, 1–3600 s; default 120; off by default) to the right of the diarization checkbox, each with its own **(i)** card:
+New **Clear voices** button beside **Preview voice**, plus an **Auto-reset voices every** option (seconds spinner, 1–3600 s; default 120; off by default) to the right of the diarization checkbox and a **Graceful reset** checkbox directly below it (checked by default; enabled when auto-reset is on), each with an **(i)** card:
 
 - Enabled only with Realtime clone; disabled (with an explanatory log) otherwise.
 - **Clear voices** (live, manual): clears all live voice profiles and per-chunk clone state, resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 s to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
 - **Auto-reset voices every** repeats the same reset automatically on the chosen interval while dubbing, so a wrong locked voice cannot persist; toggling or changing the interval saves and applies live. Logs `realtime clone: voices reset (auto-reset every 120s) — rebuilding live profiles`.
-- Use either when a wrong voice gets locked or speakers change.
+- **Graceful reset** (default on): with diarization, an expired auto-reset waits for the tracked speaker to change before resetting, so the current speaker keeps their voice until another speaker starts (`realtime clone: auto-reset pending — waiting for a speaker change` → `voices reset (auto-reset graceful, speaker change)`). Without diarization (no speaker-change detection), it falls back to the timed reset. Manual Clear voices stays immediate.
+- Use these when a wrong voice gets locked or speakers change.
 
 ### 4. Whisper repetition guard fix
 

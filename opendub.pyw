@@ -437,6 +437,20 @@ def live_auto_reset_due(cfg, last_t: float, now: float) -> bool:
     return bool(cfg.get("auto_reset_voices")) and (now - last_t) >= live_auto_reset_seconds(cfg)
 
 
+def live_graceful_reset_trigger(pending: bool, res, last_sid):
+    """Return (trigger, current_sid) for a diarization result. trigger is True when a graceful
+    auto-reset is pending and the known speaker differs from last_sid."""
+    sid = None
+    if res is not None and res.get("known"):
+        try:
+            sid = int(res.get("speaker", 0))
+        except Exception:
+            sid = None
+    if sid is None:
+        return False, last_sid
+    return (bool(pending) and last_sid is not None and sid != last_sid), sid
+
+
 def _acquire_instance_lock():
     """Exclusive non-blocking lock on tmp/opendub.lock. Returns (file_handle, already_running).
     file_handle None with already_running False means the lock mechanism is unavailable (never block startup)."""
@@ -856,6 +870,7 @@ DEFAULTS = {
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
     "auto_reset_voices": False,  # Realtime clone: periodically reset live voice profiles while dubbing
     "auto_reset_seconds": 120,   # auto-reset interval (s), clamped 1-3600
+    "auto_reset_graceful": True, # wait for a tracked speaker change before resetting (with diarization)
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
     "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
@@ -1939,7 +1954,7 @@ class DubEngine:
         """Ask the worker to discard live voice profiles and diarization anchors (Realtime clone)."""
         self._clear_voices_ev.set()
 
-    def set_auto_reset(self, enabled, seconds):
+    def set_auto_reset(self, enabled, seconds, graceful=None):
         """Enable/disable periodic live-voice resets and set the interval (s); applies live."""
         try:
             secs = int(round(live_auto_reset_seconds({"auto_reset_seconds": seconds})))
@@ -1947,6 +1962,8 @@ class DubEngine:
             secs = 120
         self.cfg["auto_reset_voices"] = bool(enabled)
         self.cfg["auto_reset_seconds"] = secs
+        if graceful is not None:
+            self.cfg["auto_reset_graceful"] = bool(graceful)
         return secs
 
     def set_volume(self, percent):
@@ -2249,6 +2266,8 @@ class DubEngine:
 
         live_book = LiveVoiceBook(on_lock=_live_lock_log)
         last_live_ref = None
+        last_live_sid = None
+        auto_reset_pending = False
 
         def _ensure_gender():
             if g_state["clf"] is not None or g_state["failed"]:
@@ -2314,9 +2333,10 @@ class DubEngine:
         if self.cfg.get("speaker_voices"):
             _ensure_tracker()
         def _reset_live_voices(note=""):
-            nonlocal last_live_ref
+            nonlocal last_live_ref, last_live_sid
             live_book.profiles.clear()
             last_live_ref = None
+            last_live_sid = None
             d_state["voices"].clear()
             tr = d_state.get("tracker")
             if tr is not None:
@@ -2339,14 +2359,27 @@ class DubEngine:
             if self._clear_voices_ev.is_set():
                 self._clear_voices_ev.clear()
                 do_clear = True
+                auto_reset_pending = False
                 t_last_clear = time.monotonic()
             if live_clone and self.cfg.get("auto_reset_voices"):
                 auto_secs = live_auto_reset_seconds(self.cfg)
-                if live_auto_reset_due(self.cfg, t_last_clear, time.monotonic()):
+                graceful = bool(self.cfg.get("auto_reset_graceful", True)) and bool(self.cfg.get("speaker_voices"))
+                if auto_reset_pending and not graceful:
                     do_clear = True
                     clear_note = f" (auto-reset every {auto_secs:g}s)"
+                    auto_reset_pending = False
                     t_last_clear = time.monotonic()
+                elif not auto_reset_pending and live_auto_reset_due(self.cfg, t_last_clear, time.monotonic()):
+                    if graceful:
+                        auto_reset_pending = True
+                        t_last_clear = time.monotonic()
+                        self.log("realtime clone: auto-reset pending — waiting for a speaker change")
+                    else:
+                        do_clear = True
+                        clear_note = f" (auto-reset every {auto_secs:g}s)"
+                        t_last_clear = time.monotonic()
             else:
+                auto_reset_pending = False
                 t_last_clear = time.monotonic()      # clock starts when enabled/live
             if do_clear and live_clone:
                 _reset_live_voices(clear_note)
@@ -2498,22 +2531,35 @@ class DubEngine:
                         tr = _ensure_tracker()
                         res = tr.assign(audio) if tr is not None else None
                         if res is not None and res.get("known"):
-                            sid = int(res.get("speaker", 0))
-                            live_key = ("spk", sid)
-                            parts = []
-                            for turn in (res.get("turns") or []):
-                                try:
-                                    if int(turn.get("speaker", -1)) != sid:
-                                        continue
-                                    a0 = max(0, int(float(turn["start"]) * 16000))
-                                    a1 = min(audio.size, int(float(turn["end"]) * 16000))
-                                    if a1 > a0:
-                                        parts.append(audio[a0:a1])
-                                except Exception:
-                                    pass
-                            if parts:
-                                seg_for_ref = np.concatenate(parts)
-                            spk_part = f" → live spk {sid + 1}"
+                            trigger, _sid0 = live_graceful_reset_trigger(
+                                auto_reset_pending, res, last_live_sid)
+                            if trigger:
+                                _reset_live_voices(" (auto-reset graceful, speaker change)")
+                                auto_reset_pending = False
+                                t_last_clear = time.monotonic()
+                                res = tr.assign(audio) if tr is not None else None
+                            if res is not None and res.get("known"):
+                                sid = int(res.get("speaker", 0))
+                                last_live_sid = sid
+                                live_key = ("spk", sid)
+                                parts = []
+                                for turn in (res.get("turns") or []):
+                                    try:
+                                        if int(turn.get("speaker", -1)) != sid:
+                                            continue
+                                        a0 = max(0, int(float(turn["start"]) * 16000))
+                                        a1 = min(audio.size, int(float(turn["end"]) * 16000))
+                                        if a1 > a0:
+                                            parts.append(audio[a0:a1])
+                                    except Exception:
+                                        pass
+                                if parts:
+                                    seg_for_ref = np.concatenate(parts)
+                                spk_part = f" → live spk {sid + 1}"
+                            else:
+                                update_live = False
+                                spk_part = (" → live (last voice)" if last_live_ref is not None
+                                            else " → live voice")
                         else:
                             # uncertain/unavailable diarization: never feed a speaker profile
                             update_live = False
@@ -3533,6 +3579,10 @@ INFO_TIPS = {
                   "Realtime clone only: automatically resets live voice profiles and diarization speaker IDs "
                   "every set number of seconds while dubbing, so the next chunks rebuild voices from fresh "
                   "speech instead of keeping a locked voice. Same effect as Clear voices."),
+    "autoresetgraceful": ("Graceful reset",
+                          "With diarization: when the auto-reset interval expires, waits for the tracked speaker "
+                          "to change before resetting voices, so the current speaker is not cut mid-turn. Without "
+                          "diarization (no speaker-change detection), falls back to the timed reset."),
     "customref": ("Custom reference clip",
                   "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
                   "Used when 'Custom reference clip…' is selected; a matching transcript improves results."),
@@ -4105,6 +4155,7 @@ class OpenDubApp(_TkStub):
         cfg["mic_bleed_guard"] = bool(cfg.get("mic_bleed_guard", False))
         cfg["auto_reset_voices"] = bool(cfg.get("auto_reset_voices", False))
         cfg["auto_reset_seconds"] = int(round(live_auto_reset_seconds(cfg)))
+        cfg["auto_reset_graceful"] = bool(cfg.get("auto_reset_graceful", True))
         return cfg
 
     def _collect_cfg(self):
@@ -4124,6 +4175,7 @@ class OpenDubApp(_TkStub):
             "speaker_voices": bool(self.v_diar.get()),
             "auto_reset_voices": bool(self.v_auto_reset.get()),
             "auto_reset_seconds": self._auto_reset_secs(),
+            "auto_reset_graceful": bool(self.v_auto_reset_graceful.get()),
             "keep_background": bool(self.v_bg.get()),
             "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
             "collapse_repeats": bool(self.v_collapse.get()),
@@ -4253,6 +4305,7 @@ class OpenDubApp(_TkStub):
         self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         self.v_auto_reset = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_voices", False)))
         self.v_auto_reset_s = tk.StringVar(value=str(int(round(live_auto_reset_seconds(self.cfg)))))
+        self.v_auto_reset_graceful = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_graceful", True)))
         vmf = ttk.Frame(v)
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.chk_gender = ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
@@ -4272,16 +4325,22 @@ class OpenDubApp(_TkStub):
         self.sp_auto_reset.bind("<Return>", self._on_auto_reset_change)
         ttk.Label(vmf, text="s", style="Hint.TLabel").pack(side="left", padx=(2, 0))
         self._info_btn(vmf, *INFO_TIPS["autoreset"]).pack(side="left", padx=(1, 0))
+        vgf = ttk.Frame(v)
+        vgf.grid(row=3, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.chk_auto_reset_graceful = ttk.Checkbutton(vgf, text=_t("Graceful reset"), variable=self.v_auto_reset_graceful,
+                                                       command=self._on_auto_reset_graceful_change)
+        self.chk_auto_reset_graceful.pack(side="left")
+        self._info_btn(vgf, *INFO_TIPS["autoresetgraceful"]).pack(side="left", padx=(1, 0))
         self._sync_voice_choice_ui()
         self._lbl_info(v, "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
                        *INFO_TIPS["customref"], style="Hint.TLabel").grid(
-                           row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+                           row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
-        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
-        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
+        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
+        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=5, column=2, sticky="e", pady=(2, 2))
         self.v_reftext = tk.StringVar(value=self.cfg["ref_text"])
-        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4))
-        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=5, column=2, sticky="w", padx=(4, 0))
+        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=6, column=0, columnspan=2, sticky="we", padx=(0, 4))
+        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=6, column=2, sticky="w", padx=(4, 0))
         v.columnconfigure(1, weight=1)
 
         # audio
@@ -4886,11 +4945,14 @@ class OpenDubApp(_TkStub):
                 self.btn_clear_voices.state(["!disabled"])
                 self.chk_auto_reset.state(["!disabled"])
                 self.sp_auto_reset.state(["!disabled"])
+                self.chk_auto_reset_graceful.state(
+                    ["!disabled"] if bool(self.v_auto_reset.get()) else ["disabled"])
             else:
                 self.chk_gender.state(["!disabled"])
                 self.btn_clear_voices.state(["disabled"])
                 self.chk_auto_reset.state(["disabled"])
                 self.sp_auto_reset.state(["disabled"])
+                self.chk_auto_reset_graceful.state(["disabled"])
         except Exception:
             pass
 
@@ -4925,17 +4987,40 @@ class OpenDubApp(_TkStub):
         old_secs = int(round(live_auto_reset_seconds({"auto_reset_seconds": self.cfg.get("auto_reset_seconds", 120)})))
         if enabled == old_enabled and secs == old_secs:
             return
+        graceful = bool(self.v_auto_reset_graceful.get())
         if self.engine is not None:
             try:
-                secs = self.engine.set_auto_reset(enabled, secs)
+                secs = self.engine.set_auto_reset(enabled, secs, graceful=graceful)
             except Exception:
                 pass
         self.cfg["auto_reset_voices"] = enabled
         self.cfg["auto_reset_seconds"] = secs
+        self.cfg["auto_reset_graceful"] = graceful
         self._save_cfg()
         if self.v_voice.get() == REALTIME_CLONE_LABEL:
+            try:
+                self.chk_auto_reset_graceful.state(["!disabled"] if enabled else ["disabled"])
+            except Exception:
+                pass
             self._ui_log(f"auto-reset voices: every {secs} s (while dubbing)" if enabled
                          else "auto-reset voices: off")
+
+    def _on_auto_reset_graceful_change(self, *_):
+        """Graceful auto-reset toggled: save and apply live to a running engine."""
+        graceful = bool(self.v_auto_reset_graceful.get())
+        old = bool(self.cfg.get("auto_reset_graceful", True))
+        if graceful == old:
+            return
+        if self.engine is not None:
+            try:
+                self.engine.cfg["auto_reset_graceful"] = graceful
+            except Exception:
+                pass
+        self.cfg["auto_reset_graceful"] = graceful
+        self._save_cfg()
+        if self.v_voice.get() == REALTIME_CLONE_LABEL:
+            self._ui_log("auto-reset voices: graceful — waits for a speaker change" if graceful
+                         else "auto-reset voices: timed (graceful off)")
 
     def _on_voice_mode_change(self, *_):
         """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""

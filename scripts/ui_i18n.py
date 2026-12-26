@@ -1564,3 +1564,37 @@ _AUTO_RESET_T = {
 for _lang, _txt in _AUTO_RESET_LABEL.items():
     UI_STRINGS.setdefault(_lang, {})["Auto-reset voices every"] = _txt
     UI_STRINGS.setdefault(_lang, {})[_AUTO_RESET_EN] = _AUTO_RESET_T[_lang]
+
+# ---------- Graceful reset option + info card ----------
+_GRACEFUL_RESET_EN = (
+    "With diarization: when the auto-reset interval expires, waits for the tracked speaker "
+    "to change before resetting voices, so the current speaker is not cut mid-turn. Without "
+    "diarization (no speaker-change detection), falls back to the timed reset."
+)
+_GRACEFUL_RESET_LABEL = {
+    "es": "Reinicio suave",
+    "fr": "Réinitialisation progressive",
+    "de": "Sanfter Reset",
+    "it": "Reset graduale",
+    "pt": "Redefinição suave",
+    "ru": "Мягкий сброс",
+    "ja": "段階的リセット",
+    "ko": "완만한 초기화",
+    "zh": "平滑重置",
+    "ar": "إعادة ضبط سلسة",
+}
+_GRACEFUL_RESET_T = {
+    "es": "Con diarización: cuando vence el intervalo de reinicio automático, espera a que cambie el hablante rastreado antes de restablecer las voces, para no cortar al hablante actual a mitad de turno. Sin diarización (no hay detección de cambio de hablante), vuelve al reinicio por tiempo.",
+    "fr": "Avec la diarisation : lorsque l'intervalle de réinitialisation automatique expire, attend un changement de locuteur suivi avant de réinitialiser les voix, pour ne pas couper le locuteur en cours de tour. Sans diarisation (pas de détection de changement), revient à la réinitialisation minutée.",
+    "de": "Mit Diarisierung: wartet nach Ablauf des Auto-Reset-Intervalls auf einen Sprecherwechsel, bevor die Stimmen zurückgesetzt werden, damit der aktuelle Sprecher nicht mitten im Satz wechselt. Ohne Diarisierung (keine Sprecherwechsel-Erkennung) greift der zeitgesteuerte Reset.",
+    "it": "Con diarizzazione: allo scadere dell'intervallo di reset automatico attende un cambio di parlante prima di reimpostare le voci, per non interrompere il parlante attuale. Senza diarizzazione (nessun rilevamento del cambio) torna al reset a tempo.",
+    "pt": "Com diarização: quando o intervalo de redefinição automática expira, espera pela mudança do falante rastreado antes de redefinir as vozes, para não cortar o falante atual. Sem diarização (sem detecção de mudança) volta à redefinição por tempo.",
+    "ru": "С диаризацией: после срабатывания интервала автосброса ждёт смены отслеживаемого говорящего перед сбросом голосов, чтобы не обрывать текущего говорящего. Без диаризации (нет определения смены) используется сброс по таймеру.",
+    "ja": "話者分離オン時：自動リセットの間隔が過ぎた後、追跡話者が切り替わるまで声のリセットを待ち、話し途中で声が変わらないようにします。話者分離オフ時（切り替え検出なし）は時間ベースのリセットになります。",
+    "ko": "화자 분리 켜짐: 자동 초기화 간격이 지나면 추적 화자가 바뀔 때까지 음성 초기화를 기다려 말하는 도중에 음성이 바뀌지 않게 합니다. 화자 분리 꺼짐(전환 감지 없음)에서는 시간 기반 초기화로 동작합니다.",
+    "zh": "开启说话人分离：自动重置间隔到期后，等待被追踪的说话人发生变化再重置声音，避免打断当前说话人。关闭说话人分离（无说话人变化检测）时退回定时重置。",
+    "ar": "مع تمييز المتحدثين: عند انتهاء فترة إعادة الضبط التلقائية ينتظر تغيّر المتحدث المتتبَّع قبل إعادة ضبط الأصوات، حتى لا يُقطع المتحدث الحالي في منتصف حديثه. دون تمييز المتحدثين (لا يوجد كشف لتغيّر المتحدث) يعود إلى إعادة الضبط بالتوقيت.",
+}
+for _lang, _txt in _GRACEFUL_RESET_LABEL.items():
+    UI_STRINGS.setdefault(_lang, {})["Graceful reset"] = _txt
+    UI_STRINGS.setdefault(_lang, {})[_GRACEFUL_RESET_EN] = _GRACEFUL_RESET_T[_lang]
