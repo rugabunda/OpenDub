@@ -133,7 +133,7 @@ python3 -m venv .venv
 
 Launch the GUI:
 
-- **Windows:** double-click **`OpenDub.vbs`** (silent `pythonw` start, no console flash) or **`OpenDub.cmd`**. Both resolve, in order: `.venv\Scripts\pythonw.exe`, `OPENDUB_PYTHONW`, standard 64-bit Python installs (3.12/3.13/3.14/3.11 in per-user, `%SystemDrive%`, or Program Files locations), `pyw.exe` / `py.exe -3.12`, then `pythonw.exe` on PATH (ignoring WindowsApps Store stubs). If no usable Python exists, they show install instructions. Get 64-bit Python 3.12 from [python.org](https://www.python.org/downloads/windows/) if needed.
+- **Windows:** double-click **`OpenDub.vbs`** (silent `pythonw` start, no console flash) or **`OpenDub.cmd`**. Both resolve, in order: bundled `runtime\python\pythonw.exe` (portable builds), `.venv\Scripts\pythonw.exe`, `OPENDUB_PYTHONW`, standard 64-bit Python installs (3.12/3.13/3.14/3.11 in per-user, `%SystemDrive%`, or Program Files locations), `pyw.exe` / `py.exe -3.12`, then `pythonw.exe` on PATH (ignoring WindowsApps Store stubs). If no usable Python exists, they show install instructions. Get 64-bit Python 3.12 from [python.org](https://www.python.org/downloads/windows/) if needed.
 - **Linux:** run `chmod +x opendub.sh` once, then `./opendub.sh`.
 
 If core Python packages are missing when the app starts, OpenDub offers to create `.venv` and install `requirements.txt` into it (or install into the current interpreter), then asks you to relaunch.

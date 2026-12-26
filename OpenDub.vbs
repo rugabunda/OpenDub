@@ -1,6 +1,6 @@
 ' OpenDub.vbs — silent, portable Windows launcher (no console window).
-' Resolution: .venv -> OPENDUB_PYTHONW -> standard Python installs (3.12/3.13/3.14/3.11,
-' per-user, SystemDrive and Program Files) -> pyw.exe/py.exe -3.12 -> pythonw.exe on PATH
+' Resolution: bundled runtime\python -> .venv -> OPENDUB_PYTHONW -> standard Python installs
+' (3.12/3.13/3.14/3.11, per-user, SystemDrive and Program Files) -> pyw.exe/py.exe -3.12 -> pythonw.exe on PATH
 ' (WindowsApps Store stubs skipped). Shows setup instructions if no real Python is found.
 Option Explicit
 Dim sh, fso, dir, script, py, args, envPy, errNum, errDesc
@@ -12,7 +12,9 @@ script = dir & "\opendub.pyw"
 py = ""
 args = ""
 
-If fso.FileExists(dir & "\.venv\Scripts\pythonw.exe") Then
+If fso.FileExists(dir & "\runtime\python\pythonw.exe") Then
+    py = dir & "\runtime\python\pythonw.exe"
+ElseIf fso.FileExists(dir & "\.venv\Scripts\pythonw.exe") Then
     py = dir & "\.venv\Scripts\pythonw.exe"
 End If
 

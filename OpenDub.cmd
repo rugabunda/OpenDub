@@ -7,7 +7,8 @@ set "PYARGS="
 set "SYSDRIVE=%SystemDrive%"
 if "%SYSDRIVE%"=="" set "SYSDRIVE=C:"
 
-if exist "%APPDIR%.venv\Scripts\pythonw.exe" set "PYEXE=%APPDIR%.venv\Scripts\pythonw.exe"
+if exist "%APPDIR%runtime\python\pythonw.exe" set "PYEXE=%APPDIR%runtime\python\pythonw.exe"
+if not defined PYEXE if exist "%APPDIR%.venv\Scripts\pythonw.exe" set "PYEXE=%APPDIR%.venv\Scripts\pythonw.exe"
 if not defined PYEXE if defined OPENDUB_PYTHONW if exist "%OPENDUB_PYTHONW%" call :accept_env "%OPENDUB_PYTHONW%"
 
 if not defined PYEXE call :probe_standard
