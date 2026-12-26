@@ -4,20 +4,16 @@
 
 **Scope:** incremental only — list changes since the previous published release (`v0.1.1`). Do **not** copy or carry forward prior release notes (`v0.1.1`, `v0.1.0`, …); older notes stay on their own release pages.
 
-> ## ⚠ Upgrading from v0.1.1: portable ZIP users must update manually once
+> ## ⚠ Upgrading from v0.1.1 — portable ZIP users must update manually once
 >
-> **If you use the `v0.1.1` Windows portable ZIP:** it predates the release-manifest updater and **cannot auto-update to v0.1.2**. You must update manually **one time**:
-> 1. Download `OpenDub-0.1.2-win64-portable.zip` and `SHA256SUMS.txt` from this release.
-> 2. Extract the new ZIP to a fresh folder.
-> 3. Copy your data from the old folder into the new one: `opendub-config.json`, `models\`, `llama-cpp\` / `llama-cpp-linux\`, `outputs\`, `_clips\`, and any custom files (models and config are never bundled in app updates).
-> 4. Run the new `OpenDub.vbs` or `OpenDub.cmd`. Your settings carry over (the old `Default voice (bundled)` selection migrates to Realtime clone).
+> The `v0.1.1` portable ZIP predates the updater and **cannot auto-update to v0.1.2**.
+> 1. Download `OpenDub-0.1.2-win64-portable.zip` and `SHA256SUMS.txt`, then extract to a new folder.
+> 2. Copy over your data: `opendub-config.json`, `models\`, `llama-cpp\` / `llama-cpp-linux\`, `outputs\`, `_clips\`, and any custom files.
+> 3. Run the new `OpenDub.vbs` or `OpenDub.cmd`.
 >
-> **Source/git installs on v0.1.1** do not need a manual ZIP: they can update via their existing git updater (`Check for updates` / `git pull`).
+> Source/git installs can update normally (`Check for updates` / `git pull`).
 >
-> ### How updates work from v0.1.2 onward
-> - **Auto-update off (default):** startup and every-4-hour checks read the release manifest and show **Update available**. Click **Install update**, then restart OpenDub.
-> - **Auto-update on:** the same checks run at startup and every 4 h and automatically stage/install the update; restart OpenDub to apply it.
-> - **Small future updates:** in-app updates download only `OpenDub-<version>-app.zip`, plus `OpenDub-<version>-assets.zip` only when the assets digest changes; a runtime archive is downloaded only when the runtime ID changes. Models, config, outputs, llama.cpp runtimes, and user files are never touched. The previous runtime is kept for fallback, and full portable ZIPs remain available for manual/offline installs.
+> **From v0.1.2 onward:** with Auto-update off (default), checks show **Update available** → click **Install update** → restart OpenDub. With Auto-update on, updates install at startup and every 4 h; restart to apply. Only changed app/assets/runtime pieces are downloaded (SHA-256 verified); models, config, outputs, and user files are never touched.
 
 ## Realtime clone (live speaker)
 
