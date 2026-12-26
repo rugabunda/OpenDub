@@ -4932,10 +4932,12 @@ class OpenDubApp(_TkStub):
                              " — click 'Setup / Models…' to download them")
             model = self.v_model.get()
             lines = ["✗ " + COMPONENT_NAMES.get(k, k) for k in miss]
+            wi = WHISPER_INFO.get(model, WHISPER_INFO["large-v3"])
+            extra = f" (including Whisper {model}, {wi['dl']})" if "whisper" in miss else ""
             if self._dialog(
                     "OpenDub — first-run setup",
                     "Some components are missing:\n\n" + "\n".join(lines) +
-                    f"\n\nDownload them now? (whisper: {model} {WHISPER_INFO.get(model, WHISPER_INFO['large-v3'])['dl']})",
+                    "\n\nDownload the missing components now?" + extra,
                     yesno=True):
                 self._setup_models(confirm=False)
         except Exception:
