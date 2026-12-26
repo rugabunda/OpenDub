@@ -1,8 +1,9 @@
 # Draft release notes — v0.1.2 (not yet published)
 
-**Status:** working notes accumulated on `dev`; edit/prune before tagging. Latest published release is `v0.1.1`.
-
-**Scope:** incremental only — list changes since the previous published release (`v0.1.1`). Do **not** copy or carry forward prior release notes (`v0.1.1`, `v0.1.0`, …); older notes stay on their own release pages.
+<!-- Internal draft metadata (not part of the published release body):
+Status: working notes accumulated on `dev`; edit/prune before tagging. Latest published release is `v0.1.1`.
+Scope: incremental only — list changes since the previous published release (`v0.1.1`). Do not copy or carry forward prior release notes (`v0.1.1`, `v0.1.0`, …); older notes stay on their own release pages.
+-->
 
 > ## ⚠ Upgrading from v0.1.1 — portable ZIP users must update manually once
 >
