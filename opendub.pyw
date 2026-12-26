@@ -1874,6 +1874,7 @@ class DubEngine:
         self.stop_ev = threading.Event()
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
+        self._clear_voices_ev = threading.Event()
         self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"),
                                          cfg.get("mic_device", ""))
         self._win_out = None          # active PortAudio output stream (aborted on stop)
@@ -1921,6 +1922,10 @@ class DubEngine:
             except Exception:
                 return self.ref_b64, self.ref_text
         return self._b64_cache[label], ""
+
+    def clear_live_voices(self):
+        """Ask the worker to discard live voice profiles and diarization anchors (Realtime clone)."""
+        self._clear_voices_ev.set()
 
     def set_volume(self, percent):
         """Live dub playback volume, 0-100 % (applies to the next audio blocks)."""
@@ -2290,6 +2295,18 @@ class DubEngine:
             self.log("realtime clone: live voice from captured speech"
                      + (" per speaker (diarization)" if self.cfg.get("speaker_voices") else ""))
         while not self.stop_ev.is_set():
+            if self._clear_voices_ev.is_set():
+                self._clear_voices_ev.clear()
+                live_book.profiles.clear()
+                last_live_ref = None
+                d_state["voices"].clear()
+                tr = d_state.get("tracker")
+                if tr is not None:
+                    try:
+                        tr.reset()
+                    except Exception:
+                        pass
+                self.log("realtime clone: voices cleared — rebuilding live profiles")
             try:
                 seg = self.chunks_q.get(timeout=0.25)
                 is_idle = False
@@ -3465,6 +3482,10 @@ INFO_TIPS = {
              "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
              "gender-matched on first detection. With Realtime clone, each speaker gets a live voice; "
              "uncertain chunks reuse the last voice."),
+    "clearvoices": ("Clear voices",
+                    "Realtime clone only: discards the current live voice profiles (and diarization "
+                    "speaker IDs) so the next chunks rebuild voices from fresh speech. Use when a wrong "
+                    "voice gets locked."),
     "customref": ("Custom reference clip",
                   "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
                   "Used when 'Custom reference clip…' is selected; a matching transcript improves results."),
@@ -4159,7 +4180,12 @@ class OpenDubApp(_TkStub):
         self.cb_voice = ttk.Combobox(v, textvariable=self.v_voice, values=labels, state="readonly", width=44)
         self.cb_voice.grid(row=0, column=1, sticky="we", padx=4)
         self.cb_voice.bind("<<ComboboxSelected>>", self._on_voice_choice_change)
-        ttk.Button(v, text=_t("▶ Preview voice"), command=self._preview_voice).grid(row=0, column=2, sticky="e")
+        vbtns = ttk.Frame(v)
+        vbtns.grid(row=0, column=2, sticky="e")
+        ttk.Button(vbtns, text=_t("▶ Preview voice"), command=self._preview_voice).pack(side="left")
+        self.btn_clear_voices = ttk.Button(vbtns, text=_t("Clear voices"), command=self._on_clear_voices)
+        self.btn_clear_voices.pack(side="left", padx=(4, 0))
+        self._info_btn(vbtns, *INFO_TIPS["clearvoices"]).pack(side="left", padx=(1, 0))
         sel = self.cfg.get("voice_label") or ""
         sel = _voice_label_aliases().get(sel, sel)
         if sel not in labels:
@@ -4794,10 +4820,26 @@ class OpenDubApp(_TkStub):
             if self.v_voice.get() == REALTIME_CLONE_LABEL:
                 self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
+                self.btn_clear_voices.state(["!disabled"])
             else:
                 self.chk_gender.state(["!disabled"])
+                self.btn_clear_voices.state(["disabled"])
         except Exception:
             pass
+
+    def _on_clear_voices(self, *_):
+        """Clear live voice profiles + diarization anchors (applies live to a running engine)."""
+        if self.v_voice.get() != REALTIME_CLONE_LABEL:
+            self._ui_log("clear voices: only available with Realtime clone (live speaker)")
+            return
+        if self.engine is None:
+            self._ui_log("clear voices: start dubbing first")
+            return
+        try:
+            self.engine.clear_live_voices()
+            self._ui_log("clear voices: clearing live profiles…")
+        except Exception as e:
+            self._ui_log(f"clear voices error: {_short_err(e)}")
 
     def _on_voice_mode_change(self, *_):
         """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""

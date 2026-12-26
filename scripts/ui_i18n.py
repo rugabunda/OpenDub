@@ -1497,3 +1497,36 @@ _CHANGELOG_T = {
 }
 for _lang, _txt in _CHANGELOG_T.items():
     UI_STRINGS.setdefault(_lang, {})["Changelog"] = _txt
+
+# ---------- Clear voices button + info card ----------
+_CLEAR_VOICES_EN = (
+    "Realtime clone only: discards the current live voice profiles (and diarization speaker IDs) so the "
+    "next chunks rebuild voices from fresh speech. Use when a wrong voice gets locked."
+)
+_CLEAR_VOICES_BTN = {
+    "es": "Borrar voces",
+    "fr": "Effacer les voix",
+    "de": "Stimmen löschen",
+    "it": "Cancella voci",
+    "pt": "Limpar vozes",
+    "ru": "Сбросить голоса",
+    "ja": "音声をクリア",
+    "ko": "음성 지우기",
+    "zh": "清除声音",
+    "ar": "مسح الأصوات",
+}
+_CLEAR_VOICES_T = {
+    "es": "Solo Clon en tiempo real: descarta los perfiles de voz en vivo actuales (y los ID de hablante de la diarización) para que los siguientes fragmentos reconstruyan las voces desde audio nuevo. Úsalo si se fijó una voz incorrecta.",
+    "fr": "Clone en temps réel uniquement : supprime les profils de voix en direct actuels (et les ID de locuteur de la diarisation) pour que les segments suivants reconstruisent les voix à partir d'audio frais. À utiliser si une mauvaise voix s'est verrouillée.",
+    "de": "Nur Echtzeit-Klon: verwirft die aktuellen Live-Stimmprofile (und die Sprecher-IDs der Diarisierung), damit die nächsten Blöcke Stimmen aus neuem Audio aufbauen. Nutzen, wenn eine falsche Stimme festgeschrieben wurde.",
+    "it": "Solo Clone in tempo reale: scarta i profili vocali dal vivo attuali (e gli ID parlante della diarizzazione) così i segmenti successivi ricostruiscono le voci da audio nuovo. Usalo se si è bloccata una voce sbagliata.",
+    "pt": "Somente Clone em tempo real: descarta os perfis de voz ao vivo atuais (e os IDs de falante da diarização) para que os próximos trechos reconstruam as vozes a partir de áudio novo. Use se uma voz errada ficou travada.",
+    "ru": "Только Клон в реальном времени: сбрасывает текущие живые профили голоса (и ID говорящих диаризации), чтобы следующие фрагменты построили голоса заново из нового звука. Используйте, если закрепился неверный голос.",
+    "ja": "リアルタイムクローン専用：現在のライブ音声プロファイル（および話者分離の話者 ID）を破棄し、次のチャンクから新しい音声で声を作り直します。誤った声が固定されたときに使用。",
+    "ko": "실시간 복제 전용: 현재 라이브 음성 프로필(및 화자 분리 화자 ID)을 버리고 다음 청크부터 새 음성으로 다시 만듭니다. 잘못된 음성이 고정됐을 때 사용하세요.",
+    "zh": "仅实时克隆：丢弃当前实时声音档案（及说话人分离的说话人 ID），让后续片段用新语音重建声音。用于错误声音被锁定时。",
+    "ar": "للاستنساخ المباشر فقط: يتخلّص من ملفات الصوت المباشرة الحالية (ومعرّفات المتحدثين من تمييز المتحدثين) لإعادة بناء الأصوات من صوت جديد في المقاطع التالية. استخدمه إذا ثُبّت صوت خاطئ.",
+}
+for _lang, _txt in _CLEAR_VOICES_BTN.items():
+    UI_STRINGS.setdefault(_lang, {})["Clear voices"] = _txt
+    UI_STRINGS.setdefault(_lang, {})[_CLEAR_VOICES_EN] = _CLEAR_VOICES_T[_lang]

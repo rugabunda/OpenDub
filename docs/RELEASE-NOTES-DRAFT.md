@@ -15,6 +15,7 @@
   - **Live toggle (no restart):** turning diarization on loads polyvoice lazily on the next chunk and starts per-speaker profiles from that point (no retroactive speaker history); turning it off returns to the separately kept shared profile. Overlapping speakers in one chunk still receive one TTS voice in either mode; gender matching is ignored/disabled while realtime clone is selected.
 - Gender classification is skipped in this mode (**Match voice to speaker gender** is disabled): the dub follows the speaker's own live timbre, removing bank-voice gender misclassification/wobble.
 - **Preview voice** does not synthesize for realtime clone; it explains there is no clip to preview yet.
+- New **Clear voices** button next to Preview voice (with `(i)` card): clears live voice profiles and resets diarization speaker IDs/anchors live, so the next chunks rebuild voices from fresh speech without restarting.
 - Each chunk log shows the active live reference (`→ live spk 1 (6.2s)`, `→ live voice (4.1s)`), and profiles log once when locked.
 
 ### Cost and efficiency
