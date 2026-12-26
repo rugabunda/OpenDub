@@ -198,6 +198,7 @@ Understanding where the original sound goes prevents most first-run surprises.
 
 - **Default voice (bundled):** clones the bundled reference clip with its known transcript. It is the out-of-the-box voice.
 - **20 preset clips (`assets/voices/`):** ready-to-use references, listed in the dropdown by readable names such as `Female 03` or `Male 06 · Australian`. Drop your own 3–30 s `*.wav` files into that folder to extend the bank.
+- **Level-matched references:** all bundled clips — the default and 20 presets — are normalized to **-18 LUFS-I** with true peak below **-1.5 dBTP** (linear gain, plus a light lookahead limiter only where peaks need headroom). Custom clips are used as supplied.
 - **Custom reference clip:** choose **Custom reference clip…**, browse to a clean 3–30 s recording (file picker accepts WAV, MP3, FLAC, M4A, OGG), and optionally enter its exact transcript. A matching transcript improves cloning fidelity; presets work without one.
 - **Preview voice** synthesizes a short sample in the currently selected **Target language**. Every voice can speak every target language: Qwen3-TTS transfers timbre, not the spoken language.
 - **Changing the Voice dropdown or reference clip applies on the next dub** (Stop → Start). Live speaker/gender controls below can override the per-chunk voice during a running session.
