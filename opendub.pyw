@@ -3455,12 +3455,15 @@ INFO_TIPS = {
            "First bed appears after ~9–15 s. Runs on the CPU by default; GPU mode is optional and needs "
            "~8 GB of free graphics-card memory (set in opendub-config.json)."),
     "voice": ("Voice:",
-              "Preset clip, or Realtime clone: clones the live speaker (one shared voice with diarization off; "
-              "per tracked speaker, up to 8, with it on)."),
+              "Timbre for the dub. Presets and cloned reference clips work with every target language — "
+              "the spoken language follows Target language. Realtime clone clones the live speaker: one "
+              "shared voice with diarization off; per tracked speaker (up to 8) with it on."),
     "gender": ("Match voice to speaker gender",
-               "Per-chunk male/female bank voice (ignored with Realtime clone)."),
+               "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
+               "speaker; keeps your chosen voice if its gender fits. Ignored with Realtime clone."),
     "diar": ("Different voice per speaker (diarization)",
-             "Live-tracked speakers (up to 8). With Realtime clone, each gets their own live voice; "
+             "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
+             "gender-matched on first detection. With Realtime clone, each speaker gets a live voice; "
              "uncertain chunks reuse the last voice."),
     "customref": ("Custom reference clip",
                   "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
