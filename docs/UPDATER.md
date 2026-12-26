@@ -93,6 +93,7 @@ The new portable ZIP should ship `runtime/runtimes/<id>/python/` + `runtime.json
 ## Release workflow
 
 1. Work on `dev`; update `VERSION` before the release; fast-forward `main`; tag `vX.Y.Z` (never move published tags).
+   - Release notes are **incremental**: write only changes since the previous published release/tag (e.g. a `0.1.2` release lists only changes after `0.1.1`). Do not copy or carry forward previous release notes; older notes remain on their own release pages.
 2. Full source archive: `git archive --format=zip -o outputs/OpenDub-full.zip vX.Y.Z`.
 3. Split into app + assets archives: `python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip --app-out outputs/OpenDub-X.Y.Z-app.zip --assets-out outputs/OpenDub-X.Y.Z-assets.zip`.
 4. Runtime archive: zip the runtime folder with top-level `runtime.json` and `python/` (e.g. `runtime/runtimes/<runtime-id>/runtime.json` + `python/`). `runtime.json` must contain `id`, `python`, and `requirements_sha256` = sha256 of `requirements.txt`. Runtime IDs are immutable; build a new ID when Python/wheels/requirements change.
