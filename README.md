@@ -462,7 +462,7 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
     --out outputs/latest.json
   ```
 
-  `runtime.json` inside the runtime archive must be `{"id": "<runtime-id>", "python": "3.12.16", "requirements_sha256": "<sha256 of requirements.txt>"}`. See [Update, release, and portable runtime architecture](docs/UPDATER.md) for the full schema, layout, rollback, and security notes.
+  `runtime.json` inside the runtime archive must be `{"id": "<runtime-id>", "python": "3.12.16", "requirements_sha256": "<sha256 of requirements.txt>"}`. Release notes are incremental only; for publishing, follow the mandatory title-vs-body rule and verification checklist in [Update, release, and portable runtime architecture](docs/UPDATER.md) — never include an H1 repeating the release title in the release body. See that document for the full schema, layout, rollback, and security notes.
 
 Command-line equivalents:
 

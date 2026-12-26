@@ -99,7 +99,15 @@ The new portable ZIP should ship `runtime/runtimes/<id>/python/` + `runtime.json
 4. Runtime archive: zip the runtime folder with top-level `runtime.json` and `python/` (e.g. `runtime/runtimes/<runtime-id>/runtime.json` + `python/`). `runtime.json` must contain `id`, `python`, and `requirements_sha256` = sha256 of `requirements.txt`. Runtime IDs are immutable; build a new ID when Python/wheels/requirements change.
 5. Build manifest (preflight-validates paths, symlinks, `VERSION`, reserved paths, requirements hashes, assets digest, runtime id/executable):
    `python scripts/release_manifest.py --tag vX.Y.Z --app-archive ... --assets-archive ... --runtime-archive ... --runtime-id ... --runtime-python ... --out outputs/latest.json`
-6. Attach to the GitHub Release: `latest.json`, app archive, assets archive, runtime archive, full manual portable ZIP, `SHA256SUMS.txt`. The release must be non-prerelease so `/releases/latest/download/latest.json` resolves.
+6. Attach to the GitHub Release the updater manifest and payloads (`latest.json`, `OpenDub-<version>-app.zip`, optional assets/runtime archives when the manifest references them), plus the full manual portable ZIP and `SHA256SUMS.txt`. The release must be non-prerelease so `/releases/latest/download/latest.json` resolves. Do not upload duplicate payloads the manifest does not reference (e.g. a runtime archive when the manifest omits `runtime`); the full portable ZIP already contains the runtime.
+7. **Title vs body (mandatory — never duplicate the heading):**
+   - The GitHub release **title** (`--title "OpenDub vX.Y.Z - ..."`) is the headline.
+   - The release **body must not contain an H1 (`# ...`) or repeat the title** — GitHub renders the title above the body, so a leading H1 duplicates it.
+   - `docs/RELEASE-NOTES-DRAFT.md` has **no H1**: its visible body starts with the upgrade callout or summary; strip the hidden internal `<!-- ... -->` metadata comment before publishing and pass the body with `--notes-file`.
+   - Before/after publishing, verify the rendered fields:
+     `gh release view vX.Y.Z --repo rugabunda/OpenDub --json name,body --jq '.name, (.body | split("\n")[0])'`
+     The first body line must **not** start with `# `. If it does, edit the release body immediately (`gh release edit vX.Y.Z --notes-file ...`) and fix the draft/workflow note that allowed it.
+   - Verify the release is published (not a draft), marked latest (non-prerelease), all referenced assets are `uploaded`, and `/releases/latest/download/latest.json` matches the local `outputs/latest.json` hash before declaring the release done.
 
 ## Bootstrap and rollback
 

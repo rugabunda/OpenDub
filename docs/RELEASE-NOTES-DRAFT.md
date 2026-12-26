@@ -1,7 +1,7 @@
 <!-- Internal draft metadata (not part of the published release body):
 Status: finalized for release v0.1.2 (2026-12-26); published release notes are the visible body below.
 Scope: incremental only — changes since v0.1.1. For the next release, start a fresh draft listing only changes after v0.1.2; older notes stay on their own release pages.
-Publishing: set the release title separately; the body starts with the upgrade callout below (no H1). Omit this comment.
+Publishing (mandatory): the GitHub release TITLE is set separately with --title. The release BODY must NOT contain an H1 / repeat the title — GitHub renders the title above the body, so an H1 duplicates the heading. This file has no H1: its visible body starts with the upgrade callout/summary below. Omit this comment when publishing. After publishing/editing, verify the first body line is not "# ..." (see docs/UPDATER.md Release workflow).
 -->
 
 > ## ⚠ Upgrading from v0.1.1 — portable ZIP users must update manually once
