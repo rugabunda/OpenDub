@@ -27,13 +27,13 @@ Publishing: use this H1, the upgrade callout, and everything below as the releas
 
 Models are not included. Core models and llama.cpp need roughly 6–8 GB; Hy-MT3 adds ~1.9 GB on first non-English use.
 
-## What's new since v0.1.1
+## What's new in v0.1.2
 
 ### 1. Realtime clone (live speaker) is the new default voice
 
 Clones the actual speaker from live captured speech instead of a saved reference clip.
 
-- **Live reference:** builds a per-session reference from speech-active audio only — VAD silence and pauses are trimmed, whole utterances are joined with short fades (8 ms) and 60 ms gaps, and the level is normalized. The profile grows to about **8 s**, then freezes for stable timbre (10 s speech hard cap). Until usable live speech is captured, chunks fall back to the bundled reference; very short chunks reuse the previous live reference.
+- **Live reference:** builds per-session voice-cloned profiles from live streamed voices — pauses and silence are trimmed (VAD), whole utterances are joined with short fades (8 ms) and 60 ms gaps, and the level is normalized. The profile grows to about **8 s**, then freezes for stable timbre (10 s speech hard cap). Until usable live speech is captured, chunks fall back to the bundled reference; very short chunks reuse the previous live reference.
 - **Previous voice renamed:** the old bundled voice is now **Bundled voice (reference clip)** and remains selectable. Configs that saved `Default voice (bundled)` migrate to Realtime clone on first load.
 - **Preview voice** does not synthesize for realtime clone; it explains there is no clip to preview yet.
 - **Gender matching is skipped and disabled** while Realtime clone is selected (the checkbox is shown unchecked): the dub follows the speaker's own live timbre, avoiding bank-voice gender misclassification and wobble.
