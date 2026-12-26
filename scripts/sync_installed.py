@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 LOG_FILE = REPO / "tmp" / "sync-installed.log"
 BUILD_FILE = ".opendub-build.json"
 SKIP_PARTS = {".git", ".venv", "__pycache__", "tmp", "models", "llama-cpp",
-              "llama-cpp-linux", "outputs", "_clips"}
+              "llama-cpp-linux", "outputs", "_clips", "runtime"}
 FALLBACK_ROOTS = ["opendub.pyw", "OpenDub.vbs", "OpenDub.cmd", "opendub.sh",
                   "requirements.txt", "README.md", ".gitignore", "assets", "docs", "scripts"]
 

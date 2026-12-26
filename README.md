@@ -323,7 +323,8 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `ui_lang` / `dark` | `"auto"` / `true` | UI code (`"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"`, `"ar"`, or `"auto"`) and dark theme |
 | `auto_server` | `true` | Auto-start and watch the local TTS server |
 | `auto_update` | `false` | Automatically install updates found by the periodic checker |
-| `update_repo` / `update_target` | `""` / `""` | Optional explicit source git checkout and installed folder for update/sync operations |
+| `update_repo` / `update_target` | `""` / `""` | Optional explicit source git checkout and installed folder for git/sync updates |
+| `update_manifest_url` | `""` | Portable-install release manifest URL override (default: GitHub `latest.json`; non-portable installs use git updates instead) |
 
 Useful environment overrides:
 
@@ -337,6 +338,7 @@ Useful environment overrides:
 | `HF_HOME` | Hugging Face cache directory (WSL auto-detects the Windows user cache when possible) |
 | `OPENDUB_INSTALL_DIR` | Default target folder for `scripts/sync_installed.py` and update target resolution |
 | `OPENDUB_UPDATE_REPO` | Alternate source git checkout for update checks |
+| `OPENDUB_UPDATE_MANIFEST` | Alternate portable release manifest URL (`latest.json`) |
 | `OPENDUB_PULSE_ROOT` | Linux root containing user-extracted `usr/bin/pactl`, `pacat`, `parec` and libraries |
 
 ## Updating and syncing an installed copy
@@ -363,29 +365,82 @@ If you omit `target`, the script uses `OPENDUB_INSTALL_DIR`; if neither is provi
 
 ### 2. In-app update controls (bottom footer)
 
-The footer shows status, **Check for updates** / **Install update**, **Auto-update**, and an **(i)** card.
+The footer shows status, **Check for updates** / **Install update**, **Auto-update**, and an **(i)** card. The updater chooses one of two paths automatically.
+
+**Automatic checks:** ~3 s after launch and every 4 hours. With **Auto-update off** (default) they only check; with **Auto-update on** they run the install path automatically. Turning Auto-update on also triggers an immediate update pass. **Restart required:** Python code is loaded at process start; after updating, restart OpenDub to run it.
+
+#### Path A — source git checkout / synced install
+
+Used when a git source checkout is found.
 
 - **Source checkout resolution:** `update_repo` in config → `OPENDUB_UPDATE_REPO` → the app's own folder if it is a git checkout → `source_repo` from `.opendub-build.json`.
 - **Target resolution:** `update_target` / `OPENDUB_INSTALL_DIR` (when it points at a valid separate install) → the running folder when the app runs from a plain install (not its source checkout) → otherwise no target (a source checkout updates itself; set `update_target` or `OPENDUB_INSTALL_DIR` to also sync to a separate install).
-- **What a check does:**
-  - dry-runs a file sync to count local source files that differ from the installed copy;
-  - if the source checkout has an `origin` remote and an attached branch, runs `git fetch --quiet --no-tags origin <branch>` and counts commits behind and ahead.
-  - Without an `origin` remote, it checks local file differences only. A checkout with no remote can be linked with `git remote add origin <url>`.
+- **What a check does:** dry-runs a file sync to count local source files that differ from the installed copy; if the source checkout has an `origin` remote and an attached branch, runs `git fetch --quiet --no-tags origin <branch>` and counts commits behind/ahead. Without an `origin` remote it checks local file differences only.
+- **What Install does:** if behind on `origin/<branch>`, runs `git pull --ff-only --no-edit` **only if tracked source files are clean and HEAD is not detached**; then syncs changed app files into the target folder (if resolved), leaving models, runtimes, and config untouched. Source updates are incremental git deltas, so they are smaller/faster than the portable archive path.
+- Any local edits to tracked app files in the installed target can be overwritten by a sync — make code changes in the source checkout instead.
+
+#### Path B — portable installs (Windows portable ZIP and future portable builds)
+
+Used when no git source checkout is found and the folder has a `runtime/` folder. Portable installs check the published release manifest (`latest.json`) instead of git.
+
+- **Manifest URL resolution:** `update_manifest_url` config → `OPENDUB_UPDATE_MANIFEST` → `https://github.com/rugabunda/OpenDub/releases/latest/download/latest.json`.
+- **Manifest (`schema: 1`, `channel: "stable"`):** non-stable manifests are rejected. Example:
+
+  ```json
+  {
+    "schema": 1,
+    "channel": "stable",
+    "published_at": "2026-12-26T00:00:00Z",
+    "app": {
+      "version": "0.2.0",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-app.zip",
+      "sha256": "<64 hex>",
+      "size": 123456,
+      "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.2.0"
+    },
+    "runtime": {
+      "id": "cpython-3.12.16-win64",
+      "python": "3.12.16",
+      "platform": "win64",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-runtime-cpython-3.12.16-win64.zip",
+      "sha256": "<64 hex>",
+      "size": 209484071
+    }
+  }
+  ```
+
+- **What a check does:** reads `VERSION`, fetches and validates the manifest, compares app versions, and compares the manifest runtime `id` with the active runtime (`runtime/active.txt`) when the `platform` matches (`win64`). It reports app updates and runtime updates separately.
 - **What Install does:**
-  - if behind on `origin/<branch>`, runs `git pull --ff-only --no-edit` **only if tracked source files are clean and HEAD is not detached**;
-  - then syncs changed app files into the target folder (if a target is resolved), leaving models, runtimes, and config untouched.
-- **Automatic checks:** ~3 s after launch and every 4 hours. With **Auto-update off** (default) they only check; with **Auto-update on** they run the install path automatically. Turning Auto-update on also triggers an immediate update pass.
-- **Restart required:** Python code is loaded at process start. After syncing or pulling new code, **restart OpenDub** to run it. Any local edits you made directly to tracked app files in the installed target can be overwritten by a sync — make code changes in the source checkout instead.
+  - downloads archives to `tmp/updates/` via resumable `.part` files, verifies **SHA-256 and size**, and only then writes anything;
+  - stages the app archive, rejects unsafe paths (zip-slip/symlinks) and reserved paths (`runtime/`, `models/`, `llama-cpp*`, `outputs/`, `_clips/`, `tmp/`, `.git`, `.venv`, config, sync marker), then atomically copies changed app files with `VERSION` last;
+  - installs a changed runtime into **`runtime/runtimes/<runtime-id>/python/`** (never over the running runtime), writes `runtime/active.txt`, keeps the old runtime as `runtime/previous.txt` for fallback, and prunes older runtime directories;
+  - never modifies models, llama.cpp runtimes, `opendub-config.json`, outputs, or user files. App updates are additive (files removed from newer releases stay harmlessly until manually cleaned).
+- **Launcher resolution:** `runtime/active.txt` → `runtime/previous.txt` → legacy `runtime/python/` → `.venv` → environment/system Python. A new runtime is used on the next launch through the normal launcher.
+- **First migration:** `v0.1.1` portable ZIP predates the manifest updater and cannot read it — one manual replacement with a new portable ZIP is required. From that build onward, updates are in-app (a full manual ZIP stays available for offline installs).
+- **Release assets:** publish `OpenDub-<version>-app.zip` (`git archive --format=zip -o ... <tag>`, files at archive root), `OpenDub-runtime-<runtime-id>.zip` (top-level `python/` folder), `latest.json`, plus the full portable ZIP and `SHA256SUMS.txt`. Build the manifest with:
+
+  ```bash
+  python scripts/release_manifest.py --tag v0.2.0 \
+    --app-archive outputs/OpenDub-0.2.0-app.zip \
+    --runtime-archive outputs/OpenDub-runtime-cpython-3.12.16-win64.zip \
+    --runtime-id cpython-3.12.16-win64 --runtime-python 3.12.16 \
+    --out outputs/latest.json
+  ```
+
+  See [Update, release, and portable runtime architecture](docs/UPDATER.md) for the full schema, layout, rollback, and security notes.
 
 Command-line equivalents:
 
 ```bash
+# git source / installed copy
 python scripts/updater.py check  --repo /path/to/source --target /path/to/installed
 python scripts/updater.py update --repo /path/to/source --target /path/to/installed
 python scripts/updater.py check --json
-```
 
-For a packaged end-user release without source checkouts, a GitHub Releases version manifest plus release archive would be a better fit than git pull; the current updater intentionally targets checkout-based deployments.
+# portable install (manifest URL optional; defaults to GitHub latest.json)
+python scripts/updater.py check  --app-root /path/to/portable --manifest /path/to/latest.json --json
+python scripts/updater.py update --app-root /path/to/portable
+```
 
 ## Troubleshooting
 
@@ -421,8 +476,9 @@ python opendub.pyw --selftest
 | Path | Role |
 |---|---|
 | `opendub.pyw` | The application: frameless Tk GUI, config, download manager, local `llama-server` supervision, VAD, Whisper/MT/TTS worker, audio routing, playback, background bed, info cards, updater UI |
-| `OpenDub.vbs` / `OpenDub.cmd` | Windows launchers preferring `.venv` (silent `pythonw` start) |
-| `opendub.sh` | Linux launcher preferring `.venv/bin/python3` |
+| `OpenDub.vbs` / `OpenDub.cmd` | Windows launchers: active versioned runtime (`runtime/active.txt` → `runtime/runtimes/<id>/python`), previous runtime, legacy `runtime/python`, `.venv`, then system Python (silent `pythonw` start) |
+| `opendub.sh` | Linux launcher with the same runtime-pointer → `.venv` → `python3` order |
+| `VERSION` | Authoritative app version (matches the release tag without `v`) |
 | `requirements.txt` | Cross-platform Python dependencies with OS and Python-version markers |
 | `scripts/procloop.py` | Windows per-process WASAPI loopback via COM (`ProcessLoopback`, 16 kHz mono float) |
 | `scripts/pulse.py` | Linux PulseAudio/PipeWire backend via `pactl` JSON (sinks, sources, sink inputs), `pacat`, `parec` (including `module-null-sink` routing) |
@@ -430,8 +486,9 @@ python opendub.pyw --selftest
 | `scripts/speaker_diarize.py` | Session speaker tracker built on polyvoice embeddings/clustering |
 | `scripts/background_sep.py` | HT-Demucs vocals ONNX wrapper and streaming overlap-add `BedStreamer` |
 | `scripts/ui_i18n.py` | `UI_LANGS` (11 languages), localized string tables, target-language labels, `_t()` / `set_ui_lang()` |
-| `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer |
-| `scripts/updater.py` | Local diff + `origin` fetch checker and clean fast-forward updater |
+| `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
+| `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified app/runtime archives, versioned runtime install) |
+| `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the app and runtime archives |
 | `assets/` | Bundled default reference clip and transcript, 20 preset voice clips (`voices/`), splash GIF, demo video (`opendub-demo.mp4`) |
 | `models/`, `llama-cpp/`, `llama-cpp-linux/` | Downloaded model weights and runtimes (git-ignored; Whisper weights live in the Hugging Face cache) |
 | `tmp/`, `outputs/`, `_clips/` | Local temp/runtime locks and key, outputs, and recording scratch space (git-ignored) |
@@ -450,7 +507,7 @@ These scripts were written as engineering harnesses. Some carry legacy defaults 
 - [Linux & WSL2 testing record](docs/LINUX-WSL-TESTING.md) — Linux audio design, reproducible WSL2 setup, pitfalls, and remaining native-Linux verification gaps.
 - [Code-review fix plan](docs/FIX-PLAN-2026-12-25.md) — review findings, applied fixes, and verification evidence.
 - [Future work & feature research](docs/FUTURE-WORK-2026-12-25.md) — source-language re-detection research and implementation/measurement notes for gender matching, diarization, and background separation (source re-detection is now implemented).
-- [Auto-update & portable runtime architecture (DRAFT)](docs/UPDATER-DESIGN-DRAFT.md) — non-final design notes and open decisions for release manifests, portable runtime updates, channels, rollback, and migration; not implemented yet.
+- [Update, release, and portable runtime architecture](docs/UPDATER.md) — implemented manifest schema, versioned runtime layout, launcher fallback, release workflow, security/rollback notes, and migration from `v0.1.1` portable ZIPs.
 - [Historical state record (2026-12-24)](docs/STATE-2026-12-24.md) — pre-rename Zen-Audio engineering log. Useful for benchmark provenance, but old defaults and names in it are historical; use this README for current behavior.
 
 ## License and credits

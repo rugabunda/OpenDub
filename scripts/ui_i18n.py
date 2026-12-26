@@ -1397,3 +1397,26 @@ _VOICE_TIP_LIVE_T = {
 }
 for _lang, _txt in _VOICE_TIP_LIVE_T.items():
     UI_STRINGS.setdefault(_lang, {})[_VOICE_TIP_LIVE_EN] = _txt
+
+# ---------- updates info card (git source + portable release manifest) ----------
+_UPDATES_TIP_EN = (
+    "Checks for updates. Source git checkouts follow their current branch (git fetch/pull --ff-only when "
+    "clean, then sync changed app files). Portable installs check the published release manifest, verify "
+    "SHA-256, and stage app/runtime updates; models, config and outputs stay untouched. Auto-update does "
+    "this at startup and every 4 hours; restart OpenDub to apply new code. Config: update_repo, "
+    "update_manifest_url."
+)
+_UPDATES_TIP_T = {
+    "es": "Comprueba si hay actualizaciones. Los checkouts git de origen siguen su rama actual (git fetch/pull --ff-only si está limpio y luego sincroniza los archivos cambiados de la app). Las instalaciones portables consultan el manifiesto de la release publicada, verifican SHA-256 y preparan actualizaciones de app/runtime; modelos, configuración y salidas no se tocan. Auto-actualizar lo hace al iniciar y cada 4 horas; reinicia OpenDub para aplicar el código nuevo. Config: update_repo, update_manifest_url.",
+    "fr": "Vérifie les mises à jour. Les checkouts git source suivent leur branche actuelle (git fetch/pull --ff-only s'il est propre, puis synchronisation des fichiers d'app modifiés). Les installations portables consultent le manifeste de la release publiée, vérifient le SHA-256 et préparent les mises à jour app/runtime ; modèles, config et sorties restent intacts. Auto-update le fait au démarrage et toutes les 4 heures ; redémarrez OpenDub pour appliquer le nouveau code. Config : update_repo, update_manifest_url.",
+    "de": "Prüft auf Updates. Git-Quellcheckouts folgen ihrem aktuellen Branch (git fetch/pull --ff-only, wenn sauber, dann geänderte App-Dateien synchronisieren). Portable-Installationen prüfen das veröffentlichte Release-Manifest, verifizieren SHA-256 und bereiten App/Runtime-Updates vor; Modelle, Config und Ausgaben bleiben unberührt. Auto-Update macht das beim Start und alle 4 Stunden; OpenDub neu starten, um neuen Code anzuwenden. Config: update_repo, update_manifest_url.",
+    "it": "Controlla gli aggiornamenti. I checkout git sorgente seguono il loro branch attuale (git fetch/pull --ff-only se pulito, poi sincronizzazione dei file app modificati). Le installazioni portatili consultano il manifest della release pubblicata, verificano SHA-256 e preparano aggiornamenti app/runtime; modelli, config e output restano intatti. Auto-aggiorna lo fa all'avvio e ogni 4 ore; riavvia OpenDub per applicare il nuovo codice. Config: update_repo, update_manifest_url.",
+    "pt": "Verifica atualizações. Checkouts git de origem seguem seu branch atual (git fetch/pull --ff-only quando limpo, depois sincroniza arquivos alterados do app). Instalações portáteis consultam o manifesto da release publicada, verificam SHA-256 e preparam atualizações de app/runtime; modelos, config e saídas ficam intactos. Atualização automática faz isso ao iniciar e a cada 4 horas; reinicie o OpenDub para aplicar o código novo. Config: update_repo, update_manifest_url.",
+    "ru": "Проверяет обновления. Исходные git-репозитории следуют текущей ветке (git fetch/pull --ff-only, если чисто, затем синхронизация изменённых файлов приложения). Портативные установки проверяют опубликованный манифест релиза, сверяют SHA-256 и готовят обновления app/runtime; модели, конфиг и выводы не затрагиваются. Автообновление делает это при запуске и каждые 4 часа; перезапустите OpenDub, чтобы применить новый код. Конфиг: update_repo, update_manifest_url.",
+    "ja": "アップデートを確認します。ソースの git チェックアウトは現在のブランチに従い（クリーンなら git fetch/pull --ff-only、その後変更されたアプリファイルを同期）、ポータブル版は公開リリースのマニフェストを取得して SHA-256 を検証し、アプリ/ランタイムの更新をステージします。モデル・設定・出力は変更しません。自動更新は起動時と 4 時間ごと。新しいコードは OpenDub の再起動後に有効です。設定: update_repo, update_manifest_url。",
+    "ko": "업데이트를 확인합니다. 소스 git 체크아웃은 현재 브랜치를 따르며(깨끗할 때 git fetch/pull --ff-only 후 변경된 앱 파일 동기화), 포터블 설치는 공개 릴리스 매니페스트를 확인하고 SHA-256을 검증해 앱/런타임 업데이트를 준비합니다. 모델, 설정, 출력은 그대로 유지됩니다. 자동 업데이트는 시작 시와 4시간마다 실행되며 새 코드는 OpenDub 재시작 후 적용됩니다. 설정: update_repo, update_manifest_url.",
+    "zh": "检查更新。源码 git 检出跟随当前分支（干净时执行 git fetch/pull --ff-only，然后同步修改的应用文件）；便携版检查已发布版本的清单、校验 SHA-256，并暂存应用/运行时更新；模型、配置和输出不受影响。自动更新在启动时及每 4 小时运行；重启 OpenDub 后新代码生效。配置：update_repo、update_manifest_url。",
+    "ar": "يتحقق من التحديثات. مستودعات git المصدرية تتبع الفرع الحالي (git fetch/pull --ff-only عند نظافة المستودع ثم مزامنة ملفات التطبيق المتغيرة)؛ التثبيتات المحمولة تقرأ بيان الإصدار المنشور وتتحقق من SHA-256 وتجهّز تحديثات التطبيق/بيئة التشغيل؛ الطرازات والإعداد والمخرجات تبقى دون تغيير. التحديث التلقائي يفعل ذلك عند البدء وكل 4 ساعات؛ أعد تشغيل OpenDub لتطبيق الشيفرة الجديدة. الإعداد: update_repo، update_manifest_url.",
+}
+for _lang, _txt in _UPDATES_TIP_T.items():
+    UI_STRINGS.setdefault(_lang, {})[_UPDATES_TIP_EN] = _txt

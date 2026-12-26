@@ -18,6 +18,15 @@
 - With **Different voice per speaker (diarization)** on, polyvoice adds about **0.4–0.6 s CPU per 4 s chunk** on the critical path before TTS (measured on a 12-core desktop). With diarization off (one shared live profile), realtime clone is the lowest-latency voice mode.
 - Memory for up to 8 live profiles is about **4 MB**.
 
+## Portable auto-updates (release manifest)
+
+- Portable installs now check the published release manifest (`latest.json`, schema 1, stable channel only) from the footer like git installs; **Auto-update** remains opt-in.
+- New app version is `0.2.0` (`VERSION` file). Portable updates download `OpenDub-<version>-app.zip` and verify SHA-256/size before applying changed app files atomically; models, config, outputs, llama.cpp runtimes and user files are never touched.
+- Runtimes are versioned: `runtime/runtimes/<runtime-id>/python/` with `runtime/active.txt` / `runtime/previous.txt`. A runtime archive (~200 MB) is downloaded only when the manifest runtime ID changes; the previous runtime is kept for fallback and older runtimes are pruned. Launchers (`OpenDub.vbs`, `OpenDub.cmd`, `opendub.sh`) resolve active → previous → legacy `runtime/python` → `.venv` → system Python.
+- Source git installs keep the faster incremental `git fetch/pull --ff-only` + changed-file sync path (`runtime/` is now excluded from sync).
+- `v0.1.1` portable ZIPs predate this updater, so those users need one manual replacement with the new portable ZIP; from then on in-app updates work. Full portable ZIP stays available for offline installs.
+- Added `scripts/release_manifest.py` to generate `latest.json` for releases; documented schema, layout, security, release steps, and rollback limits in `docs/UPDATER.md`.
+
 ## Loop guard fix
 
 - `collapse_repeats` now collapses repeated consecutive sentence blocks anywhere after an intro, including sentences split by abbreviations or decimals (e.g. Whisper looping “The game is called Super Mario Bros. 3D.”), so repeated sentences are not dubbed multiple times.

@@ -8,6 +8,7 @@ __pycache__/
 /models/.cache/
 /llama-cpp/
 /llama-cpp-linux/
+/runtime/
 /_clips/
 /outputs/
 /tmp/

@@ -1,9 +1,11 @@
 ' OpenDub.vbs — silent, portable Windows launcher (no console window).
-' Resolution: bundled runtime\python -> .venv -> OPENDUB_PYTHONW -> standard Python installs
-' (3.12/3.13/3.14/3.11, per-user, SystemDrive and Program Files) -> pyw.exe/py.exe -3.12 -> pythonw.exe on PATH
-' (WindowsApps Store stubs skipped). Shows setup instructions if no real Python is found.
+' Resolution: active versioned runtime (runtime\active.txt -> runtime\runtimes\<id>\python),
+' previous versioned runtime (rollback), legacy bundled runtime\python -> .venv -> OPENDUB_PYTHONW ->
+' standard Python installs (3.12/3.13/3.14/3.11, per-user, SystemDrive and Program Files) ->
+' pyw.exe/py.exe -3.12 -> pythonw.exe on PATH (WindowsApps Store stubs skipped).
+' Shows setup instructions if no real Python is found.
 Option Explicit
-Dim sh, fso, dir, script, py, args, envPy, errNum, errDesc
+Dim sh, fso, dir, script, py, args, envPy, errNum, errDesc, rtId
 
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -12,10 +14,29 @@ script = dir & "\opendub.pyw"
 py = ""
 args = ""
 
-If fso.FileExists(dir & "\runtime\python\pythonw.exe") Then
-    py = dir & "\runtime\python\pythonw.exe"
-ElseIf fso.FileExists(dir & "\.venv\Scripts\pythonw.exe") Then
-    py = dir & "\.venv\Scripts\pythonw.exe"
+rtId = ReadPointer(fso, dir & "\runtime\active.txt")
+If rtId <> "" Then
+    If fso.FileExists(dir & "\runtime\runtimes\" & rtId & "\python\pythonw.exe") Then
+        py = dir & "\runtime\runtimes\" & rtId & "\python\pythonw.exe"
+    End If
+End If
+If py = "" Then
+    rtId = ReadPointer(fso, dir & "\runtime\previous.txt")
+    If rtId <> "" Then
+        If fso.FileExists(dir & "\runtime\runtimes\" & rtId & "\python\pythonw.exe") Then
+            py = dir & "\runtime\runtimes\" & rtId & "\python\pythonw.exe"
+        End If
+    End If
+End If
+If py = "" Then
+    If fso.FileExists(dir & "\runtime\python\pythonw.exe") Then
+        py = dir & "\runtime\python\pythonw.exe"
+    End If
+End If
+If py = "" Then
+    If fso.FileExists(dir & "\.venv\Scripts\pythonw.exe") Then
+        py = dir & "\.venv\Scripts\pythonw.exe"
+    End If
 End If
 
 If py = "" Then
@@ -75,6 +96,21 @@ End If
 
 Function IsStoreStub(path)
     IsStoreStub = (InStr(1, LCase(path), "windowsapps", vbTextCompare) > 0)
+End Function
+
+Function ReadPointer(fso, path)
+    Dim ts, line
+    ReadPointer = ""
+    If Not fso.FileExists(path) Then Exit Function
+    On Error Resume Next
+    Set ts = fso.OpenTextFile(path, 1, False)
+    If Err.Number = 0 Then
+        If Not ts.AtEndOfStream Then line = Trim(ts.ReadLine())
+        ts.Close
+    End If
+    Err.Clear
+    On Error GoTo 0
+    ReadPointer = line
 End Function
 
 Function FindStandardPython(fso, sh)

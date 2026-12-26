@@ -852,6 +852,7 @@ DEFAULTS = {
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
     "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
     "update_target": "",       # optional installed folder override (default: auto-detect)
+    "update_manifest_url": "", # portable release manifest URL override (default: GitHub latest.json)
     "dark": True,
     "win_geom": "",            # last window geometry "WxH+X+Y", restored on launch
 }
@@ -3473,11 +3474,11 @@ INFO_TIPS = {
                   "Starts the local Qwen3-TTS server automatically at launch and keeps it available for dubbing."),
     "dark": ("Dark mode", "Switches between the dark and light interface theme."),
     "updates": ("Updates",
-                "Checks the source git checkout for changed app files and, if it has a git remote, for new "
-                "commits on origin. Install runs git pull --ff-only only when the checkout is clean, then "
-                "syncs changed app files into this folder — models, config and outputs stay untouched. "
-                "Auto-update does this at startup and every 4 hours; restart OpenDub to apply new code. "
-                "Set update_repo in opendub-config.json if the source checkout is elsewhere."),
+                "Checks for updates. Source git checkouts follow their current branch (git fetch/pull --ff-only when "
+                "clean, then sync changed app files). Portable installs check the published release manifest, verify "
+                "SHA-256, and stage app/runtime updates; models, config and outputs stay untouched. Auto-update does "
+                "this at startup and every 4 hours; restart OpenDub to apply new code. Config: update_repo, "
+                "update_manifest_url."),
 }
 
 
@@ -4021,6 +4022,7 @@ class OpenDubApp(_TkStub):
         cfg["auto_update"] = bool(cfg.get("auto_update", False))
         cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
         cfg["update_target"] = str(cfg.get("update_target") or "").strip()
+        cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
         cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
         cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
         ul = str(cfg.get("ui_lang") or "auto").strip().lower()
@@ -4072,6 +4074,7 @@ class OpenDubApp(_TkStub):
             "auto_update": bool(self.v_auto_update.get()),
             "update_repo": self.cfg.get("update_repo", ""),
             "update_target": self.cfg.get("update_target", ""),
+            "update_manifest_url": self.cfg.get("update_manifest_url", ""),
             "dark": bool(self.v_dark.get()),
             "last_out_id": self.cfg.get("last_out_id", ""),
             "win_geom": self._win_geom_now(),
@@ -4867,7 +4870,7 @@ class OpenDubApp(_TkStub):
         self._update_lang_lock_state()
         self._save_cfg()
 
-    # ---------- updates (source git checkout -> installed copy) ----------
+    # ---------- updates (git source checkout or portable release manifest) ----------
     def _set_update_status(self, text):
         try:
             self.lbl_update.config(text=_t(text))
@@ -4900,11 +4903,13 @@ class OpenDubApp(_TkStub):
             pass
         repo = str(self.cfg.get("update_repo") or "")
         target = str(self.cfg.get("update_target") or "")
+        manifest = str(self.cfg.get("update_manifest_url") or "")
 
         def work():
             try:
                 import updater
-                res = updater.update(ROOT, repo, target) if apply else updater.check(ROOT, repo, target)
+                res = (updater.update(ROOT, repo, target, manifest) if apply
+                       else updater.check(ROOT, repo, target, manifest))
             except Exception as e:
                 res = {"ok": False, "available": False, "applied": False,
                        "error": str(e), "detail": f"update check failed: {e}"}
