@@ -224,8 +224,49 @@ def bank_voice_labels(gender=None) -> list:
     return [lbl for lbl, f in files.items() if f.stem.lower().startswith(gender)]
 
 
-LIVE_VOICE_MAX_S = 8.0     # freeze the live reference once this much clean speech is gathered
-LIVE_VOICE_MIN_S = 0.6     # shorter than this -> fall back to the configured reference
+LIVE_VOICE_MAX_S = 8.0        # freeze the live reference once this much speech is gathered
+LIVE_VOICE_HARD_MAX_S = 10.0  # never grow a reference beyond this (whole utterances only)
+LIVE_VOICE_MIN_S = 0.6        # shorter -> reuse the previous live reference (or configured fallback)
+LIVE_VOICE_GAP_MS = 60        # silence inserted between joined reference pieces
+LIVE_VOICE_FADE_MS = 8        # edge fade to avoid clicks at piece boundaries
+
+
+def split_active_speech(audio, sr=16000, frame_ms=20, floor=0.003, rel=0.22,
+                        pad_ms=60, merge_gap_ms=120):
+    """Split mono float audio into speech-active regions (drops leading/trailing VAD and chunker
+    silence and long pauses; short pauses are merged). Silent input returns []."""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return []
+    n = max(1, int(round(sr * frame_ms / 1000.0)))
+    k = x.size // n
+    if k == 0:
+        return [x] if float(np.sqrt(np.mean(x * x))) > floor else []
+    frames = x[: k * n].reshape(k, n)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    level = float(np.percentile(rms, 90)) if k >= 4 else float(rms.max())
+    if level <= floor:
+        return []
+    thr = max(float(floor), level * float(rel))
+    active = np.flatnonzero(rms > thr)
+    if active.size == 0:
+        return []
+    pad = max(0, int(round(pad_ms / float(frame_ms))))
+    gap = max(0, int(round(merge_gap_ms / float(frame_ms))))
+    groups = []
+    s = max(0, int(active[0]) - pad)
+    e = min(k, int(active[0]) + 1 + pad)
+    for i in active[1:]:
+        ii = int(i)
+        ns = max(0, ii - pad)
+        ne = min(k, ii + 1 + pad)
+        if ns <= e + gap:
+            e = max(e, ne)
+        else:
+            groups.append((s, e))
+            s, e = ns, ne
+    groups.append((s, e))
+    return [x[a * n: min(x.size, b * n)].astype(np.float32, copy=True) for a, b in groups]
 
 
 def normalize_voice_ref(audio, target_rms=0.10, peak=0.89):
@@ -239,6 +280,30 @@ def normalize_voice_ref(audio, target_rms=0.10, peak=0.89):
         return x
     gain = min(target_rms / rms, peak / max(float(np.max(np.abs(x))), 1e-9))
     return (x * gain).astype(np.float32)
+
+
+def _fade_piece(piece, sr=16000, fade_ms=LIVE_VOICE_FADE_MS):
+    x = np.asarray(piece, dtype=np.float32).reshape(-1).copy()
+    f = min(int(sr * fade_ms / 1000.0), x.size // 2)
+    if f > 0:
+        ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+        x[:f] *= ramp
+        x[-f:] *= ramp[::-1]
+    return x
+
+
+def join_voice_pieces(pieces, sr=16000, gap_ms=LIVE_VOICE_GAP_MS):
+    """Join reference pieces with edge fades and short silence gaps (no hard waveform cuts)."""
+    gap = np.zeros(max(0, int(round(sr * gap_ms / 1000.0))), dtype=np.float32)
+    parts = []
+    for p in pieces:
+        pp = _fade_piece(p, sr)
+        if pp.size == 0:
+            continue
+        if parts and gap.size:
+            parts.append(gap)
+        parts.append(pp)
+    return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
 
 
 def wav16_b64(audio, sr=16000):
@@ -256,46 +321,64 @@ def wav16_b64(audio, sr=16000):
 class LiveVoiceBook:
     """Per-session 'Realtime clone (live speaker)' voice references.
 
-    Each speaker id (0 when diarization is off) accumulates clean captured speech up to max_s. The
-    reference is level-normalized and encoded to WAV/base64; once max_s is reached it freezes so the
-    timbre stays stable for the rest of the session. Callers fall back to their configured reference
-    when add() returns None (not enough speech yet)."""
+    `key` is caller-chosen (e.g. ('spk', sid) with diarization, ('one', 0) without) so profiles from
+    different voice modes never collide. Each profile keeps whole speech-active pieces (silence
+    trimmed via split_active_speech) up to max_s, never exceeding hard_max_s; once max_s is reached
+    it freezes (pieces are not cut mid-word). Pieces are joined with fades + short silence gaps and
+    level-normalized into the WAV/base64 reference for Qwen3-TTS. Callers reuse the previous live
+    reference (or their configured fallback) when add() returns None."""
 
-    def __init__(self, max_s=LIVE_VOICE_MAX_S, min_s=LIVE_VOICE_MIN_S, sr=16000, on_lock=None):
+    def __init__(self, max_s=LIVE_VOICE_MAX_S, min_s=LIVE_VOICE_MIN_S,
+                 hard_max_s=LIVE_VOICE_HARD_MAX_S, sr=16000, on_lock=None):
         self.max_n = int(max_s * sr)
         self.min_n = int(min_s * sr)
+        self.hard_n = int(max(hard_max_s, max_s) * sr)
         self.sr = int(sr)
         self.on_lock = on_lock
-        self.profiles = {}          # sid -> {"audio": np.ndarray, "b64": str|None}
+        self.profiles = {}          # key -> {"pieces": [np.ndarray], "n": int, "b64": str|None}
 
-    def add(self, sid, audio):
-        """Append speech for speaker `sid`; returns the base64 WAV once at least min_s is available."""
-        prof = self.profiles.get(sid)
+    def _encode(self, prof):
+        joined = join_voice_pieces(prof["pieces"], self.sr)
+        return wav16_b64(normalize_voice_ref(joined), self.sr)
+
+    def _lock(self, key, prof):
+        prof["b64"] = self._encode(prof)
+        if self.on_lock is not None:
+            try:
+                self.on_lock(key, prof["n"] / float(self.sr))
+            except Exception:
+                pass
+
+    def add(self, key, audio):
+        """Add speech for `key`; returns base64 WAV once >= min_s speech is available, else None."""
+        prof = self.profiles.get(key)
         if prof is None:
-            prof = {"audio": np.zeros(0, dtype=np.float32), "b64": None}
-            self.profiles[sid] = prof
-        if prof["b64"] is None:
-            seg = np.asarray(audio, dtype=np.float32).reshape(-1)
-            room = self.max_n - prof["audio"].size
-            if seg.size and room > 0:
-                add = seg[:room].astype(np.float32, copy=True)
-                prof["audio"] = (np.concatenate([prof["audio"], add]) if prof["audio"].size
-                                 else add.copy())
-                if prof["audio"].size >= self.max_n:
-                    prof["b64"] = wav16_b64(normalize_voice_ref(prof["audio"]), self.sr)
-                    if self.on_lock is not None:
-                        try:
-                            self.on_lock(sid, prof["audio"].size / float(self.sr))
-                        except Exception:
-                            pass
-            if prof["b64"] is None and prof["audio"].size >= self.min_n:
-                return wav16_b64(normalize_voice_ref(prof["audio"]), self.sr)
+            prof = {"pieces": [], "n": 0, "b64": None}
+            self.profiles[key] = prof
+        if prof["b64"] is not None:
             return prof["b64"]
-        return prof["b64"]
+        for piece in split_active_speech(audio, self.sr):
+            if prof["n"] + piece.size <= self.hard_n:
+                prof["pieces"].append(piece)
+                prof["n"] += piece.size
+            elif prof["n"] == 0:
+                prof["pieces"].append(piece[: self.hard_n])
+                prof["n"] += prof["pieces"][-1].size
+            elif prof["n"] >= self.min_n:
+                self._lock(key, prof)       # next whole piece would exceed the hard cap: freeze now
+                return prof["b64"]
+            else:
+                continue                    # too little speech and an oversized piece: wait for next chunk
+            if prof["n"] >= self.max_n:
+                self._lock(key, prof)
+                return prof["b64"]
+        if prof["n"] >= self.min_n:
+            return self._encode(prof)
+        return None
 
-    def seconds(self, sid):
-        prof = self.profiles.get(sid)
-        return 0.0 if prof is None else prof["audio"].size / float(self.sr)
+    def seconds(self, key):
+        prof = self.profiles.get(key)
+        return 0.0 if prof is None else prof["n"] / float(self.sr)
 
 
 def diarize_models_ok() -> bool:
@@ -2100,9 +2183,14 @@ class DubEngine:
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
         d_state = {"tracker": None, "failed": False, "voices": {}}             # session speaker id -> voice label
         live_clone = (self._base_label == REALTIME_CLONE_LABEL)                # Realtime clone (live speaker)
-        live_book = LiveVoiceBook(
-            on_lock=lambda sid, sec: self.log(
-                f"realtime clone: speaker {sid + 1} live voice locked ({sec:.1f}s captured audio)"))
+
+        def _live_lock_log(key, sec):
+            who = (f"speaker {key[1] + 1}" if isinstance(key, tuple) and key[0] == "spk"
+                   else "live voice")
+            self.log(f"realtime clone: {who} locked ({sec:.1f}s captured speech)")
+
+        live_book = LiveVoiceBook(on_lock=_live_lock_log)
+        last_live_ref = None
 
         def _ensure_gender():
             if g_state["clf"] is not None or g_state["failed"]:
@@ -2310,40 +2398,52 @@ class DubEngine:
             live_ref = None
             if live_clone:
                 use_gender = False        # the live clone already follows the actual speaker
-                live_sid = 0
+                update_live = True
+                live_key = ("spk", 0) if use_diar else ("one", 0)
                 seg_for_ref = audio
                 spk_part = " → live voice"
                 try:
                     if use_diar:
                         tr = _ensure_tracker()
-                        if tr is not None:
-                            res = tr.assign(audio)
-                            if res is not None and res.get("known"):
-                                live_sid = int(res.get("speaker", 0))
-                                parts = []
-                                for turn in (res.get("turns") or []):
-                                    try:
-                                        if int(turn.get("speaker", -1)) != live_sid:
-                                            continue
-                                        a0 = max(0, int(float(turn["start"]) * 16000))
-                                        a1 = min(audio.size, int(float(turn["end"]) * 16000))
-                                        if a1 > a0:
-                                            parts.append(audio[a0:a1])
-                                    except Exception:
-                                        pass
-                                if parts:
-                                    seg_for_ref = np.concatenate(parts)
-                                spk_part = f" → live spk {live_sid + 1}"
+                        res = tr.assign(audio) if tr is not None else None
+                        if res is not None and res.get("known"):
+                            sid = int(res.get("speaker", 0))
+                            live_key = ("spk", sid)
+                            parts = []
+                            for turn in (res.get("turns") or []):
+                                try:
+                                    if int(turn.get("speaker", -1)) != sid:
+                                        continue
+                                    a0 = max(0, int(float(turn["start"]) * 16000))
+                                    a1 = min(audio.size, int(float(turn["end"]) * 16000))
+                                    if a1 > a0:
+                                        parts.append(audio[a0:a1])
+                                except Exception:
+                                    pass
+                            if parts:
+                                seg_for_ref = np.concatenate(parts)
+                            spk_part = f" → live spk {sid + 1}"
+                        else:
+                            # uncertain/unavailable diarization: never feed a speaker profile
+                            update_live = False
+                            spk_part = (" → live (last voice)" if last_live_ref is not None
+                                        else " → live voice")
                 except Exception as e:
                     # a bad chunk in the optional voice assistants must never kill the dubbing worker
-                    live_sid = 0
-                    seg_for_ref = audio
-                    spk_part = ""
-                    self.log(f"realtime clone error (using the fallback voice for this chunk): {_short_err(e)}")
-                if spk_part:
-                    b64 = live_book.add(live_sid, seg_for_ref)
+                    update_live = False
+                    spk_part = " → live (last voice)" if last_live_ref is not None else ""
+                    self.log(f"realtime clone error (using the last voice for this chunk): {_short_err(e)}")
+                if update_live:
+                    b64 = live_book.add(live_key, seg_for_ref)
                     if b64:
                         live_ref = (b64, "")
+                        last_live_ref = live_ref
+                        sec = live_book.seconds(live_key)
+                        spk_part = (f" → live spk {live_key[1] + 1} ({sec:.1f}s)"
+                                    if live_key[0] == "spk" else f" → live voice ({sec:.1f}s)")
+                if live_ref is None and last_live_ref is not None:
+                    live_ref = last_live_ref
+                    spk_part = " → live (last voice)"
             elif use_diar or use_gender:
                 try:
                     res = None
@@ -4023,6 +4123,7 @@ class OpenDubApp(_TkStub):
         self._lbl_info(v, "Voice:", *INFO_TIPS["voice"]).grid(row=0, column=0, sticky="w")
         self.cb_voice = ttk.Combobox(v, textvariable=self.v_voice, values=labels, state="readonly", width=44)
         self.cb_voice.grid(row=0, column=1, sticky="we", padx=4)
+        self.cb_voice.bind("<<ComboboxSelected>>", self._on_voice_choice_change)
         ttk.Button(v, text=_t("▶ Preview voice"), command=self._preview_voice).grid(row=0, column=2, sticky="e")
         sel = self.cfg.get("voice_label") or ""
         sel = _voice_label_aliases().get(sel, sel)
@@ -4036,12 +4137,14 @@ class OpenDubApp(_TkStub):
         self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         vmf = ttk.Frame(v)
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
-                        command=self._on_voice_mode_change).pack(side="left")
+        self.chk_gender = ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
+                                          command=self._on_voice_mode_change)
+        self.chk_gender.pack(side="left")
         self._info_btn(vmf, *INFO_TIPS["gender"]).pack(side="left", padx=(1, 0))
         ttk.Checkbutton(vmf, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
                         command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
         self._info_btn(vmf, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
+        self._sync_voice_choice_ui()
         self._lbl_info(v, "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
                        *INFO_TIPS["customref"], style="Hint.TLabel").grid(
                            row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -4639,6 +4742,21 @@ class OpenDubApp(_TkStub):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _on_voice_choice_change(self, *_):
+        """Voice dropdown picked: update the gender checkbox state and save (applies on next dub)."""
+        self._sync_voice_choice_ui()
+        self._save_cfg()
+
+    def _sync_voice_choice_ui(self):
+        """Realtime clone follows the actual speaker, so gender matching does not apply."""
+        try:
+            if self.v_voice.get() == REALTIME_CLONE_LABEL:
+                self.chk_gender.state(["disabled"])
+            else:
+                self.chk_gender.state(["!disabled"])
+        except Exception:
+            pass
+
     def _on_voice_mode_change(self, *_):
         """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""
         self.cfg["gender_match"] = bool(self.v_gender.get())
@@ -4649,10 +4767,15 @@ class OpenDubApp(_TkStub):
                 self.engine.cfg["speaker_voices"] = self.cfg["speaker_voices"]
             except Exception:
                 pass
-        self._ui_log("voice mode: different voice per detected speaker (diarization)"
-                     if self.cfg["speaker_voices"] else
-                     "voice mode: match voice to speaker gender" if self.cfg["gender_match"] else
-                     "voice mode: fixed voice")
+        if self.v_voice.get() == REALTIME_CLONE_LABEL:
+            self._ui_log("voice mode: realtime clone — live voice"
+                         + (" per speaker (diarization)" if self.cfg["speaker_voices"] else "")
+                         + " (gender matching ignored)")
+        else:
+            self._ui_log("voice mode: different voice per detected speaker (diarization)"
+                         if self.cfg["speaker_voices"] else
+                         "voice mode: match voice to speaker gender" if self.cfg["gender_match"] else
+                         "voice mode: fixed voice")
         self._save_cfg()
 
     def _on_background_change(self, *_):
@@ -5153,12 +5276,13 @@ class OpenDubApp(_TkStub):
 
         def run():
             try:
+                if label == REALTIME_CLONE_LABEL:
+                    self._ui_log("realtime clone has no clip to preview — it clones the live speaker while dubbing")
+                    return
                 if not self._ensure_server():
                     self._ui_log("TTS server not available")
                     return
                 body = {"input": PREVIEW_TEXTS.get(prev_code, PREVIEW_TEXTS["en"]), "lang": prev_code}
-                if label == REALTIME_CLONE_LABEL:
-                    self._ui_log("realtime clone: preview uses the default voice; live cloning starts when dubbing")
                 if label == CUSTOM_VOICE_LABEL:
                     if not ref_p or not os.path.isfile(ref_p):
                         self._ui_log("custom voice: pick a reference clip first")
