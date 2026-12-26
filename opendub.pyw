@@ -4319,15 +4319,19 @@ class OpenDubApp(_TkStub):
         self.v_auto_reset_graceful = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_graceful", True)))
         vmf = ttk.Frame(v)
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        self.chk_gender = ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
+        v_gender_box = ttk.Frame(vmf)
+        v_gender_box.pack(side="left", anchor="n")
+        self.chk_gender = ttk.Checkbutton(v_gender_box, text=_t("Match voice to speaker gender"), variable=self.v_gender,
                                           command=self._on_voice_mode_change)
         self.chk_gender.pack(side="left")
-        self._info_btn(vmf, *INFO_TIPS["gender"]).pack(side="left", padx=(1, 0))
-        ttk.Checkbutton(vmf, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
-                        command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
-        self._info_btn(vmf, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
+        self._info_btn(v_gender_box, *INFO_TIPS["gender"]).pack(side="left", padx=(1, 0))
+        v_diar_box = ttk.Frame(vmf)
+        v_diar_box.pack(side="left", anchor="n", padx=(16, 0))
+        ttk.Checkbutton(v_diar_box, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
+                        command=self._on_voice_mode_change).pack(side="left")
+        self._info_btn(v_diar_box, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
         v_auto_stack = ttk.Frame(vmf)
-        v_auto_stack.pack(side="left", padx=(10, 0))
+        v_auto_stack.pack(side="left", anchor="n", padx=(10, 0))
         vaf_top = ttk.Frame(v_auto_stack)
         vaf_top.pack(anchor="w")
         self.chk_auto_reset = ttk.Checkbutton(vaf_top, text=_t("Auto-reset voices every"), variable=self.v_auto_reset,
