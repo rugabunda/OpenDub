@@ -54,7 +54,7 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 | Speakers | Unlimited | Up to 8 tracked speakers (extra speakers fold into speaker 1) |
 | Profiles | Voice cloned per chunk from the live audio (not split per speaker) | One profile per tracked speaker, built only from that speaker's sliced turns |
 | Growth | Follows each chunk's live audio | Each speaker's profile grows to ~8 s, then freezes |
-| Voice changes | Follows whoever is speaking in each chunk; overlapping speakers blend in that chunk's clone | Voice switches as the tracked speaker changes |
+| Voice changes | Follows whoever is speaking in each chunk; overlapping speakers blend into one voice in that chunk's clone | Voice switches as the tracked speaker changes; overlapping speakers still blend into one voice in that chunk |
 | Uncertain speaker | n/a | Reuses the previous live voice without updating any profile |
 | Overlap in one chunk | One voice; overlapping speakers blend in that chunk's clone | One voice; overlapping speakers blend in that chunk's clone too (no source separation) |
 | Wrong-voice risk | No speaker IDs to misassign; the per-chunk clone can blend speakers or shift when the speaker changes | Correct when tracking is right; a bad merge/split or first match can lock the wrong voice for the session |
