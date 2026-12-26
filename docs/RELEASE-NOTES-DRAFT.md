@@ -25,7 +25,9 @@
 - Runtimes are versioned: `runtime/runtimes/<runtime-id>/python/` with `runtime/active.txt` / `runtime/previous.txt`. A runtime archive (~200 MB) is downloaded only when the manifest runtime ID changes; the previous runtime is kept for fallback and older runtimes are pruned. Launchers (`OpenDub.vbs`, `OpenDub.cmd`, `opendub.sh`) resolve active → previous → legacy `runtime/python` → `.venv` → system Python.
 - Source git installs keep the faster incremental `git fetch/pull --ff-only` + changed-file sync path (`runtime/` is now excluded from sync).
 - `v0.1.1` portable ZIPs predate this updater, so those users need one manual replacement with the new portable ZIP; from then on in-app updates work. Full portable ZIP stays available for offline installs.
-- Added `scripts/release_manifest.py` to generate `latest.json` for releases; documented schema, layout, security, release steps, and rollback limits in `docs/UPDATER.md`.
+- Added `scripts/release_manifest.py` to generate and preflight-validate `latest.json` for releases; documented schema, layout, security, release steps, and rollback limits in `docs/UPDATER.md`.
+- App-only updates now use a split app archive (without static `assets/`); an optional `assets` archive downloads only when its tree digest changes, and runtime archives carry `runtime.json` tying the runtime to `requirements.txt`.
+- Hardened updater: SemVer ordering (build metadata/prerelease identifiers), resumable downloads (valid leftover `.part` promoted; HTTP 416 recovery), partial-apply reporting (footer prompts restart/retry rather than misreporting "Update available"), check-only error status preservation, and release-manifest archive preflight checks.
 
 ## Loop guard fix
 

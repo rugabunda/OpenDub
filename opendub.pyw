@@ -4948,6 +4948,12 @@ class OpenDubApp(_TkStub):
             self._update_applied = False
             self._set_update_status("No update source")
             btn = "Check for updates"
+        elif not apply and not applied:
+            # Check-only failure (offline / manifest not published yet): keep the last known
+            # status; the log line below still reports the error detail.
+            self._update_available = False
+            self._update_applied = False
+            btn = "Check for updates"
         else:
             self._update_available = False
             self._update_applied = False

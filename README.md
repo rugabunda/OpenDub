@@ -396,7 +396,14 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
       "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-app.zip",
       "sha256": "<64 hex>",
       "size": 123456,
-      "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.2.0"
+      "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.2.0",
+      "requirements_sha256": "<64 hex: sha256 of requirements.txt>"
+    },
+    "assets": {
+      "digest": "<64 hex: assets/ tree digest>",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-0.2.0-assets.zip",
+      "sha256": "<64 hex>",
+      "size": 8123456
     },
     "runtime": {
       "id": "cpython-3.12.16-win64",
@@ -404,30 +411,37 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
       "platform": "win64",
       "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.2.0/OpenDub-runtime-cpython-3.12.16-win64.zip",
       "sha256": "<64 hex>",
-      "size": 209484071
+      "size": 209484071,
+      "requirements_sha256": "<64 hex: must match app.requirements_sha256>"
     }
   }
   ```
 
-- **What a check does:** reads `VERSION`, fetches and validates the manifest, compares app versions, and compares the manifest runtime `id` with the active runtime (`runtime/active.txt`) when the `platform` matches (`win64`). It reports app updates and runtime updates separately.
+- **What a check does:** reads `VERSION`, fetches and validates the manifest, compares app versions, compares the manifest runtime `id` with the active runtime (`runtime/active.txt`) when the `platform` matches (`win64`), verifies the active runtime's `runtime.json` requirements hash when present, and compares the `assets/` tree digest with the optional manifest `assets.digest`. It reports app, assets, and runtime updates separately. Version ordering follows SemVer (`+build` ignored; dotted numeric prereleases compared numerically); non-stable manifests and app/runtime requirements mismatches are rejected.
 - **What Install does:**
-  - downloads archives to `tmp/updates/` via resumable `.part` files, verifies **SHA-256 and size**, and only then writes anything;
+  - downloads archives to `tmp/updates/` via resumable `.part` files (valid leftover `.part` promoted without network; HTTP 416 restarts a clean download), verifies **SHA-256 and size**, and only then writes anything;
   - stages the app archive, rejects unsafe paths (zip-slip/symlinks) and reserved paths (`runtime/`, `models/`, `llama-cpp*`, `outputs/`, `_clips/`, `tmp/`, `.git`, `.venv`, config, sync marker), then atomically copies changed app files with `VERSION` last;
-  - installs a changed runtime into **`runtime/runtimes/<runtime-id>/python/`** (never over the running runtime), writes `runtime/active.txt`, keeps the old runtime as `runtime/previous.txt` for fallback, and prunes older runtime directories;
+  - optionally downloads/stages an `assets/` archive only when its digest differs (so static voice clips/demo media are not re-downloaded on code-only updates; omitted when unchanged); app archives built for split updates exclude `assets/`;
+  - installs a changed runtime into **`runtime/runtimes/<runtime-id>/python/`** (never over the running runtime; archive must contain `runtime.json` with matching `id`/`requirements_sha256` and `python/`), writes `runtime/active.txt`, keeps the old runtime as `runtime/previous.txt` for fallback, and prunes older runtime directories;
   - never modifies models, llama.cpp runtimes, `opendub-config.json`, outputs, or user files. App updates are additive (files removed from newer releases stay harmlessly until manually cleaned).
+  - if a copy fails midway, the result reports the partial application and the footer prompts a restart + retry; check-only network failures keep the last status while logging the error.
 - **Launcher resolution:** `runtime/active.txt` → `runtime/previous.txt` → legacy `runtime/python/` → `.venv` → environment/system Python. A new runtime is used on the next launch through the normal launcher.
 - **First migration:** `v0.1.1` portable ZIP predates the manifest updater and cannot read it — one manual replacement with a new portable ZIP is required. From that build onward, updates are in-app (a full manual ZIP stays available for offline installs).
-- **Release assets:** publish `OpenDub-<version>-app.zip` (`git archive --format=zip -o ... <tag>`, files at archive root), `OpenDub-runtime-<runtime-id>.zip` (top-level `python/` folder), `latest.json`, plus the full portable ZIP and `SHA256SUMS.txt`. Build the manifest with:
+- **Release assets:** publish `OpenDub-<version>-app.zip` (app files at archive root without `assets/`), optional `OpenDub-<version>-assets.zip` (top-level `assets/`), `OpenDub-runtime-<runtime-id>.zip` (`runtime.json` + top-level `python/`), `latest.json`, plus the full portable ZIP and `SHA256SUMS.txt`. Split a full `git archive` and build the manifest (the builder preflight-validates archive contents, paths, `VERSION`, requirements hashes, and `runtime.json`):
 
   ```bash
+  git archive --format=zip -o outputs/OpenDub-full.zip v0.2.0
+  python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip \
+    --app-out outputs/OpenDub-0.2.0-app.zip --assets-out outputs/OpenDub-0.2.0-assets.zip
   python scripts/release_manifest.py --tag v0.2.0 \
     --app-archive outputs/OpenDub-0.2.0-app.zip \
+    --assets-archive outputs/OpenDub-0.2.0-assets.zip \
     --runtime-archive outputs/OpenDub-runtime-cpython-3.12.16-win64.zip \
     --runtime-id cpython-3.12.16-win64 --runtime-python 3.12.16 \
     --out outputs/latest.json
   ```
 
-  See [Update, release, and portable runtime architecture](docs/UPDATER.md) for the full schema, layout, rollback, and security notes.
+  `runtime.json` inside the runtime archive must be `{"id": "<runtime-id>", "python": "3.12.16", "requirements_sha256": "<sha256 of requirements.txt>"}`. See [Update, release, and portable runtime architecture](docs/UPDATER.md) for the full schema, layout, rollback, and security notes.
 
 Command-line equivalents:
 

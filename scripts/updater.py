@@ -291,14 +291,26 @@ def _git_apply(app_root: Path, source: Path, info: dict) -> dict:
 # portable release-manifest updater
 # --------------------------------------------------------------------------------------
 def version_key(v):
-    """Parse 'X.Y.Z[-pre]' (optional leading v) into a sortable key; None if invalid."""
+    """Parse SemVer-ish 'X.Y.Z[-pre]' (optional leading v) into a sortable key; None if invalid.
+
+    Build metadata after '+' has no precedence; prerelease identifiers are compared per SemVer
+    (dot-separated, numeric identifiers lower than non-numeric)."""
     s = str(v or "").strip().lstrip("vV")
-    m = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-_+](.*))?$", s)
+    s = s.split("+", 1)[0]
+    m = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-_](.*))?$", s)
     if not m:
         return None
     base = (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
     pre = (m.group(4) or "").strip()
-    return (base, 1 if not pre else 0, pre)
+    if not pre:
+        return (base, (1, ()))
+    ids = []
+    for part in pre.split("."):
+        if part.isdigit():
+            ids.append((0, int(part), ""))
+        else:
+            ids.append((1, 0, part))
+    return (base, (0, tuple(ids)))
 
 
 def version_newer(candidate: str, current: str) -> bool:
@@ -315,6 +327,50 @@ def read_version(app_root) -> str:
         return lines[0].strip() if lines else ""
     except Exception:
         return ""
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _digest_pairs(pairs) -> str:
+    """Digest a tree from (relative_posix_path, file_sha256) pairs (shared with release_manifest)."""
+    h = hashlib.sha256()
+    for rel, fh in sorted((str(r), str(f).lower()) for r, f in pairs):
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(fh.encode("ascii"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def assets_digest(app_root, rel_root: str = "assets") -> str:
+    """Deterministic digest over the local assets tree (relative path + file sha256)."""
+    base = Path(app_root) / rel_root
+    pairs = []
+    if base.is_dir():
+        for p in base.rglob("*"):
+            if p.is_file():
+                try:
+                    fh = _sha256_file(p)
+                except Exception:
+                    fh = ""
+                pairs.append((p.relative_to(base).as_posix(), fh))
+    return _digest_pairs(pairs)
+
+
+def read_runtime_meta(app_root, runtime_id: str) -> dict:
+    """Read runtime/runtimes/<id>/runtime.json metadata (empty dict if missing/unreadable)."""
+    try:
+        meta = json.loads((runtime_dir(app_root) / "runtimes" / str(runtime_id) / "runtime.json")
+                          .read_text(encoding="utf-8"))
+        return meta if isinstance(meta, dict) else {}
+    except Exception:
+        return {}
 
 
 def portable_platform() -> str:
@@ -433,7 +489,13 @@ def validate_manifest(m) -> dict:
     if version_key(app.get("version")) is None:
         raise ValueError("manifest app.version invalid")
     _validate_artifact(app, "app")
+    req_app = app.get("requirements_sha256")
+    if req_app is not None:
+        req_app = str(req_app).strip().lower()
+        if not re.match(r"^[0-9a-f]{64}$", req_app):
+            raise ValueError("manifest app.requirements_sha256 invalid")
     rt = m.get("runtime")
+    rt_req = None
     if rt is not None:
         if not isinstance(rt, dict):
             raise ValueError("manifest runtime section invalid")
@@ -443,6 +505,21 @@ def validate_manifest(m) -> dict:
         if not str(rt.get("platform") or "").strip():
             raise ValueError("manifest runtime.platform missing")
         _validate_artifact(rt, "runtime")
+        rreq = rt.get("requirements_sha256")
+        if rreq is not None:
+            rt_req = str(rreq).strip().lower()
+            if not re.match(r"^[0-9a-f]{64}$", rt_req):
+                raise ValueError("manifest runtime.requirements_sha256 invalid")
+    if req_app is not None and rt_req is not None and req_app != rt_req:
+        raise ValueError("manifest app/runtime requirements_sha256 mismatch")
+    assets = m.get("assets")
+    if assets is not None:
+        if not isinstance(assets, dict):
+            raise ValueError("manifest assets section invalid")
+        _validate_artifact(assets, "assets")
+        digest = str(assets.get("digest") or "").strip().lower()
+        if not re.match(r"^[0-9a-f]{64}$", digest):
+            raise ValueError("manifest assets.digest invalid")
     return m
 
 
@@ -457,7 +534,21 @@ def _download_once(url: str, part: Path) -> None:
     if have > 0:
         headers["Range"] = f"bytes={have}-"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=30.0) as r:
+    try:
+        resp = urllib.request.urlopen(req, timeout=30.0)
+    except urllib.error.HTTPError as e:
+        if e.code == 416 and have > 0:
+            # Existing .part is at/over the full size; restart from byte 0.
+            try:
+                part.unlink()
+            except Exception:
+                pass
+            resp = urllib.request.urlopen(
+                urllib.request.Request(url, headers={"User-Agent": "OpenDub-updater"}), timeout=30.0)
+            have = 0
+        else:
+            raise
+    with resp as r:
         status = getattr(r, "status", None) or getattr(r, "code", None)
         mode = "ab" if (have > 0 and status == 206) else "wb"
         with open(part, mode) as f:
@@ -469,28 +560,46 @@ def download_file(url: str, dest: Path, sha256: str, size=None, retries: int = 3
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
+    want_sha = str(sha256).lower()
+
+    def _part_ok() -> bool:
+        try:
+            if not part.is_file():
+                return False
+            if size is not None and part.stat().st_size != int(size):
+                return False
+            return _sha256_file(part).lower() == want_sha
+        except Exception:
+            return False
+
+    # A leftover complete/valid download can be promoted without touching the network.
+    if _part_ok():
+        os.replace(part, dest)
+        return
+
     last = None
     for attempt in range(1, max(1, int(retries)) + 1):
         try:
             _download_once(url, part)
-            h = hashlib.sha256()
-            with open(part, "rb") as f:
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                    h.update(chunk)
-            got = h.hexdigest()
-            if got.lower() != str(sha256).lower():
-                raise ValueError(f"SHA-256 mismatch (got {got[:12]}…, expected {str(sha256)[:12]}…)")
+            got = _sha256_file(part).lower()
+            if got != want_sha:
+                raise ValueError(f"SHA-256 mismatch (got {got[:12]}…, expected {want_sha[:12]}…)")
             if size is not None and part.stat().st_size != int(size):
                 raise ValueError(f"size mismatch (got {part.stat().st_size}, expected {int(size)})")
             os.replace(part, dest)
             return
         except Exception as e:
             last = e
-            if isinstance(e, ValueError):
+            if (isinstance(e, ValueError)
+                    or (isinstance(e, urllib.error.HTTPError)
+                        and e.code in (400, 401, 403, 404, 410, 416))):
                 try:
                     part.unlink()
                 except Exception:
                     pass
+            if (isinstance(e, urllib.error.HTTPError)
+                    and 400 <= e.code < 500 and e.code not in (408, 416, 429)):
+                break
             if attempt < retries:
                 time.sleep(min(2.0, 0.5 * attempt))
     raise ValueError(f"download failed: {_short_err(last)}")
@@ -583,6 +692,15 @@ def _atomic_text(path: Path, text: str) -> None:
             pass
 
 
+class PartialApplyError(Exception):
+    """Raised when some files were already replaced before a later copy failed."""
+
+    def __init__(self, changed: list[str], message: str, kind: str = "app"):
+        super().__init__(message)
+        self.changed = list(changed)
+        self.kind = kind
+
+
 def apply_app_archive(app_root: Path, zip_path: Path, expected_version: str) -> list[str]:
     """Extract app archive into a staging folder, verify, then copy changed app files atomically.
     Reserved paths (runtime, models, llama-cpp, config, outputs, ...) are rejected."""
@@ -612,7 +730,41 @@ def apply_app_archive(app_root: Path, zip_path: Path, expected_version: str) -> 
                 continue
             if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
                 continue
-            _atomic_copy(src, dst)
+            try:
+                _atomic_copy(src, dst)
+            except Exception as e:
+                raise PartialApplyError(changed, f"app file copy failed at {rel}: {e}", kind="app") from e
+            changed.append(rel)
+        return changed
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def apply_assets_archive(app_root: Path, zip_path: Path) -> list[str]:
+    """Stage and copy an assets archive (all entries under assets/), skipping unchanged files."""
+    app_root = Path(app_root).resolve()
+    updates = app_root / "tmp" / "updates"
+    updates.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix="assets-", dir=str(updates)))
+    try:
+        files = extract_zip_safe(zip_path, stage, MAX_APP_ARCHIVE_BYTES)
+        if not files:
+            raise ValueError("assets archive is empty")
+        for rel in files:
+            if rel.split("/")[0] != "assets":
+                raise ValueError(f"assets archive contains non-assets path: {rel}")
+        changed: list[str] = []
+        for rel in sorted(files):
+            src = stage / rel
+            dst = app_root / rel
+            if not src.is_file():
+                continue
+            if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
+                continue
+            try:
+                _atomic_copy(src, dst)
+            except Exception as e:
+                raise PartialApplyError(changed, f"asset copy failed at {rel}: {e}", kind="assets") from e
             changed.append(rel)
         return changed
     finally:
@@ -639,6 +791,15 @@ def install_runtime_archive(app_root: Path, zip_path: Path, runtime_id: str) -> 
             exe_ok = any((py / n).is_file() for n in ("pythonw.exe", "python.exe", "bin/python3"))
             if not exe_ok:
                 raise ValueError("runtime archive missing python executable")
+            meta_path = staging / "runtime.json"
+            if meta_path.is_file():
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                except Exception as e:
+                    raise ValueError(f"runtime archive runtime.json unreadable: {e}")
+                mid = str((meta or {}).get("id") or "").strip()
+                if mid and mid != runtime_id:
+                    raise ValueError(f"runtime archive id {mid!r} does not match expected {runtime_id!r}")
             try:
                 os.replace(staging, final)
             except Exception:
@@ -693,6 +854,8 @@ def _portable_check(app_root: Path, configured_manifest: str = "") -> tuple[dict
         "latest_version": "",
         "app_update": False,
         "runtime_update": False,
+        "assets_update": False,
+        "assets_digest": "",
         "runtime_active": state["active"],
         "runtime_previous": state["previous"],
         "runtime_latest": "",
@@ -717,12 +880,33 @@ def _portable_check(app_root: Path, configured_manifest: str = "") -> tuple[dict
         if str(rt.get("platform") or "").strip().lower() == portable_platform():
             rid = str(rt["id"]).strip()
             info["runtime_latest"] = rid
-            info["runtime_update"] = bool(rid != state["active"])
-    info["available"] = bool(app_update or info["runtime_update"])
+            if rid != state["active"]:
+                info["runtime_update"] = True
+            else:
+                exp_req = str(rt.get("requirements_sha256") or "").strip().lower()
+                if exp_req:
+                    meta = read_runtime_meta(app_root, rid)
+                    got_req = str(meta.get("requirements_sha256") or "").strip().lower()
+                    if got_req and got_req != exp_req:
+                        info["ok"] = False
+                        info["error"] = ("runtime metadata mismatch: active runtime "
+                                         f"{rid} does not match release requirements; reinstall the full portable ZIP")
+                        info["detail"] = info["error"]
+                        info["available"] = False
+                        return info, manifest
+    assets = manifest.get("assets")
+    if isinstance(assets, dict):
+        cur_dig = assets_digest(app_root)
+        info["assets_digest"] = cur_dig
+        info["assets_update"] = bool(str(assets.get("digest") or "").strip().lower() != cur_dig)
+    assets_update = info["assets_update"]
+    info["available"] = bool(app_update or info["runtime_update"] or assets_update)
     if info["available"]:
         parts = []
         if app_update:
             parts.append(f"app {info['app_version'] or 'unknown'} → {latest}")
+        if assets_update:
+            parts.append("assets")
         if info["runtime_update"]:
             parts.append(f"runtime {state['active'] or 'legacy'} → {info['runtime_latest']}")
         info["detail"] = "update available: " + ", ".join(parts)
@@ -746,6 +930,7 @@ def _portable_update(app_root: Path, configured_manifest: str = "") -> dict:
     updates = app_root / "tmp" / "updates"
     updates.mkdir(parents=True, exist_ok=True)
     app_changed: list[str] = []
+    assets_changed: list[str] = []
     runtime_changed: list[str] = []
     try:
         app = manifest["app"]
@@ -755,6 +940,12 @@ def _portable_update(app_root: Path, configured_manifest: str = "") -> dict:
             safe_ver = re.sub(r"[^A-Za-z0-9._-]", "_", ver)[:40] or "app"
             app_zip = updates / f"app-{safe_ver}.zip"
             download_file(str(app["archive_url"]), app_zip, str(app["sha256"]).lower(), app.get("size"))
+        assets = manifest.get("assets")
+        assets_zip = None
+        if info.get("assets_update") and isinstance(assets, dict):
+            dig = str(assets.get("digest") or "").strip().lower() or "assets"
+            assets_zip = updates / f"assets-{dig[:12]}.zip"
+            download_file(str(assets["archive_url"]), assets_zip, str(assets["sha256"]).lower(), assets.get("size"))
         rt = manifest.get("runtime")
         rt_zip = None
         do_runtime = bool(isinstance(rt, dict) and info.get("runtime_update")
@@ -764,7 +955,7 @@ def _portable_update(app_root: Path, configured_manifest: str = "") -> dict:
             rt_zip = updates / f"runtime-{rid}.zip"
             download_file(str(rt["archive_url"]), rt_zip, str(rt["sha256"]).lower(), rt.get("size"))
 
-        # Everything verified: apply app files first, then install/activate the new runtime.
+        # Everything verified: apply app files, then assets, then install/activate the new runtime.
         if app_zip is not None:
             app_changed = apply_app_archive(app_root, app_zip, str(app["version"]).strip())
             info["files_applied"] = app_changed
@@ -773,6 +964,12 @@ def _portable_update(app_root: Path, configured_manifest: str = "") -> dict:
             info["app_version"] = read_version(app_root)
             try:
                 app_zip.unlink()
+            except Exception:
+                pass
+        if assets_zip is not None:
+            assets_changed = apply_assets_archive(app_root, assets_zip)
+            try:
+                assets_zip.unlink()
             except Exception:
                 pass
         if rt_zip is not None:
@@ -786,19 +983,41 @@ def _portable_update(app_root: Path, configured_manifest: str = "") -> dict:
             info["runtime_active"] = st["active"]
             info["runtime_previous"] = st["previous"]
     except Exception as e:
+        if isinstance(e, PartialApplyError):
+            if e.kind == "assets":
+                assets_changed = e.changed
+            else:
+                app_changed = e.changed
+        partial = bool(app_changed or assets_changed or runtime_changed)
         info["ok"] = False
+        info["applied"] = partial
+        info["available"] = False
         info["error"] = f"update failed: {_short_err(e)}"
-        info["detail"] = info["error"]
+        if partial:
+            done = []
+            if app_changed:
+                done.append(f"app files ({len(app_changed)})")
+            if assets_changed:
+                done.append(f"asset files ({len(assets_changed)})")
+            if runtime_changed:
+                done.append("runtime")
+            info["detail"] = ("partial update applied: " + ", ".join(done)
+                              + f"; then failed: {_short_err(e)} — restart OpenDub and check for updates again")
+        else:
+            info["detail"] = info["error"]
         return info
 
-    info["applied"] = bool(app_changed or runtime_changed)
+    info["applied"] = bool(app_changed or assets_changed or runtime_changed)
     if info["applied"]:
         info["app_update"] = False
+        info["assets_update"] = False
         info["runtime_update"] = False
         info["available"] = False
         parts = []
         if app_changed:
             parts.append(f"app {info.get('latest_version') or app.get('version')}")
+        if assets_changed:
+            parts.append("assets")
         if runtime_changed:
             parts.append(f"runtime {info.get('runtime_active') or manifest.get('runtime', {}).get('id', '')}")
         info["detail"] = "updated: " + ", ".join(parts) + " — restart OpenDub to run the new code"
