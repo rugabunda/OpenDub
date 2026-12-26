@@ -1,7 +1,8 @@
 # OpenDub
 
 <p align="center">
-  <img src="assets/splash.gif" width="520" alt="OpenDub splash screen">
+  <img src="assets/splash.gif" width="520" alt="OpenDub splash screen"><br>
+  <sub><a href="assets/opendub-demo.mp4">open the demo video</a></sub>
 </p>
 
 <p align="center">
@@ -17,11 +18,6 @@
   <a href="#performance-and-hardware">Performance</a> ·
   <a href="#updating-and-syncing-an-installed-copy">Updating</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
-</p>
-
-<p align="center">
-  <video src="assets/opendub-demo.mp4" controls width="600" title="OpenDub demo — live Arabic to English dubbing"></video><br>
-  <sub>Live Arabic → English in <strong>App (Mute and Dub Over)</strong> mode · <a href="assets/opendub-demo.mp4">open the demo video</a></sub>
 </p>
 
 OpenDub listens to audio playing on your computer, recognizes the speech, translates it, and speaks the result through your speakers or headphones. It is a desktop GUI application built on **faster-whisper**, **llama.cpp** (Qwen3-TTS and Hy-MT3-1.8B) and **ONNX Runtime**.
