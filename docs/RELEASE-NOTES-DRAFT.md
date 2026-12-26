@@ -42,25 +42,26 @@ Clones the actual speaker from live captured speech instead of a saved reference
 #### Cost and efficiency
 
 - The live profile adds little per-chunk work: gender classification is skipped (roughly 5 ms/chunk saved), reference encoding is cached once the profile locks, and `/tts` already carried a similarly sized reference clip for preset voices, so TTS cost is unchanged.
-- Diarization off (one shared live profile) is the lowest-latency voice mode. With diarization on, polyvoice adds about **0.4–0.6 s CPU per 4 s chunk** on the critical path before TTS (measured on a 12-core desktop).
+- Diarization off (per-chunk cloning, no speaker tracking) is the lowest-latency voice mode. With diarization on, polyvoice adds about **0.4–0.6 s CPU per 4 s chunk** on the critical path before TTS (measured on a 12-core desktop).
 - Memory for up to 8 live profiles is about **4 MB**.
 
 ### 2. Diarization with Realtime clone
 
-Enable **Different voice per speaker (diarization)** to track speakers and give each one a live profile. Both modes grow a profile to about **8 s and then freeze** — including with diarization on; the difference is what feeds the profile and whether voices switch as speakers change.
+Enable **Different voice per speaker (diarization)** to track speakers and give each one a live profile. With diarization off there is no speaker limit and the voice is cloned per chunk from the live audio; with diarization on, each tracked speaker's profile grows to about **8 s and then freezes**.
 
 | | Diarization off | Diarization on |
 |---|---|---|
-| Profiles | One shared profile built from the combined audio of all speakers (not a per-speaker clone) | One profile per tracked speaker, built only from that speaker's sliced turns |
-| Growth | Grows to ~8 s, then freezes | Each speaker's profile grows to ~8 s, then freezes |
-| Voice changes | Same mixed voice for every chunk; early chunks may shift, and multiple speakers' timbres may blend or skew toward whoever spoke most | Voice switches as the tracked speaker changes |
+| Speakers | Unlimited | Up to 8 tracked speakers (extra speakers fold into speaker 1) |
+| Profiles | Voice cloned per chunk from the live audio (not split per speaker) | One profile per tracked speaker, built only from that speaker's sliced turns |
+| Growth | Follows each chunk's live audio | Each speaker's profile grows to ~8 s, then freezes |
+| Voice changes | Follows whoever is speaking in each chunk; overlapping speakers blend in that chunk's clone | Voice switches as the tracked speaker changes |
 | Uncertain speaker | n/a | Reuses the previous live voice without updating any profile |
-| Overlap in one chunk | One voice | One voice (that chunk's assigned speaker) |
-| Wrong-voice risk | No speaker IDs to misassign; shared voice may not match any individual | Correct when tracking is right; a bad merge/split or first match can lock the wrong voice for the session |
+| Overlap in one chunk | One voice (that chunk's clone, speakers blended) | One voice (that chunk's assigned speaker) |
+| Wrong-voice risk | No speaker IDs to misassign; the per-chunk clone can blend speakers or shift when the speaker changes | Correct when tracking is right; a bad merge/split or first match can lock the wrong voice for the session |
 | Cost & logs | Lowest latency; `→ live voice (4.1s)` | Polyvoice adds ~0.4–0.6 s CPU per 4 s chunk; `→ live spk 1 (6.2s)` |
 
-- **Speaker cap:** up to **8** speakers get live profiles. Extra speakers fold into speaker 1 (`sid 0`) and keep reusing the voices locked earlier in the session rather than creating new ones. Profiles log once when locked.
-- **Live toggle, no restart:** enabling diarization loads polyvoice lazily on the next chunk and starts per-speaker profiles from that point (it has no retroactive speaker history); disabling returns to the separately kept shared profile. Profiles are namespaced by mode so voices cannot mix.
+- **Speaker cap with diarization on:** up to **8** speakers get live profiles. Extra speakers fold into speaker 1 (`sid 0`) and keep reusing the voices locked earlier in the session rather than creating new ones. Profiles log once when locked.
+- **Live toggle, no restart:** enabling diarization loads polyvoice lazily on the next chunk and starts per-speaker profiles from that point (it has no retroactive speaker history); disabling returns to per-chunk cloning. Profiles are namespaced by mode so voices cannot mix.
 - **Overlapping speakers** in one chunk still receive a single TTS voice; **gender matching is ignored/disabled** while realtime clone is selected.
 
 ### 3. Clear voices button
@@ -68,7 +69,7 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 New **Clear voices** button beside **Preview voice**, with its own **(i)** card:
 
 - Enabled only with Realtime clone; disabled (with an explanatory log) otherwise.
-- While dubbing, clears all live voice profiles (shared and per-speaker), resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 s to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
+- While dubbing, clears all live voice profiles and per-chunk clone state, resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 s to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
 - Use it when a wrong voice gets locked or speakers change.
 
 ### 4. Whisper repetition guard fix
