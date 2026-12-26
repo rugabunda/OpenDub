@@ -427,6 +427,16 @@ def _as_float(v, default: float) -> float:
         return default
 
 
+def live_auto_clear_seconds(cfg) -> float:
+    """Auto-clear interval (seconds) for Realtime clone, clamped to 1-3600 s."""
+    return max(1.0, min(3600.0, _as_float(cfg.get("auto_clear_seconds"), 60.0)))
+
+
+def live_auto_clear_due(cfg, last_t: float, now: float) -> bool:
+    """True when auto-clear is enabled and the interval has elapsed since last_t."""
+    return bool(cfg.get("auto_clear_voices")) and (now - last_t) >= live_auto_clear_seconds(cfg)
+
+
 def _acquire_instance_lock():
     """Exclusive non-blocking lock on tmp/opendub.lock. Returns (file_handle, already_running).
     file_handle None with already_running False means the lock mechanism is unavailable (never block startup)."""
@@ -844,6 +854,8 @@ DEFAULTS = {
     "background_volume": 100,  # background bed (music/noise layer) playback volume, percent (0-100), applied live
     "gender_match": False,     # per chunk: pick a male/female bank voice matching the detected speaker gender
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
+    "auto_clear_voices": False,  # Realtime clone: periodically clear live voice profiles while dubbing
+    "auto_clear_seconds": 60,    # auto-clear interval (s), clamped 1-3600
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
     "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
@@ -1927,6 +1939,16 @@ class DubEngine:
         """Ask the worker to discard live voice profiles and diarization anchors (Realtime clone)."""
         self._clear_voices_ev.set()
 
+    def set_auto_clear(self, enabled, seconds):
+        """Enable/disable periodic live-voice clearing and set its interval (s); applies live."""
+        try:
+            secs = int(round(live_auto_clear_seconds({"auto_clear_seconds": seconds})))
+        except Exception:
+            secs = 60
+        self.cfg["auto_clear_voices"] = bool(enabled)
+        self.cfg["auto_clear_seconds"] = secs
+        return secs
+
     def set_volume(self, percent):
         """Live dub playback volume, 0-100 % (applies to the next audio blocks)."""
         try:
@@ -2291,22 +2313,40 @@ class DubEngine:
             _ensure_gender()
         if self.cfg.get("speaker_voices"):
             _ensure_tracker()
+        def _reset_live_voices(note=""):
+            nonlocal last_live_ref
+            live_book.profiles.clear()
+            last_live_ref = None
+            d_state["voices"].clear()
+            tr = d_state.get("tracker")
+            if tr is not None:
+                try:
+                    tr.reset()
+                except Exception:
+                    pass
+            self.log(f"realtime clone: voices cleared{note} — rebuilding live profiles")
+
         if live_clone:
             self.log("realtime clone: live voice from captured speech"
                      + (" per speaker (diarization)" if self.cfg.get("speaker_voices") else ""))
+        t_last_clear = time.monotonic()
         while not self.stop_ev.is_set():
+            do_clear = False
+            clear_note = ""
             if self._clear_voices_ev.is_set():
                 self._clear_voices_ev.clear()
-                live_book.profiles.clear()
-                last_live_ref = None
-                d_state["voices"].clear()
-                tr = d_state.get("tracker")
-                if tr is not None:
-                    try:
-                        tr.reset()
-                    except Exception:
-                        pass
-                self.log("realtime clone: voices cleared — rebuilding live profiles")
+                do_clear = True
+                t_last_clear = time.monotonic()
+            if live_clone and self.cfg.get("auto_clear_voices"):
+                auto_secs = live_auto_clear_seconds(self.cfg)
+                if live_auto_clear_due(self.cfg, t_last_clear, time.monotonic()):
+                    do_clear = True
+                    clear_note = f" (auto every {auto_secs:g}s)"
+                    t_last_clear = time.monotonic()
+            else:
+                t_last_clear = time.monotonic()      # clock starts when enabled/live
+            if do_clear and live_clone:
+                _reset_live_voices(clear_note)
             try:
                 seg = self.chunks_q.get(timeout=0.25)
                 is_idle = False
@@ -3486,6 +3526,10 @@ INFO_TIPS = {
                     "Realtime clone only: discards the current live voice profiles (and diarization "
                     "speaker IDs) so the next chunks rebuild voices from fresh speech. Use when a wrong "
                     "voice gets locked."),
+    "autoclear": ("Auto-clear voices every",
+                  "Realtime clone only: automatically clears live voice profiles and diarization speaker IDs "
+                  "every set number of seconds while dubbing, so the next chunks rebuild voices from fresh "
+                  "speech instead of keeping a locked voice. Same effect as Clear voices."),
     "customref": ("Custom reference clip",
                   "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
                   "Used when 'Custom reference clip…' is selected; a matching transcript improves results."),
@@ -4056,6 +4100,8 @@ class OpenDubApp(_TkStub):
             cfg["capture_mode"] = "app"
         cfg["mic_device"] = str(cfg.get("mic_device") or "").strip()
         cfg["mic_bleed_guard"] = bool(cfg.get("mic_bleed_guard", False))
+        cfg["auto_clear_voices"] = bool(cfg.get("auto_clear_voices", False))
+        cfg["auto_clear_seconds"] = int(round(live_auto_clear_seconds(cfg)))
         return cfg
 
     def _collect_cfg(self):
@@ -4073,6 +4119,8 @@ class OpenDubApp(_TkStub):
             "ref_text": self.v_reftext.get().strip(),
             "gender_match": bool(self.v_gender.get()),
             "speaker_voices": bool(self.v_diar.get()),
+            "auto_clear_voices": bool(self.v_auto_clear.get()),
+            "auto_clear_seconds": self._auto_clear_secs(),
             "keep_background": bool(self.v_bg.get()),
             "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
             "collapse_repeats": bool(self.v_collapse.get()),
@@ -4200,6 +4248,8 @@ class OpenDubApp(_TkStub):
         ttk.Label(v, text=_t(VOICE_HINT), style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
         self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
+        self.v_auto_clear = tk.BooleanVar(value=bool(self.cfg.get("auto_clear_voices", False)))
+        self.v_auto_clear_s = tk.StringVar(value=str(int(round(live_auto_clear_seconds(self.cfg)))))
         vmf = ttk.Frame(v)
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.chk_gender = ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
@@ -4209,16 +4259,28 @@ class OpenDubApp(_TkStub):
         ttk.Checkbutton(vmf, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
                         command=self._on_voice_mode_change).pack(side="left", padx=(16, 0))
         self._info_btn(vmf, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
+        vaf = ttk.Frame(v)
+        vaf.grid(row=3, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.chk_auto_clear = ttk.Checkbutton(vaf, text=_t("Auto-clear voices every"), variable=self.v_auto_clear,
+                                              command=self._on_auto_clear_change)
+        self.chk_auto_clear.pack(side="left")
+        self.sp_auto_clear = ttk.Spinbox(vaf, from_=1, to=3600, increment=5, textvariable=self.v_auto_clear_s,
+                                         width=6, command=self._on_auto_clear_change)
+        self.sp_auto_clear.pack(side="left", padx=(4, 0))
+        self.sp_auto_clear.bind("<FocusOut>", self._on_auto_clear_change)
+        self.sp_auto_clear.bind("<Return>", self._on_auto_clear_change)
+        ttk.Label(vaf, text="s", style="Hint.TLabel").pack(side="left", padx=(2, 0))
+        self._info_btn(vaf, *INFO_TIPS["autoclear"]).pack(side="left", padx=(1, 0))
         self._sync_voice_choice_ui()
         self._lbl_info(v, "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
                        *INFO_TIPS["customref"], style="Hint.TLabel").grid(
-                           row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+                           row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
-        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
-        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
+        ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
+        ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=5, column=2, sticky="e", pady=(2, 2))
         self.v_reftext = tk.StringVar(value=self.cfg["ref_text"])
-        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=5, column=0, columnspan=2, sticky="we", padx=(0, 4))
-        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=5, column=2, sticky="w", padx=(4, 0))
+        ttk.Entry(v, textvariable=self.v_reftext, width=58).grid(row=6, column=0, columnspan=2, sticky="we", padx=(0, 4))
+        ttk.Label(v, text=_t("transcript (optional)"), style="Hint.TLabel").grid(row=6, column=2, sticky="w", padx=(4, 0))
         v.columnconfigure(1, weight=1)
 
         # audio
@@ -4821,9 +4883,13 @@ class OpenDubApp(_TkStub):
                 self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
                 self.btn_clear_voices.state(["!disabled"])
+                self.chk_auto_clear.state(["!disabled"])
+                self.sp_auto_clear.state(["!disabled"])
             else:
                 self.chk_gender.state(["!disabled"])
                 self.btn_clear_voices.state(["disabled"])
+                self.chk_auto_clear.state(["disabled"])
+                self.sp_auto_clear.state(["disabled"])
         except Exception:
             pass
 
@@ -4840,6 +4906,35 @@ class OpenDubApp(_TkStub):
             self._ui_log("clear voices: clearing live profiles…")
         except Exception as e:
             self._ui_log(f"clear voices error: {_short_err(e)}")
+
+    def _auto_clear_secs(self):
+        """Spinbox value clamped to 1-3600 s; invalid text falls back to the saved value."""
+        try:
+            secs = float(str(self.v_auto_clear_s.get()).strip().replace(",", "."))
+        except Exception:
+            secs = live_auto_clear_seconds({"auto_clear_seconds": self.cfg.get("auto_clear_seconds", 60)})
+        return int(round(max(1.0, min(3600.0, secs))))
+
+    def _on_auto_clear_change(self, *_):
+        """Auto-clear toggle/interval changed: normalize, save, and apply live to a running engine."""
+        secs = self._auto_clear_secs()
+        self.v_auto_clear_s.set(str(secs))
+        enabled = bool(self.v_auto_clear.get())
+        old_enabled = bool(self.cfg.get("auto_clear_voices", False))
+        old_secs = int(round(live_auto_clear_seconds({"auto_clear_seconds": self.cfg.get("auto_clear_seconds", 60)})))
+        if enabled == old_enabled and secs == old_secs:
+            return
+        if self.engine is not None:
+            try:
+                secs = self.engine.set_auto_clear(enabled, secs)
+            except Exception:
+                pass
+        self.cfg["auto_clear_voices"] = enabled
+        self.cfg["auto_clear_seconds"] = secs
+        self._save_cfg()
+        if self.v_voice.get() == REALTIME_CLONE_LABEL:
+            self._ui_log(f"auto-clear voices: every {secs} s (while dubbing)" if enabled
+                         else "auto-clear voices: off")
 
     def _on_voice_mode_change(self, *_):
         """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""

@@ -1530,3 +1530,37 @@ _CLEAR_VOICES_T = {
 for _lang, _txt in _CLEAR_VOICES_BTN.items():
     UI_STRINGS.setdefault(_lang, {})["Clear voices"] = _txt
     UI_STRINGS.setdefault(_lang, {})[_CLEAR_VOICES_EN] = _CLEAR_VOICES_T[_lang]
+
+# ---------- Auto-clear voices option + info card ----------
+_AUTO_CLEAR_EN = (
+    "Realtime clone only: automatically clears live voice profiles and diarization speaker IDs "
+    "every set number of seconds while dubbing, so the next chunks rebuild voices from fresh "
+    "speech instead of keeping a locked voice. Same effect as Clear voices."
+)
+_AUTO_CLEAR_LABEL = {
+    "es": "Borrar voces automáticamente cada",
+    "fr": "Effacer automatiquement les voix toutes les",
+    "de": "Stimmen automatisch löschen alle",
+    "it": "Cancella voci automaticamente ogni",
+    "pt": "Limpar vozes automaticamente a cada",
+    "ru": "Автоочистка голосов каждые",
+    "ja": "音声を自動クリア（間隔）",
+    "ko": "음성 자동 지우기 간격",
+    "zh": "自动清除声音间隔",
+    "ar": "مسح الأصوات تلقائيًا كل",
+}
+_AUTO_CLEAR_T = {
+    "es": "Solo Clon en tiempo real: borra automáticamente los perfiles de voz en vivo y los ID de hablante de la diarización cada cierto número de segundos durante el doblaje, para que los siguientes fragmentos reconstruyan las voces desde audio nuevo en lugar de mantener una voz fijada. Igual que Borrar voces.",
+    "fr": "Clone en temps réel uniquement : efface automatiquement les profils de voix en direct et les ID de locuteur de la diarisation toutes les N secondes pendant le doublage, afin que les segments suivants reconstruisent les voix à partir d'audio frais au lieu de garder une voix verrouillée. Identique à Effacer les voix.",
+    "de": "Nur Echtzeit-Klon: löscht während des Dubbings alle eingestellten Sekunden automatisch die Live-Stimmprofile und die Sprecher-IDs der Diarisierung, damit die nächsten Blöcke Stimmen aus neuem Audio aufbauen, statt eine festgeschriebene Stimme zu behalten. Wie Stimmen löschen.",
+    "it": "Solo Clone in tempo reale: cancella automaticamente i profili vocali dal vivo e gli ID parlante della diarizzazione ogni N secondi durante il doppiaggio, così i segmenti successivi ricostruiscono le voci da audio nuovo invece di mantenere una voce bloccata. Come Cancella voci.",
+    "pt": "Somente Clone em tempo real: limpa automaticamente os perfis de voz ao vivo e os IDs de falante da diarização a cada número definido de segundos durante a dublagem, para que os próximos trechos reconstruam as vozes a partir de áudio novo em vez de manter uma voz travada. Igual a Limpar vozes.",
+    "ru": "Только Клон в реальном времени: во время дубляжа автоматически сбрасывает живые профили голоса и ID говорящих диаризации каждые заданные секунды, чтобы следующие фрагменты построили голоса заново из нового звука, а не сохраняли закреплённый голос. То же, что Сбросить голоса.",
+    "ja": "リアルタイムクローン専用：ダブ中に設定した秒数ごとに、ライブ音声プロファイルと話者分離の話者 ID を自動で破棄し、固定された声を保ち続けずに次のチャンクから新しい音声で声を作り直します。「音声をクリア」と同じ動作。",
+    "ko": "실시간 복제 전용: 더빙 중 설정한 초마다 라이브 음성 프로필과 화자 분리 화자 ID를 자동으로 버려, 고정된 음성을 유지하지 않고 다음 청크부터 새 음성으로 다시 만듭니다. '음성 지우기'와 동일.",
+    "zh": "仅实时克隆：配音时每隔设定的秒数自动丢弃实时声音档案和说话人分离的说话人 ID，让后续片段用新语音重建声音，而不是保留已锁定的声音。等同于“清除声音”。",
+    "ar": "للاستنساخ المباشر فقط: يمسح تلقائيًا ملفات الصوت المباشرة ومعرّفات المتحدثين من تمييز المتحدثين كل عدد محدد من الثواني أثناء الدبلجة، لإعادة بناء الأصوات من صوت جديد في المقاطع التالية بدل الإبقاء على صوت مثبّت. مثل مسح الأصوات.",
+}
+for _lang, _txt in _AUTO_CLEAR_LABEL.items():
+    UI_STRINGS.setdefault(_lang, {})["Auto-clear voices every"] = _txt
+    UI_STRINGS.setdefault(_lang, {})[_AUTO_CLEAR_EN] = _AUTO_CLEAR_T[_lang]
