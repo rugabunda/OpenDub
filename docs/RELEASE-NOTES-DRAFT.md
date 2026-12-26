@@ -89,9 +89,9 @@ Portable installs now update from a published release manifest instead of requir
 - **Source git installs** keep the faster incremental `git fetch/pull --ff-only` + changed-file sync path (`runtime/` is excluded from sync), and git checks/sync no longer flash console windows (`CREATE_NO_WINDOW`).
 - **Updater hardening:** SemVer ordering (build metadata ignored, numeric prerelease identifiers), resumable downloads (valid leftover `.part` promoted; HTTP 416 recovery), partial-apply reporting (prompts restart/retry rather than misreporting “Update available”), check-only error status preservation, and release-manifest archive preflight validation via `scripts/release_manifest.py`. Schema, layout, security, and release steps are documented in `docs/UPDATER.md`.
 
-### 6. Changelog button
+### 6. Changelog button + footer version
 
-New footer **Changelog** button opens release notes from the manifest (`notes_url`) or a GitHub compare/releases page for git source installs, falling back to the upstream releases page. Localized in all UI languages.
+New footer **Changelog** button opens release notes from the manifest (`notes_url`) or a GitHub compare/releases page for git source installs, falling back to the upstream releases page. Localized in all UI languages. The running app version (`v0.1.2`) is shown in the footer.
 
 ### 7. Verification
 

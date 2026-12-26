@@ -84,6 +84,17 @@ except Exception as _e:  # missing pip packages -> app still opens and offers to
         raise RuntimeError("numpy/scipy not installed")
 
 ROOT = Path(__file__).resolve().parent
+
+
+def app_version() -> str:
+    """Running app version from the VERSION file ('' when unavailable)."""
+    try:
+        lines = (ROOT / "VERSION").read_text(encoding="utf-8").splitlines()
+        return lines[0].strip() if lines else ""
+    except Exception:
+        return ""
+
+
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 # local-first layout (self-contained app folder); optional OPENDUB_LLAMA_DIR override
@@ -4542,6 +4553,9 @@ class OpenDubApp(_TkStub):
         self.grip.pack(side="right")
         self.grip.bind("<ButtonPress-1>", self._resize_start)
         self.grip.bind("<B1-Motion>", self._resize_drag)
+        _ver = app_version()
+        self.lbl_version = ttk.Label(foot, text=(f"v{_ver}" if _ver else ""), style="Hint.TLabel")
+        self.lbl_version.pack(side="right", padx=(0, 6))
         lg.pack(fill="both", expand=True)
         self.txt = tk.Text(lg, height=10, state="disabled", wrap="word", font=(MONO_FAMILY, 9))
         sb = ttk.Scrollbar(lg, command=self.txt.yview)
