@@ -24,6 +24,7 @@
 ## Portable auto-updates (release manifest)
 
 - Portable installs now check the published release manifest (`latest.json`, schema 1, stable channel only) from the footer like git installs; **Auto-update** remains opt-in.
+- New footer **Changelog** button opens the release notes (`notes_url` from the manifest) or a GitHub compare/releases page for git source installs. Source git checks and update sync no longer flash console windows (git child processes use `CREATE_NO_WINDOW`).
 - New app version is `0.2.0` (`VERSION` file). Portable updates download `OpenDub-<version>-app.zip` and verify SHA-256/size before applying changed app files atomically; models, config, outputs, llama.cpp runtimes and user files are never touched.
 - Runtimes are versioned: `runtime/runtimes/<runtime-id>/python/` with `runtime/active.txt` / `runtime/previous.txt`. A runtime archive (~200 MB) is downloaded only when the manifest runtime ID changes; the previous runtime is kept for fallback and older runtimes are pruned. Launchers (`OpenDub.vbs`, `OpenDub.cmd`, `opendub.sh`) resolve active → previous → legacy `runtime/python` → `.venv` → system Python.
 - Source git installs keep the faster incremental `git fetch/pull --ff-only` + changed-file sync path (`runtime/` is now excluded from sync).

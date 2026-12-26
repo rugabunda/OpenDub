@@ -42,6 +42,7 @@ BUILD_FILE = sync_installed.BUILD_FILE
 VERSION_FILE = "VERSION"
 MANIFEST_SCHEMA = 1
 PORTABLE_MANIFEST_URL = "https://github.com/rugabunda/OpenDub/releases/latest/download/latest.json"
+DEFAULT_CHANGELOG_URL = "https://github.com/rugabunda/OpenDub/releases"
 RUNTIME_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 RESERVED_APP_TOP = {".git", ".venv", "runtime", "models", "llama-cpp", "llama-cpp-linux",
                     "outputs", "_clips", "tmp"}
@@ -150,8 +151,29 @@ def _empty_info(app_root: Path) -> dict:
         "source": "", "target": "", "branch": "", "commit": "",
         "dirty": False, "behind": 0, "ahead": 0, "files": [], "file_count": 0,
         "pulled": 0, "files_applied": [], "remote": "", "no_remote": False,
-        "detail": "",
+        "detail": "", "notes_url": DEFAULT_CHANGELOG_URL,
     }
+
+
+def _github_remote_base(url: str) -> str:
+    """Return https://github.com/owner/repo for a GitHub remote URL, else ''."""
+    u = str(url or "").strip()
+    for prefix in ("https://github.com/", "http://github.com/", "git@github.com:",
+                   "ssh://git@github.com/"):
+        if u.startswith(prefix):
+            rest = u[len(prefix):].strip("/")
+            if rest.endswith(".git"):
+                rest = rest[:-4]
+            parts = rest.split("/")
+            if len(parts) == 2 and all(parts):
+                return f"https://github.com/{parts[0]}/{parts[1]}"
+            return ""
+    return ""
+
+
+def _git_remote_url(source: Path) -> str:
+    rc, url, _ = _git(source, "remote", "get-url", "origin")
+    return url if rc == 0 else ""
 
 
 def _git_check(app_root: Path, source: Path, target: str = "") -> dict:
@@ -204,6 +226,13 @@ def _git_check(app_root: Path, source: Path, target: str = "") -> dict:
                     info["ahead"] = int(cnt)
                 _, rsha, _ = _git(source, "rev-parse", "--short=12", "FETCH_HEAD")
                 info["remote_commit"] = rsha
+                _, full_remote, _ = _git(source, "rev-parse", "FETCH_HEAD")
+                gh = _github_remote_base(_git_remote_url(source))
+                if gh:
+                    if info["behind"] > 0 and head and full_remote:
+                        info["notes_url"] = f"{gh}/compare/{head}...{full_remote}"
+                    else:
+                        info["notes_url"] = f"{gh}/releases"
         else:
             info["warning"] = "source checkout has a detached HEAD; cannot fast-forward pull"
     else:
@@ -859,7 +888,7 @@ def _portable_check(app_root: Path, configured_manifest: str = "") -> tuple[dict
         "runtime_active": state["active"],
         "runtime_previous": state["previous"],
         "runtime_latest": "",
-        "notes_url": "",
+        "notes_url": DEFAULT_CHANGELOG_URL,
         "ok": False,
     })
     try:
@@ -872,7 +901,7 @@ def _portable_check(app_root: Path, configured_manifest: str = "") -> tuple[dict
     app = manifest["app"]
     latest = str(app["version"]).strip()
     info["latest_version"] = latest
-    info["notes_url"] = str(app.get("notes_url") or "")
+    info["notes_url"] = str(app.get("notes_url") or "").strip() or DEFAULT_CHANGELOG_URL
     app_update = version_newer(latest, info["app_version"])
     info["app_update"] = app_update
     rt = manifest.get("runtime")

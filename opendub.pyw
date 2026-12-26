@@ -3533,6 +3533,7 @@ class OpenDubApp(_TkStub):
         self._update_busy = False
         self._update_available = False
         self._update_applied = False
+        self._update_notes_url = ""
         self._info_map = {}
         self._info_btns = set()
         self._tip_win = None
@@ -4379,6 +4380,8 @@ class OpenDubApp(_TkStub):
         self.lbl_update.pack(side="left")
         self.btn_update = ttk.Button(foot, text=_t("Check for updates"), command=self._on_update_click)
         self.btn_update.pack(side="left", padx=(6, 0))
+        self.btn_changelog = ttk.Button(foot, text=_t("Changelog"), command=self._on_changelog_click)
+        self.btn_changelog.pack(side="left", padx=(4, 0))
         self.v_auto_update = tk.BooleanVar(value=bool(self.cfg.get("auto_update", False)))
         ttk.Checkbutton(foot, text=_t("Auto-update"), variable=self.v_auto_update,
                         command=self._on_auto_update_toggle).pack(side="left", padx=(10, 0))
@@ -4893,6 +4896,22 @@ class OpenDubApp(_TkStub):
         apply = bool(getattr(self, "_update_available", False)) and not bool(getattr(self, "_update_applied", False))
         self._start_update_task(apply=apply)
 
+    def _on_changelog_click(self, *_):
+        url = str(getattr(self, "_update_notes_url", "") or "").strip()
+        if not url:
+            try:
+                import updater
+                url = updater.DEFAULT_CHANGELOG_URL
+            except Exception:
+                url = "https://github.com/rugabunda/OpenDub/releases"
+        try:
+            import webbrowser
+            ok = webbrowser.open(url)
+        except Exception as e:
+            self._ui_log(f"changelog: could not open browser ({_short_err(e)}): {url}")
+            return
+        self._ui_log(("changelog: opened " if ok else "changelog: open failed — ") + url)
+
     def _start_update_task(self, apply=False):
         if getattr(self, "_closing", False) or getattr(self, "_update_busy", False):
             return
@@ -4930,6 +4949,9 @@ class OpenDubApp(_TkStub):
         applied = bool(res.get("applied"))
         err = str(res.get("error") or "")
         detail = str(res.get("detail") or err or "")
+        notes_url = str(res.get("notes_url") or "").strip()
+        if notes_url:
+            self._update_notes_url = notes_url
         if applied:
             self._update_available = False
             self._update_applied = True

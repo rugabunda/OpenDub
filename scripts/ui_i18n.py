@@ -1481,3 +1481,19 @@ for _key, (_base_en, _suffix_en, _tr) in _TIPS_APPEND.items():
     for _lang, _suffix in _tr.items():
         _base = UI_STRINGS.get(_lang, {}).get(_base_en) or _base_en
         UI_STRINGS.setdefault(_lang, {})[_full_en] = _base + " " + _suffix
+
+# ---------- Changelog button ----------
+_CHANGELOG_T = {
+    "es": "Historial de cambios",
+    "fr": "Journal des modifications",
+    "de": "Änderungsprotokoll",
+    "it": "Registro modifiche",
+    "pt": "Registro de alterações",
+    "ru": "Список изменений",
+    "ja": "変更履歴",
+    "ko": "변경 내역",
+    "zh": "更新日志",
+    "ar": "سجل التغييرات",
+}
+for _lang, _txt in _CHANGELOG_T.items():
+    UI_STRINGS.setdefault(_lang, {})["Changelog"] = _txt
