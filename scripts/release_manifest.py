@@ -2,12 +2,16 @@
 """Build and preflight-validate the portable release manifest (`latest.json`, schema 1).
 
 Release layout (assets attached to a GitHub Release tagged vX.Y.Z):
-  - OpenDub-<version>-app.zip             app files without assets/ (output of --split-archive)
-  - OpenDub-<version>-assets.zip          optional assets/ tree (skipped by clients when digest matches)
-  - OpenDub-runtime-<runtime-id>.zip      versioned runtime: runtime.json + python/...
+  - OpenDub-<version>-win64-portable.zip  full offline/manual install ZIP (the ONE manual download)
+  - OpenDub-<version>-patch-only.zip      automatic updater payload: app files without assets/ (manifest `app`)
+  - OpenDub-<version>-assets-only.zip     optional updater payload: assets/ tree (manifest `assets`; skipped when digest matches)
+  - OpenDub-<version>-runtime-only.zip    optional updater payload: runtime.json + python/ (manifest `runtime`)
   - latest.json                           this manifest (upload to the same release; non-prerelease tag)
-  - OpenDub-<version>-win64-portable.zip  full offline/manual install ZIP (recommended)
-  - SHA256SUMS.txt                        checksums for the manual assets
+  - SHA256SUMS.txt                        checksums for every downloadable non-source release asset
+
+Updater payload naming is mandatory: always `OpenDub-<version>-patch-only.zip` / `-assets-only.zip` /
+`-runtime-only.zip` (never `-app.zip`, `-assets.zip`, or `OpenDub-runtime-<id>.zip`). The manifest's internal
+schema-1 keys remain `app`, `assets`, and `runtime`; the filenames are what users see.
 
 Runtime archive metadata (`runtime.json` at archive root; extracted to runtime/runtimes/<id>/runtime.json):
   {"id": "cpython-3.12.16-win64", "python": "3.12.16", "requirements_sha256": "<sha256 of requirements.txt>"}
@@ -15,11 +19,11 @@ Runtime archive metadata (`runtime.json` at archive root; extracted to runtime/r
 Release example (from the tagged commit):
   git archive --format=zip -o outputs/OpenDub-full.zip v0.1.2
   python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip \
-    --app-out outputs/OpenDub-0.1.2-app.zip --assets-out outputs/OpenDub-0.1.2-assets.zip
+    --app-out outputs/OpenDub-0.1.2-patch-only.zip --assets-out outputs/OpenDub-0.1.2-assets-only.zip
   python scripts/release_manifest.py --tag v0.1.2 \
-    --app-archive outputs/OpenDub-0.1.2-app.zip \
-    --assets-archive outputs/OpenDub-0.1.2-assets.zip \
-    --runtime-archive outputs/OpenDub-runtime-cpython-3.12.16-win64.zip \
+    --app-archive outputs/OpenDub-0.1.2-patch-only.zip \
+    --assets-archive outputs/OpenDub-0.1.2-assets-only.zip \
+    --runtime-archive outputs/OpenDub-0.1.2-runtime-only.zip \
     --runtime-id cpython-3.12.16-win64 --runtime-python 3.12.16 \
     --out outputs/latest.json
 """

@@ -26,7 +26,7 @@ Both paths run in the footer **Check for updates** / **Install update** controls
   "published_at": "2026-12-26T00:00:00Z",
   "app": {
     "version": "0.1.2",
-    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-app.zip",
+    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-patch-only.zip",
     "sha256": "<64 lowercase hex>",
     "size": 123456,
     "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.1.2",
@@ -34,7 +34,7 @@ Both paths run in the footer **Check for updates** / **Install update** controls
   },
   "assets": {
     "digest": "<64 hex assets/ tree digest>",
-    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-assets.zip",
+    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-assets-only.zip",
     "sha256": "<64 lowercase hex>",
     "size": 8123456
   },
@@ -42,7 +42,7 @@ Both paths run in the footer **Check for updates** / **Install update** controls
     "id": "cpython-3.12.16-win64",
     "python": "3.12.16",
     "platform": "win64",
-    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-runtime-cpython-3.12.16-win64.zip",
+    "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-runtime-only.zip",
     "sha256": "<64 lowercase hex>",
     "size": 209484071,
     "requirements_sha256": "<64 hex; must equal app.requirements_sha256>"
@@ -84,9 +84,9 @@ The new portable ZIP should ship `runtime/runtimes/<id>/python/` + `runtime.json
 
 - **Check:** read `VERSION`, fetch/validate manifest, compare app version, compare manifest runtime `id` with `runtime/active.txt` (when platform matches), verify active `runtime.json` requirements hash when present, and compare `assets.digest` with the local `assets/` tree digest. Reports app/assets/runtime updates separately. If the manifest check fails offline/404, check-only mode keeps the previous footer status (error still logged); apply failures show "Update failed".
 - **Download:** stream into `tmp/updates/` with a resumable `.part` file (HTTP Range when supported). A leftover `.part` whose SHA-256/size already match is promoted without network; on HTTP 416 the `.part` is deleted and a fresh full download is attempted. Verify SHA-256 and size, then move into place. Checksum/size mismatches delete `.part`.
-- **App archive:** extract into `tmp/updates/` staging after rejecting unsafe paths (absolute, `..`, drive prefixes, symlinks, oversized expansion) and reserved top-level paths/files (`runtime`, `models`, `llama-cpp*`, `outputs`, `_clips`, `tmp`, `.git`, `.venv`, `opendub-config.json`, `.opendub-build.json`). Validate `opendub.pyw` and `VERSION` content; copy changed files atomically, with `VERSION` last. Split release workflow builds app archives without `assets/` (files at archive root).
-- **Assets archive (optional):** downloaded only when `assets.digest` differs; entries must all live under `assets/`, staged and copied atomically (unchanged files skipped).
-- **Runtime archive:** top-level `runtime.json` + `python/`, extracted into `runtime/runtimes/<id>/` via staging and atomic directory rename. Validates `runtime.json` id matches and `pythonw.exe`/`python.exe` (or Linux `python3`) exists. Writes `previous.txt` from the old active id, then `active.txt`; prunes older runtime dirs so at most active + previous remain. Legacy `runtime/python/` is untouched.
+- **Patch-only archive (`OpenDub-<version>-patch-only.zip`, manifest `app`):** extract into `tmp/updates/` staging after rejecting unsafe paths (absolute, `..`, drive prefixes, symlinks, oversized expansion) and reserved top-level paths/files (`runtime`, `models`, `llama-cpp*`, `outputs`, `_clips`, `tmp`, `.git`, `.venv`, `opendub-config.json`, `.opendub-build.json`). Validate `opendub.pyw` and `VERSION` content; copy changed files atomically, with `VERSION` last. Split release workflow builds patch-only archives without `assets/` (files at archive root).
+- **Assets-only archive (optional, `OpenDub-<version>-assets-only.zip`, manifest `assets`):** downloaded only when `assets.digest` differs; entries must all live under `assets/`, staged and copied atomically (unchanged files skipped).
+- **Runtime-only archive (optional, `OpenDub-<version>-runtime-only.zip`, manifest `runtime`):** top-level `runtime.json` + `python/`, extracted into `runtime/runtimes/<id>/` via staging and atomic directory rename. Validates `runtime.json` id matches and `pythonw.exe`/`python.exe` (or Linux `python3`) exists. Writes `previous.txt` from the old active id, then `active.txt`; prunes older runtime dirs so at most active + previous remain. Legacy `runtime/python/` is untouched.
 - **Ordering/failure safety:** all downloads are verified before anything is written; apply order is app files, assets, then runtime install/activation. If a copy fails after some files were replaced (`PartialApplyError`), the result reports `applied: true`, `available: false`, a `partial update applied ...` detail, and UI prompts restart + re-check; models/config/outputs are never corrupted.
 - **Never touched:** `models/`, `llama-cpp/`, `llama-cpp-linux/`, `opendub-config.json`, `outputs/`, `_clips/`, `tmp/` data (other than update staging), legacy `runtime/python/`, `.venv/`, `.git/`. App/assets updates are additive (files removed from a newer release are not deleted from an existing folder).
 
@@ -95,12 +95,13 @@ The new portable ZIP should ship `runtime/runtimes/<id>/python/` + `runtime.json
 1. Work on `dev`; update `VERSION` before the release; fast-forward `main`; tag `vX.Y.Z` (never move published tags).
    - Release notes are **incremental**: write only changes since the previous published release/tag (e.g. a `0.1.2` release lists only changes after `0.1.1`). Do not copy or carry forward previous release notes; older notes remain on their own release pages.
 2. Full source archive: `git archive --format=zip -o outputs/OpenDub-full.zip vX.Y.Z`.
-3. Split into app + assets archives: `python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip --app-out outputs/OpenDub-X.Y.Z-app.zip --assets-out outputs/OpenDub-X.Y.Z-assets.zip`.
-4. Runtime archive: zip the runtime folder with top-level `runtime.json` and `python/` (e.g. `runtime/runtimes/<runtime-id>/runtime.json` + `python/`). `runtime.json` must contain `id`, `python`, and `requirements_sha256` = sha256 of `requirements.txt`. Runtime IDs are immutable; build a new ID when Python/wheels/requirements change.
-5. Build manifest (preflight-validates paths, symlinks, `VERSION`, reserved paths, requirements hashes, assets digest, runtime id/executable):
-   `python scripts/release_manifest.py --tag vX.Y.Z --app-archive ... --assets-archive ... --runtime-archive ... --runtime-id ... --runtime-python ... --out outputs/latest.json`
-6. Attach to the GitHub Release the updater manifest and payloads (`latest.json`, `OpenDub-<version>-app.zip`, optional assets/runtime archives when the manifest references them), plus the full manual portable ZIP and `SHA256SUMS.txt`. The release must be non-prerelease so `/releases/latest/download/latest.json` resolves. Do not upload duplicate payloads the manifest does not reference (e.g. a runtime archive when the manifest omits `runtime`); the full portable ZIP already contains the runtime.
-7. **Title vs body (mandatory — never duplicate the heading):**
+3. **Payload naming (mandatory from the start):** the manual download is `OpenDub-X.Y.Z-win64-portable.zip`; updater payloads are `OpenDub-X.Y.Z-patch-only.zip` (code; manifest `app`), optional `OpenDub-X.Y.Z-assets-only.zip` (manifest `assets`), and optional `OpenDub-X.Y.Z-runtime-only.zip` (manifest `runtime`). Never use `-app.zip`, `-assets.zip`, or `OpenDub-runtime-<id>.zip` — users must be able to tell a code patch payload from the full app.
+4. Split into patch-only + assets-only archives: `python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip --app-out outputs/OpenDub-X.Y.Z-patch-only.zip --assets-out outputs/OpenDub-X.Y.Z-assets-only.zip`.
+5. Runtime-only archive (only when needed): zip the runtime folder with top-level `runtime.json` and `python/` (e.g. `runtime/runtimes/<runtime-id>/runtime.json` + `python/`). `runtime.json` must contain `id`, `python`, and `requirements_sha256` = sha256 of `requirements.txt`. Runtime IDs are immutable; build a new ID when Python/wheels/requirements change.
+6. Build manifest (preflight-validates paths, symlinks, `VERSION`, reserved paths, requirements hashes, assets digest, runtime id/executable):
+   `python scripts/release_manifest.py --tag vX.Y.Z --app-archive outputs/OpenDub-X.Y.Z-patch-only.zip [--assets-archive outputs/OpenDub-X.Y.Z-assets-only.zip] [--runtime-archive outputs/OpenDub-X.Y.Z-runtime-only.zip] --runtime-id ... --runtime-python ... --out outputs/latest.json`
+7. Attach to the GitHub Release the updater manifest and payloads (`latest.json`, `OpenDub-<version>-patch-only.zip`, and optional `-assets-only` / `-runtime-only` payloads only when the manifest references them), plus the full manual portable ZIP and `SHA256SUMS.txt`. The release must be non-prerelease so `/releases/latest/download/latest.json` resolves. Do not upload duplicate payloads the manifest does not reference (e.g. a runtime payload when the manifest omits `runtime`); the full portable ZIP already contains the runtime.
+8. **Title vs body (mandatory — never duplicate the heading):**
    - The GitHub release **title** (`--title "OpenDub vX.Y.Z - ..."`) is the headline.
    - The release **body must not contain an H1 (`# ...`) or repeat the title** — GitHub renders the title above the body, so a leading H1 duplicates it.
    - `docs/RELEASE-NOTES-DRAFT.md` has **no H1**: its visible body starts with the upgrade callout or summary; strip the hidden internal `<!-- ... -->` metadata comment before publishing and pass the body with `--notes-file`.
@@ -111,7 +112,7 @@ The new portable ZIP should ship `runtime/runtimes/<id>/python/` + `runtime.json
 
 ## Bootstrap and rollback
 
-- **Bootstrap:** `v0.1.1` portable ZIPs contain neither the manifest updater nor the new runtime layout, so users need **one manual replacement** with the new portable ZIP. From that build onward in-app updates work: code-only app updates download a small app archive (~100s of KB), static assets are skipped when unchanged, and the ~200 MB runtime archive is downloaded only when the runtime ID changes.
+- **Bootstrap:** `v0.1.1` portable ZIPs contain neither the manifest updater nor the new runtime layout, so users need **one manual replacement** with the new portable ZIP. From that build onward in-app updates work: code-only updates download a small patch-only archive (`OpenDub-<version>-patch-only.zip`, ~100s of KB), static assets are skipped when unchanged, and the ~200 MB runtime-only archive (`OpenDub-<version>-runtime-only.zip`) is downloaded only when the runtime ID changes.
 - **Runtime rollback:** the previous runtime directory is kept and launchers fall back to it if the active runtime path is missing/incomplete. Optional manual rollback: write the previous id into `runtime/active.txt`. Automatic crash-loop rollback and app-version rollback (reinstalling the previous full ZIP) are not implemented yet.
 - **Linux:** launcher pointer logic exists; shipping Linux portable archives/manifests is still future work.
 

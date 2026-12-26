@@ -21,7 +21,14 @@ Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, an
    ```
    The first body line must **not** start with `# `. If it does, immediately fix the release body with `gh release edit vX.Y.Z --notes-file ...` and fix the draft/workflow note that allowed it.
 4. Verify the release is **published (not a draft)**, non-prerelease and latest, all manifest-referenced assets are `uploaded`, and `https://github.com/rugabunda/OpenDub/releases/latest/download/latest.json` is byte-identical to the local `outputs/latest.json` (SHA-256 match).
-5. Attach only what the manifest references plus the manual downloads: full portable ZIP, `SHA256SUMS.txt`, `latest.json`, app archive, and optional assets/runtime archives only when `latest.json` references them. Do not upload duplicate payloads (e.g. a runtime archive when the manifest has no `runtime` section — the full portable ZIP already contains the runtime).
+5. **Asset naming (mandatory from the start):**
+   - Manual download: **`OpenDub-<version>-win64-portable.zip`** — the only file users should download by hand.
+   - Updater payloads (automatic, named so humans can tell what they are):
+     - **`OpenDub-<version>-patch-only.zip`** — code-only payload (manifest `app`)
+     - **`OpenDub-<version>-assets-only.zip`** — optional static-assets payload (manifest `assets`)
+     - **`OpenDub-<version>-runtime-only.zip`** — optional Python runtime payload (manifest `runtime`)
+   - Never name payloads `-app.zip`, `-assets.zip`, or `OpenDub-runtime-<id>.zip`. Manifest schema-1 keys stay `app`/`assets`/`runtime`; only filenames/URLs use the `*-only` convention.
+   - Attach only what the manifest references plus the manual downloads: full portable ZIP, `SHA256SUMS.txt`, `latest.json`, and the referenced `*-only` payloads. Do not upload duplicate payloads the manifest does not reference (e.g. a runtime payload when `latest.json` has no `runtime` section — the full portable ZIP already contains the runtime).
 6. `SHA256SUMS.txt` must cover every downloadable non-source file attached to the release, with matching hashes and sizes.
 
 ## Documentation

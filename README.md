@@ -414,7 +414,7 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
     "published_at": "2026-12-26T00:00:00Z",
     "app": {
       "version": "0.1.2",
-      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-app.zip",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-patch-only.zip",
       "sha256": "<64 hex>",
       "size": 123456,
       "notes_url": "https://github.com/rugabunda/OpenDub/releases/tag/v0.1.2",
@@ -422,7 +422,7 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
     },
     "assets": {
       "digest": "<64 hex: assets/ tree digest>",
-      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-assets.zip",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-assets-only.zip",
       "sha256": "<64 hex>",
       "size": 8123456
     },
@@ -430,7 +430,7 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
       "id": "cpython-3.12.16-win64",
       "python": "3.12.16",
       "platform": "win64",
-      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-runtime-cpython-3.12.16-win64.zip",
+      "archive_url": "https://github.com/rugabunda/OpenDub/releases/download/v0.1.2/OpenDub-0.1.2-runtime-only.zip",
       "sha256": "<64 hex>",
       "size": 209484071,
       "requirements_sha256": "<64 hex: must match app.requirements_sha256>"
@@ -441,23 +441,23 @@ Used when no git source checkout is found and the folder has a `runtime/` folder
 - **What a check does:** reads `VERSION`, fetches and validates the manifest, compares app versions, compares the manifest runtime `id` with the active runtime (`runtime/active.txt`) when the `platform` matches (`win64`), verifies the active runtime's `runtime.json` requirements hash when present, and compares the `assets/` tree digest with the optional manifest `assets.digest`. It reports app, assets, and runtime updates separately. Version ordering follows SemVer (`+build` ignored; dotted numeric prereleases compared numerically); non-stable manifests and app/runtime requirements mismatches are rejected.
 - **What Install does:**
   - downloads archives to `tmp/updates/` via resumable `.part` files (valid leftover `.part` promoted without network; HTTP 416 restarts a clean download), verifies **SHA-256 and size**, and only then writes anything;
-  - stages the app archive, rejects unsafe paths (zip-slip/symlinks) and reserved paths (`runtime/`, `models/`, `llama-cpp*`, `outputs/`, `_clips/`, `tmp/`, `.git`, `.venv`, config, sync marker), then atomically copies changed app files with `VERSION` last;
-  - optionally downloads/stages an `assets/` archive only when its digest differs (so static voice clips/demo media are not re-downloaded on code-only updates; omitted when unchanged); app archives built for split updates exclude `assets/`;
+  - stages the patch-only archive (`OpenDub-<version>-patch-only.zip`), rejects unsafe paths (zip-slip/symlinks) and reserved paths (`runtime/`, `models/`, `llama-cpp*`, `outputs/`, `_clips/`, `tmp/`, `.git`, `.venv`, config, sync marker), then atomically copies changed app files with `VERSION` last;
+  - optionally downloads/stages an assets-only archive (`OpenDub-<version>-assets-only.zip`) only when its digest differs (so static voice clips/demo media are not re-downloaded on code-only updates; omitted when unchanged); patch-only archives built for split updates exclude `assets/`;
   - installs a changed runtime into **`runtime/runtimes/<runtime-id>/python/`** (never over the running runtime; archive must contain `runtime.json` with matching `id`/`requirements_sha256` and `python/`), writes `runtime/active.txt`, keeps the old runtime as `runtime/previous.txt` for fallback, and prunes older runtime directories;
   - never modifies models, llama.cpp runtimes, `opendub-config.json`, outputs, or user files. App updates are additive (files removed from newer releases stay harmlessly until manually cleaned).
   - if a copy fails midway, the result reports the partial application and the footer prompts a restart + retry; check-only network failures keep the last status while logging the error.
 - **Launcher resolution:** `runtime/active.txt` → `runtime/previous.txt` → legacy `runtime/python/` → `.venv` → environment/system Python. A new runtime is used on the next launch through the normal launcher.
 - **First migration:** `v0.1.1` portable ZIP predates the manifest updater and cannot read it — one manual replacement with a new portable ZIP is required. From that build onward, updates are in-app (a full manual ZIP stays available for offline installs).
-- **Release assets:** publish `OpenDub-<version>-app.zip` (app files at archive root without `assets/`), optional `OpenDub-<version>-assets.zip` (top-level `assets/`), `OpenDub-runtime-<runtime-id>.zip` (`runtime.json` + top-level `python/`), `latest.json`, plus the full portable ZIP and `SHA256SUMS.txt`. Split a full `git archive` and build the manifest (the builder preflight-validates archive contents, paths, `VERSION`, requirements hashes, and `runtime.json`):
+- **Release assets:** the only manual download is `OpenDub-<version>-win64-portable.zip`. Updater payloads are named for what they are: `OpenDub-<version>-patch-only.zip` (code files at archive root without `assets/`), optional `OpenDub-<version>-assets-only.zip` (top-level `assets/`), optional `OpenDub-<version>-runtime-only.zip` (`runtime.json` + top-level `python/`), plus `latest.json` and `SHA256SUMS.txt`. Split a full `git archive` and build the manifest (the builder preflight-validates archive contents, paths, `VERSION`, requirements hashes, and `runtime.json`):
 
   ```bash
   git archive --format=zip -o outputs/OpenDub-full.zip v0.1.2
   python scripts/release_manifest.py --split-archive outputs/OpenDub-full.zip \
-    --app-out outputs/OpenDub-0.1.2-app.zip --assets-out outputs/OpenDub-0.1.2-assets.zip
+    --app-out outputs/OpenDub-0.1.2-patch-only.zip --assets-out outputs/OpenDub-0.1.2-assets-only.zip
   python scripts/release_manifest.py --tag v0.1.2 \
-    --app-archive outputs/OpenDub-0.1.2-app.zip \
-    --assets-archive outputs/OpenDub-0.1.2-assets.zip \
-    --runtime-archive outputs/OpenDub-runtime-cpython-3.12.16-win64.zip \
+    --app-archive outputs/OpenDub-0.1.2-patch-only.zip \
+    --assets-archive outputs/OpenDub-0.1.2-assets-only.zip \
+    --runtime-archive outputs/OpenDub-0.1.2-runtime-only.zip \
     --runtime-id cpython-3.12.16-win64 --runtime-python 3.12.16 \
     --out outputs/latest.json
   ```
@@ -523,8 +523,8 @@ python opendub.pyw --selftest
 | `scripts/background_sep.py` | HT-Demucs vocals ONNX wrapper and streaming overlap-add `BedStreamer` |
 | `scripts/ui_i18n.py` | `UI_LANGS` (11 languages), localized string tables, target-language labels, `_t()` / `set_ui_lang()` |
 | `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
-| `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified app/runtime archives, versioned runtime install) |
-| `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the app and runtime archives |
+| `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified patch-only/assets-only/runtime-only payloads, versioned runtime install) |
+| `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the patch-only and optional assets-only/runtime-only payloads |
 | `assets/` | Bundled default reference clip and transcript, 20 preset voice clips (`voices/`), splash GIF, demo video (`opendub-demo.mp4`) |
 | `models/`, `llama-cpp/`, `llama-cpp-linux/` | Downloaded model weights and runtimes (git-ignored; Whisper weights live in the Hugging Face cache) |
 | `tmp/`, `outputs/`, `_clips/` | Local temp/runtime locks and key, outputs, and recording scratch space (git-ignored) |
