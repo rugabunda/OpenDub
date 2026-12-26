@@ -660,8 +660,10 @@ DEFAULTS = {
     "ref_path": "",
     "ref_text": "",
     "capture": "",             # loopback device name ("" = system default loopback)
-    "capture_mode": "app",     # "loopback" (system) | "app" (per-process; default -> silent sink while dubbing)
+    "capture_mode": "app",     # "loopback" (system) | "app" (per-process; default -> silent sink while dubbing) | "mic" (microphone input)
     "app_pid": 0,              # target process id for "app" mode
+    "mic_device": "",          # selected input device name for "mic" mode
+    "mic_bleed_guard": False,  # pause microphone capture while the dub plays (speaker-feedback guard)
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
@@ -1680,7 +1682,8 @@ class DubEngine:
         self.stop_ev = threading.Event()
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
-        self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"))
+        self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"),
+                                         cfg.get("mic_device", ""))
         self._win_out = None          # active PortAudio output stream (aborted on stop)
         self._win_cap = None          # active PortAudio loopback capture stream
         self._linux_player_proc = None
@@ -1826,7 +1829,7 @@ class DubEngine:
 
     def _abort_io(self):
         """Abort PortAudio streams / terminate pacat pipes so blocked player/capture threads return now."""
-        for attr in ("_win_out", "_win_cap", "_win_bed_out"):
+        for attr in ("_win_out", "_win_cap", "_win_mic", "_win_bed_out"):
             s = getattr(self, attr, None)
             if s is not None:
                 try:
@@ -1843,19 +1846,21 @@ class DubEngine:
 
     # ---- live capture re-targeting (system loopback <-> app / other app or device, no dub restart) ----
     @staticmethod
-    def _norm_target(mode, pid=0, capture=""):
+    def _norm_target(mode, pid=0, capture="", mic_device=""):
         m = (mode or "loopback").strip().lower()
         if m == "app":
-            return {"mode": "app", "pid": int(pid or 0), "capture": ""}
-        return {"mode": "loopback", "pid": 0, "capture": (capture or "").strip()}
+            return {"mode": "app", "pid": int(pid or 0), "capture": "", "mic": ""}
+        if m == "mic":
+            return {"mode": "mic", "pid": 0, "capture": "", "mic": (mic_device or "").strip()}
+        return {"mode": "loopback", "pid": 0, "capture": (capture or "").strip(), "mic": ""}
 
     def target(self):
-        """Current normalized capture target: {'mode', 'pid', 'capture'}."""
+        """Current normalized capture target: {'mode', 'pid', 'capture', 'mic'}."""
         return dict(getattr(self, "_target", {}) or {})
 
-    def retarget(self, mode, pid=0, capture=""):
-        """Switch capture live (loopback <-> app, other app/device) without restarting the dub."""
-        new = self._norm_target(mode, pid, capture)
+    def retarget(self, mode, pid=0, capture="", mic_device=""):
+        """Switch capture live (loopback <-> app <-> mic, other app/device) without restarting the dub."""
+        new = self._norm_target(mode, pid, capture, mic_device)
         if new == getattr(self, "_target", None):
             return False
         self._target = new
@@ -1863,9 +1868,13 @@ class DubEngine:
         self.cfg["app_pid"] = new["pid"]
         if new["mode"] == "loopback":
             self.cfg["capture"] = new["capture"]
+        elif new["mode"] == "mic":
+            self.cfg["mic_device"] = new["mic"]
         self._retarget_ev.set()
         if new["mode"] == "app":
             self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, dubbing continues")
+        elif new["mode"] == "mic":
+            self.log(f"capture: switching live to microphone '{new['mic'] or 'default'}' — dubbing continues")
         else:
             self.log("capture: switching live to system loopback — original audio restored, dubbing continues")
         return True
@@ -2746,11 +2755,15 @@ class DubEngine:
                 if IS_WIN:
                     if mode == "app":
                         self._capture_app(tgt)
+                    elif mode == "mic":
+                        self._capture_mic(tgt)
                     else:
                         self._capture_loopback(tgt)
                 else:
                     if mode == "app":
                         self._capture_pulse_app(tgt)
+                    elif mode == "mic":
+                        self._capture_pulse_mic(tgt)
                     else:
                         self._capture_pulse_loopback(tgt)
             except Exception as e:
@@ -2828,6 +2841,70 @@ class DubEngine:
                 except Exception:
                     pass
 
+    def _capture_mic(self, tgt=None):
+        """Windows microphone/input capture -> 16 kHz mono VAD blocks."""
+        p = self._pa
+        want = (((tgt or {}).get("mic") if tgt is not None else self.cfg.get("mic_device")) or "").strip()
+        stream = None
+        try:
+            if p is None:
+                self.log("mic mode: audio system not initialized")
+                return
+            info = None
+            if want:
+                wasapi = p.get_host_api_info_by_type(pa.paWASAPI)["index"]
+                for i in range(p.get_device_count()):
+                    d = p.get_device_info_by_index(i)
+                    if (d.get("hostApi") == wasapi and d.get("maxInputChannels", 0) >= 1
+                            and not d.get("isLoopbackDevice", False) and d.get("name") == want):
+                        info = d
+                        break
+                if info is None:
+                    self.log(f"mic mode: input device not found ({want})")
+                    return
+            else:
+                info = p.get_default_input_device_info()
+            in_sr = int(info.get("defaultSampleRate", 48000))
+            in_ch = max(1, int(info.get("maxInputChannels", 1)))
+            self.log(f"capturing: microphone '{info['name']}' ({in_sr} Hz x{in_ch})")
+            block = max(1, int(round(in_sr * 0.02)))
+            stream = p.open(format=pa.paFloat32, channels=in_ch, rate=in_sr, input=True,
+                            input_device_index=info["index"], frames_per_buffer=max(256, block))
+            self._win_mic = stream
+            pending = np.zeros(0, dtype=np.float32)
+            chunker = self._chunker()
+            while not self.stop_ev.is_set() and not self._retarget_ev.is_set():
+                raw = stream.read(block, exception_on_overflow=False)
+                x = np.frombuffer(raw, dtype=np.float32).reshape(-1, in_ch).mean(axis=1)
+                x16 = (resample_poly(x, 16000, in_sr).astype(np.float32)
+                       if in_sr != 16000 else x.astype(np.float32))
+                pending = np.concatenate([pending, x16]) if len(pending) else x16
+                n = (len(pending) // 320) * 320
+                if n == 0:
+                    continue
+                blocks = pending[:n]
+                pending = pending[n:]
+                for i in range(0, n, 320):
+                    if self.playing.is_set() and bool(self.cfg.get("mic_bleed_guard", False)):
+                        chunker.reset()
+                        continue
+                    chunker.push(blocks[i:i + 320])
+        except Exception as e:
+            if not self.stop_ev.is_set():
+                self.log(f"microphone capture error: {e}")
+        finally:
+            if getattr(self, "_win_mic", None) is stream:
+                self._win_mic = None
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
     def _capture_app(self, tgt=None):
         pid = int((tgt.get("pid") if tgt is not None else self.cfg.get("app_pid")) or 0)
         if pid <= 0:
@@ -2867,7 +2944,7 @@ class DubEngine:
                 pass
 
     # ---- Linux (PulseAudio / PipeWire-pulse): capture from monitor sources via parec ----
-    def _pulse_read_loop(self, device, label, ignore_playback=False):
+    def _pulse_read_loop(self, device, label, ignore_playback=False, bleed_guard=False):
         import pulse
         proc = pulse.start_capture(device, 16000, 1, name="OpenDub capture")
         self._linux_cap_proc = proc
@@ -2891,8 +2968,8 @@ class DubEngine:
                 pending = pending[n:]
                 x = np.frombuffer(blocks, dtype=np.int16).astype(np.float32) / 32768.0
                 for i in range(0, len(x), 320):
-                    if ignore_playback and self.playing.is_set():
-                        chunker.reset()      # system-loopback: skip our own dub
+                    if self.playing.is_set() and (ignore_playback or (bleed_guard and bool(self.cfg.get("mic_bleed_guard", False)))):
+                        chunker.reset()      # skip our own dub (system loopback) or speaker bleed (mic guard)
                         continue
                     self._bg_feed(x[i:i + 320])
                     chunker.push(x[i:i + 320])
@@ -2938,6 +3015,28 @@ class DubEngine:
             self._pulse_read_loop(sink + ".monitor", f"muted app mix ({sink})")
         except Exception as e:
             self.log(f"capture error: {e}")
+
+    def _capture_pulse_mic(self, tgt=None):
+        # Microphone mode: capture a PulseAudio/PipeWire input source (never a .monitor source).
+        import pulse
+        try:
+            want = (((tgt or {}).get("mic") if tgt is not None else self.cfg.get("mic_device")) or "").strip()
+            sources = pulse.list_sources()
+            src = None
+            if want:
+                src = next((s for s in sources if want in (s["description"], s["name"])), None)
+                if src is None:
+                    self.log(f"mic mode: input source not found ({want})")
+                    return
+            else:
+                ds = pulse.default_source()
+                src = next((s for s in sources if s["name"] == ds), sources[0] if sources else None)
+                if src is None:
+                    self.log("mic mode: no PulseAudio input source found")
+                    return
+            self._pulse_read_loop(src["name"], f"microphone: {src['description']}", bleed_guard=True)
+        except Exception as e:
+            self.log(f"mic capture error: {e}")
 
     # ---- Linux app mode: move the target app's audio streams to a silent null sink ----
     def _linux_prepare_app_sink(self, pid=None):
@@ -3079,7 +3178,14 @@ INFO_TIPS = {
                  "Keep on to avoid repeated dubbing on music or noise."),
     "capture": ("Capture mode:",
                 "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) "
-                "captures only the chosen app and silences the original — you hear only the dub."),
+                "captures only the chosen app and silences the original — you hear only the dub. Microphone captures "
+                "an input device and dubs your speech live."),
+    "micdev": ("Microphone:",
+               "Audio input device OpenDub listens to in Microphone mode (a microphone, headset, or virtual input). "
+               "Refresh rescans input devices. Use headphones or a virtual output for the dub to avoid acoustic feedback."),
+    "micguard": ("Mute mic while dub plays",
+                 "When on, microphone capture pauses while the dub plays so speakers cannot feed the dub back into the mic. "
+                 "Turn off when using headphones or a virtual output if you want to keep speaking during playback."),
     "loopdev": ("Loopback device:",
                 "Audio input device OpenDub listens to (a system loopback or monitor source). "
                 "Refresh rescans devices."),
@@ -3161,6 +3267,7 @@ class OpenDubApp(_TkStub):
         self.cap_map = {}
         self.out_map = {}
         self.app_map = {}
+        self.mic_map = {}
         self.hw = detect_hardware()
         self._cpu_auto_small = False
         if self.hw and self.hw[0] is None and self.cfg.get("model") == "large-v3" and not whisper_cached("large-v3"):
@@ -3644,6 +3751,11 @@ class OpenDubApp(_TkStub):
         ul = str(cfg.get("ui_lang") or "auto").strip().lower()
         cfg["ui_lang"] = ul if (ul == "auto" or ul in UI_LANG_LABEL_BY_CODE) else "auto"
         cfg["lang_lock"] = bool(cfg.get("lang_lock", True))
+        cfg["capture_mode"] = str(cfg.get("capture_mode") or "app").strip().lower()
+        if cfg["capture_mode"] not in ("app", "loopback", "mic"):
+            cfg["capture_mode"] = "app"
+        cfg["mic_device"] = str(cfg.get("mic_device") or "").strip()
+        cfg["mic_bleed_guard"] = bool(cfg.get("mic_bleed_guard", False))
         return cfg
 
     def _collect_cfg(self):
@@ -3667,6 +3779,8 @@ class OpenDubApp(_TkStub):
             "capture": self.v_cap.get(),
             "capture_mode": self.v_mode.get(),
             "app_pid": int(self.app_map.get(self.v_app.get(), 0) or 0),
+            "mic_device": self.v_mic.get().strip(),
+            "mic_bleed_guard": bool(self.v_mic_guard.get()),
             "output": self.v_out.get(),
             "model": self.v_model.get(),
             "lang": LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO"),
@@ -3796,19 +3910,31 @@ class OpenDubApp(_TkStub):
         a.pack(fill="x", pady=4)
         self._lbl_info(a, "Capture mode:", *INFO_TIPS["capture"]).grid(row=0, column=0, sticky="w")
         mf = ttk.Frame(a)
-        mf.grid(row=0, column=1, sticky="w", padx=4)
+        mf.grid(row=0, column=1, sticky="w", padx=2)
         self.v_mode = tk.StringVar(value=self.cfg.get("capture_mode", "app"))
         ttk.Radiobutton(mf, text=_t("System loopback"), variable=self.v_mode, value="loopback",
                         command=self._on_capture_change).pack(side="left")
         ttk.Radiobutton(mf, text=_t("App (Mute and Dub Over)"), variable=self.v_mode, value="app",
-                        command=self._on_capture_change).pack(side="left", padx=(10, 0))
-        self._lbl_info(a, "Loopback device:", *INFO_TIPS["loopdev"]).grid(row=1, column=0, sticky="w")
+                        command=self._on_capture_change).pack(side="left", padx=(2, 0))
+        ttk.Radiobutton(mf, text=_t("Microphone"), variable=self.v_mode, value="mic",
+                        command=self._on_capture_change).pack(side="left", padx=(2, 0))
+
+        self.loop_widgets = []
+        self.app_widgets = []
+        self.mic_widgets = []
+        w = self._lbl_info(a, "Loopback device:", *INFO_TIPS["loopdev"])
+        w.grid(row=1, column=0, sticky="w")
+        self.loop_widgets.append(w)
         self.v_cap = tk.StringVar(value=self.cfg.get("capture", ""))
         self.cb_cap = ttk.Combobox(a, textvariable=self.v_cap, values=list(getattr(self, "cap_map", {})),
                                    state="readonly", width=56)
         self.cb_cap.grid(row=1, column=1, sticky="we", padx=4)
         self.cb_cap.bind("<<ComboboxSelected>>", self._on_capture_change)
-        self._lbl_info(a, "App to capture:", *INFO_TIPS["appcap"]).grid(row=2, column=0, sticky="w")
+        self.loop_widgets.append(self.cb_cap)
+
+        w = self._lbl_info(a, "App to capture:", *INFO_TIPS["appcap"])
+        w.grid(row=2, column=0, sticky="w")
+        self.app_widgets.append(w)
         apid = int(self.cfg.get("app_pid") or 0)
         prev_app = getattr(self, "_app_label_snap", "") or ""
         if not prev_app and apid:
@@ -3818,21 +3944,42 @@ class OpenDubApp(_TkStub):
                                    state="readonly", width=56)
         self.cb_app.grid(row=2, column=1, sticky="we", padx=4)
         self.cb_app.bind("<<ComboboxSelected>>", self._on_capture_change)
-        self._lbl_info(a, "Play dub to:", *INFO_TIPS["dubout"]).grid(row=3, column=0, sticky="w")
+        self.app_widgets.append(self.cb_app)
+
+        w = self._lbl_info(a, "Microphone:", *INFO_TIPS["micdev"])
+        w.grid(row=3, column=0, sticky="w")
+        self.mic_widgets.append(w)
+        self.v_mic = tk.StringVar(value=self.cfg.get("mic_device", ""))
+        self.cb_mic = ttk.Combobox(a, textvariable=self.v_mic, values=list(getattr(self, "mic_map", {})),
+                                   state="readonly", width=56)
+        self.cb_mic.grid(row=3, column=1, sticky="we", padx=4)
+        self.cb_mic.bind("<<ComboboxSelected>>", self._on_capture_change)
+        self.mic_widgets.append(self.cb_mic)
+
+        self._lbl_info(a, "Play dub to:", *INFO_TIPS["dubout"]).grid(row=4, column=0, sticky="w")
         self.v_out = tk.StringVar(value=self.cfg.get("output", ""))
         self.cb_out = ttk.Combobox(a, textvariable=self.v_out, values=list(getattr(self, "out_map", {})),
                                    state="readonly", width=56)
-        self.cb_out.grid(row=3, column=1, sticky="we", padx=4)
-        ttk.Button(a, text=_t("Refresh"), command=self._refresh_all).grid(row=0, column=2, rowspan=4, sticky="n")
+        self.cb_out.grid(row=4, column=1, sticky="we", padx=4)
+        ttk.Button(a, text=_t("Refresh"), command=self._refresh_all).grid(row=0, column=2, rowspan=5, sticky="n")
+
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
-        bgf = ttk.Frame(a)
-        bgf.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(bgf, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
+        self.bgf = ttk.Frame(a)
+        self.bgf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(self.bgf, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
                         command=self._on_background_change).pack(side="left")
-        self._info_btn(bgf, *INFO_TIPS["bg"]).pack(side="left", padx=(2, 0))
+        self._info_btn(self.bgf, *INFO_TIPS["bg"]).pack(side="left", padx=(2, 0))
+
+        self.v_mic_guard = tk.BooleanVar(value=bool(self.cfg.get("mic_bleed_guard", False)))
+        self.micf = ttk.Frame(a)
+        self.micf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(self.micf, text=_t("Mute mic while dub plays"), variable=self.v_mic_guard,
+                        command=self._on_mic_guard_change).pack(side="left")
+        self._info_btn(self.micf, *INFO_TIPS["micguard"]).pack(side="left", padx=(2, 0))
+
         self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel", wraplength=740, justify="left")
-        self.lbl_sink_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        self._update_sink_hint()
+        self.lbl_sink_hint.grid(row=6, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self._update_capture_mode_ui()
         a.columnconfigure(1, weight=1)
 
         # engine
@@ -3958,8 +4105,37 @@ class OpenDubApp(_TkStub):
         self.txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
+    def _update_capture_mode_ui(self, *_):
+        """Show only the input-device row and mode options relevant to the selected capture mode."""
+        try:
+            mode = (self.v_mode.get() or "loopback").strip().lower()
+            def show(w, on):
+                try:
+                    (w.grid() if on else w.grid_remove())
+                except Exception:
+                    pass
+            for w in getattr(self, "loop_widgets", ()):
+                show(w, mode == "loopback")
+            for w in getattr(self, "app_widgets", ()):
+                show(w, mode == "app")
+            for w in getattr(self, "mic_widgets", ()):
+                show(w, mode == "mic")
+            show(self.bgf, mode == "app")
+            show(self.micf, mode == "mic")
+            self._update_sink_hint()
+        except Exception:
+            pass
+
     def _update_sink_hint(self):
         try:
+            mode = (self.v_mode.get() or "loopback").strip().lower()
+            if mode == "mic":
+                self.lbl_sink_hint.config(
+                    text=_t("Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub."))
+                return
+            if mode != "app":
+                self.lbl_sink_hint.config(text="")
+                return
             if IS_WIN:
                 d = find_silent_sink()
                 if d is not None:
@@ -4087,15 +4263,22 @@ class OpenDubApp(_TkStub):
         elif kind == "devices":
             loops, outs, def_name = val[:3]
             def_out = val[3] if len(val) > 3 else ""
+            mics = val[4] if len(val) > 4 else []
+            def_mic = val[5] if len(val) > 5 else ""
             self.cap_map = {n: i for i, n in loops}
             self.out_map = {n: i for i, n in outs}
+            self.mic_map = {n: i for i, n in mics}
             self.cb_cap["values"] = [n for _, n in loops]
             self.cb_out["values"] = [n for _, n in outs]
+            self.cb_mic["values"] = [n for _, n in mics]
             self._update_sink_hint()
             # keep a valid selection the user already made in the UI; only fill missing/unknown ones
             if loops and self.v_cap.get() not in self.cap_map:
                 pref = self.cfg.get("capture") or ""
                 self.v_cap.set(pref if pref in self.cap_map else (def_name or loops[0][1]))
+            if mics and self.v_mic.get() not in self.mic_map:
+                pref = self.cfg.get("mic_device") or ""
+                self.v_mic.set(pref if pref in self.mic_map else (def_mic or mics[0][1]))
             if outs and self.v_out.get() not in self.out_map:
                 pref = self.cfg.get("output") or ""
                 if pref in self.out_map:
@@ -4267,7 +4450,12 @@ class OpenDubApp(_TkStub):
                     d = next((s for s in sinks if s["name"] == ds), sinks[0] if sinks else None)
                     def_loop = f"{d['description']} [Monitor]" if d else ""
                     def_out = d["description"] if d else ""
-                    self.ui_q.put(("devices", (loops, outs, def_loop, def_out)))
+                    sources = pulse.list_sources()
+                    dsrc = pulse.default_source()
+                    mics = [(s["name"], s["description"]) for s in sources]
+                    dm = next((s for s in sources if s["name"] == dsrc), sources[0] if sources else None)
+                    def_mic = dm["description"] if dm else ""
+                    self.ui_q.put(("devices", (loops, outs, def_loop, def_out, mics, def_mic)))
                 except Exception as e:
                     self._ui_log(f"device scan failed: {e}")
             threading.Thread(target=run_linux, daemon=True).start()
@@ -4283,12 +4471,21 @@ class OpenDubApp(_TkStub):
                     def_name = ""
                 wasapi = p.get_host_api_info_by_type(pa.paWASAPI)["index"]
                 outs = []
+                mics = []
                 for i in range(p.get_device_count()):
                     d = p.get_device_info_by_index(i)
-                    if d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 1 and not d.get("isLoopbackDevice", False):
-                        outs.append((i, d["name"]))
+                    if d.get("hostApi") == wasapi and not d.get("isLoopbackDevice", False):
+                        if d.get("maxOutputChannels", 0) >= 1:
+                            outs.append((i, d["name"]))
+                        if d.get("maxInputChannels", 0) >= 1:
+                            mics.append((i, d["name"]))
+                try:
+                    di_name = p.get_default_input_device_info().get("name") or ""
+                except Exception:
+                    di_name = ""
+                def_mic = di_name if any(n == di_name for _, n in mics) else ""
                 p.terminate()
-                self.ui_q.put(("devices", (loops, outs, def_name)))
+                self.ui_q.put(("devices", (loops, outs, def_name, "", mics, def_mic)))
             except Exception as e:
                 self._ui_log(f"device scan failed: {e}")
 
@@ -4322,6 +4519,19 @@ class OpenDubApp(_TkStub):
             self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9–15 s)")
         else:
             self._ui_log("background layer: off")
+        self._save_cfg()
+
+    def _on_mic_guard_change(self, *_):
+        """Microphone bleed guard toggled: save and apply to a live engine."""
+        self.cfg["mic_bleed_guard"] = bool(self.v_mic_guard.get())
+        if self.engine is not None:
+            try:
+                self.engine.cfg["mic_bleed_guard"] = self.cfg["mic_bleed_guard"]
+            except Exception:
+                pass
+        self._ui_log("mic bleed guard: on — microphone capture pauses while the dub plays"
+                     if self.cfg["mic_bleed_guard"] else
+                     "mic bleed guard: off — microphone capture stays open while the dub plays")
         self._save_cfg()
 
     def _on_lang_lock_change(self, *_):
@@ -4917,7 +5127,7 @@ class OpenDubApp(_TkStub):
         """Normalized capture target from the UI (same shape as DubEngine._norm_target)."""
         mode = (self.v_mode.get() or "loopback").lower()
         pid = int(self.app_map.get(self.v_app.get(), 0) or 0)
-        return DubEngine._norm_target(mode, pid, self.v_cap.get())
+        return DubEngine._norm_target(mode, pid, self.v_cap.get(), self.v_mic.get())
 
     def _revert_capture_to_engine(self):
         have = self.engine.target() if self.engine is not None else {}
@@ -4926,14 +5136,19 @@ class OpenDubApp(_TkStub):
             sel = next((k for k, v in self.app_map.items() if v == have.get("pid")), "")
             if sel:
                 self.v_app.set(sel)
+        elif have.get("mode") == "mic":
+            self.v_mode.set("mic")
+            self.v_mic.set(have.get("mic") or "")
         else:
             self.v_mode.set("loopback")
             if have.get("capture"):
                 self.v_cap.set(have["capture"])
+        self._update_capture_mode_ui()
         self._save_cfg()
 
     def _on_capture_change(self, *_):
         """Capture mode / app / device picked: save it, and if dubbing is live switch capture without restarting."""
+        self._update_capture_mode_ui()
         self._save_cfg()
         self._sync_engine_capture()
 
@@ -4972,7 +5187,13 @@ class OpenDubApp(_TkStub):
                     pass
             self._revert_capture_to_engine()
             return
-        self.engine.retarget(want["mode"], want["pid"], want["capture"])
+        if want["mode"] == "mic" and not want["mic"]:
+            if quiet:
+                return
+            self._dialog("OpenDub", "Microphone mode: pick an input device from the list (or click Refresh).")
+            self._revert_capture_to_engine()
+            return
+        self.engine.retarget(want["mode"], want["pid"], want["capture"], want["mic"])
 
     def _on_target_change(self, *_):
         """Target language picked: save it, switch a live engine in place (no restart), free translator VRAM for English."""
@@ -5122,6 +5343,9 @@ class OpenDubApp(_TkStub):
                     webbrowser.open(VB_CABLE_PAGE)
                 except Exception:
                     pass
+            return
+        if cfg.get("capture_mode") == "mic" and not cfg.get("mic_device"):
+            self._dialog("OpenDub", "Microphone mode: pick an input device from the list (or click Refresh).")
             return
         st = components_status(cfg["model"])
         if not (st["llama"] and st["tts_model"] and st["tts_mmproj"]):

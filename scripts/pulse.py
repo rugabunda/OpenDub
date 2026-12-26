@@ -90,6 +90,21 @@ def list_sinks() -> list[dict]:
     return out
 
 
+def list_sources() -> list[dict]:
+    """[{name, description}] — non-monitor input sources (microphones, headsets, virtual inputs)."""
+    out = []
+    try:
+        items = _json(["pactl", "-f", "json", "list", "sources"])
+    except Exception:
+        return []
+    for s in items:
+        name = s.get("name") or ""
+        if not name or name.endswith(".monitor"):
+            continue
+        out.append({"name": name, "description": s.get("description") or name})
+    return out
+
+
 def default_sink() -> str:
     try:
         r = _run(["pactl", "get-default-sink"], timeout=4.0)
@@ -101,6 +116,23 @@ def default_sink() -> str:
         r = _run(["pactl", "info"], timeout=4.0)
         for line in r.stdout.splitlines():
             if line.lower().startswith("default sink:"):
+                return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return ""
+
+
+def default_source() -> str:
+    try:
+        r = _run(["pactl", "get-default-source"], timeout=4.0)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip().splitlines()[0].strip()
+    except Exception:
+        pass
+    try:
+        r = _run(["pactl", "info"], timeout=4.0)
+        for line in r.stdout.splitlines():
+            if line.lower().startswith("default source:"):
                 return line.split(":", 1)[1].strip()
     except Exception:
         pass

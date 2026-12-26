@@ -1216,5 +1216,163 @@ _INFO_T['ko'] += ['업데이트', '소스 git 체크아웃의 변경된 앱 파�
 _INFO_T['zh'] += ['更新', '检查源 git 检出中已更改的应用文件；如果有 git 远程，还会检查 origin 上的新提交。安装仅在检出干净时运行 git pull --ff-only，然后把更改的应用文件同步到此文件夹 — 模型、配置和输出不受影响。自动更新在启动时及每 4 小时运行一次；重启 OpenDub 后新代码生效。如果源检出在别处，请在 opendub-config.json 中设置 update_repo。', '更新：空闲', '检查更新', '安装更新', '自动更新', '正在检查更新…', '已是最新', '有可用更新', '已更新 — 请重启 OpenDub', '更新失败', '没有更新源']
 _INFO_T['ar'] += ['التحديثات', 'يفحص ملفات التطبيق المتغيرة في مستودع git المصدر، وإن كان له remote في git فيفحص الالتزامات الجديدة على origin. التثبيت يشغّل git pull --ff-only فقط عندما يكون المستودع نظيفاً، ثم يزامن الملفات المتغيرة إلى هذا المجلد — الطرازات والإعداد والمخرجات تبقى دون مساس. التحديث التلقائي يفعل ذلك عند البدء وكل 4 ساعات؛ أعد تشغيل OpenDub لتطبيق الشيفرة الجديدة. اضبط update_repo في opendub-config.json إذا كان المستودع المصدر في مكان آخر.', 'التحديثات: خامل', 'التحقق من التحديثات', 'تثبيت التحديث', 'تحديث تلقائي', 'جارٍ التحقق من التحديثات…', 'محدَّث', 'يتوفر تحديث', 'تم التحديث — أعد تشغيل OpenDub', 'فشل التحديث', 'لا مصدر تحديث']
 
+_INFO_EN += [
+    "Microphone:",
+    "Audio input device OpenDub listens to in Microphone mode (a microphone, headset, or virtual input). Refresh rescans input devices. Use headphones or a virtual output for the dub to avoid acoustic feedback.",
+    "Mute mic while dub plays",
+    "When on, microphone capture pauses while the dub plays so speakers cannot feed the dub back into the mic. Turn off when using headphones or a virtual output if you want to keep speaking during playback.",
+    "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) captures only the chosen app and silences the original — you hear only the dub. Microphone captures an input device and dubs your speech live.",
+]
+
+_INFO_EXTRA_T = {
+    "es": [
+        "Micrófono:",
+        "Dispositivo de entrada de audio que OpenDub escucha en modo Micrófono (un micrófono, auriculares o una entrada virtual). Refresh vuelve a buscar dispositivos de entrada. Usa auriculares o una salida virtual para el doblaje y evitar realimentación acústica.",
+        "Silenciar el micrófono mientras suena el doblaje",
+        "Activado: la captura del micrófono se pausa mientras suena el doblaje para que los altavoces no devuelvan el doblaje al micrófono. Desactívalo si usas auriculares o una salida virtual y quieres seguir hablando durante la reproducción.",
+        "System loopback captura todo el audio del PC y sigues oyendo el original. App (Mute and Dub Over) captura solo la app elegida y silencia el original — solo oyes el doblaje. Micrófono captura un dispositivo de entrada y dobla tu voz en vivo.",
+    ],
+    "fr": [
+        "Microphone :",
+        "Périphérique d'entrée audio qu'OpenDub écoute en mode Microphone (micro, casque ou entrée virtuelle). Refresh relance la recherche des périphériques d'entrée. Utilisez un casque ou une sortie virtuelle pour le doublage afin d'éviter tout larsen.",
+        "Couper le micro pendant la lecture du doublage",
+        "Activé : la capture du micro se met en pause pendant la lecture du doublage pour que les haut-parleurs ne renvoient pas le doublage dans le micro. Désactivez-le avec un casque ou une sortie virtuelle si vous voulez continuer à parler pendant la lecture.",
+        "System loopback capture tout l'audio du PC et vous entendez encore l'original. App (Mute and Dub Over) capture uniquement l'application choisie et coupe l'original — vous n'entendez que le doublage. Microphone capture un périphérique d'entrée et double votre voix en direct.",
+    ],
+    "de": [
+        "Mikrofon:",
+        "Audioeingabegerät, das OpenDub im Mikrofonmodus abhört (Mikrofon, Headset oder virtuelle Eingabe). Refresh sucht Eingabegeräte neu. Nutze Kopfhörer oder eine virtuelle Ausgabe für den Dub, um akustische Rückkopplung zu vermeiden.",
+        "Mikrofon während der Dub-Wiedergabe stummschalten",
+        "An: Die Mikrofonaufnahme pausiert während der Dub-Wiedergabe, damit Lautsprecher den Dub nicht ins Mikrofon zurückspielen. Aus lassen, wenn du Kopfhörer oder eine virtuelle Ausgabe nutzt und während der Wiedergabe weitersprechen willst.",
+        "System-Loopback nimmt den gesamten PC-Ton auf, das Original bleibt hörbar. App (Mute and Dub Over) nimmt nur die gewählte App auf und schaltet das Original stumm — du hörst nur den Dub. Mikrofon nimmt ein Eingabegerät auf und vertont deine Sprache live.",
+    ],
+    "it": [
+        "Microfono:",
+        "Dispositivo di ingresso audio ascoltato da OpenDub in modalità Microfono (microfono, cuffie o ingresso virtuale). Refresh ripete la ricerca dei dispositivi di ingresso. Usa cuffie o un'uscita virtuale per il doppiaggio per evitare retroazione acustica.",
+        "Muta il microfono durante la riproduzione del doppiaggio",
+        "Attivo: la cattura del microfono si mette in pausa mentre il doppiaggio viene riprodotto, così gli altoparlanti non rimandano il doppiaggio nel microfono. Disattivalo con cuffie o un'uscita virtuale se vuoi continuare a parlare durante la riproduzione.",
+        "System loopback cattura tutto l'audio del PC e senti ancora l'originale. App (Mute and Dub Over) cattura solo l'app scelta e silenzia l'originale — senti solo il doppiaggio. Microfono cattura un dispositivo di ingresso e doppia la tua voce in diretta.",
+    ],
+    "pt": [
+        "Microfone:",
+        "Dispositivo de entrada de áudio que o OpenDub escuta no modo Microfone (microfone, headset ou entrada virtual). Refresh volta a procurar dispositivos de entrada. Use fones ou uma saída virtual para a dublagem e evitar realimentação acústica.",
+        "Silenciar microfone enquanto a dublagem toca",
+        "Ligado: a captura do microfone pausa enquanto a dublagem toca, para que os alto-falantes não devolvam a dublagem ao microfone. Desligue ao usar fones ou uma saída virtual se quiser continuar falando durante a reprodução.",
+        "System loopback captura todo o áudio do PC e você ainda ouve o original. App (Mute and Dub Over) captura só o app escolhido e silencia o original — você ouve só a dublagem. Microfone captura um dispositivo de entrada e dubla sua fala ao vivo.",
+    ],
+    "ru": [
+        "Микрофон:",
+        "Аудиовход, который OpenDub слушает в режиме микрофона (микрофон, гарнитура или виртуальный вход). Refresh заново ищет устройства ввода. Используйте наушники или виртуальный вывод для дубляжа, чтобы избежать акустической обратной связи.",
+        "Отключать микрофон во время воспроизведения дубляжа",
+        "Вкл.: захват микрофона приостанавливается во время воспроизведения дубляжа, чтобы динамики не возвращали дубляж в микрофон. Выкл., если используете наушники или виртуальный вывод и хотите говорить во время воспроизведения.",
+        "System loopback захватывает весь звук ПК, оригинал остаётся слышен. App (Mute and Dub Over) захватывает только выбранное приложение и глушит оригинал — слышно только дубляж. Микрофон захватывает устройство ввода и дублирует вашу речь вживую.",
+    ],
+    "ja": [
+        "マイク:",
+        "マイクモードで OpenDub が聞き取る音声入力デバイス（マイク、ヘッドセット、仮想入力）。Refresh で入力デバイスを再検索します。ハウリングを防ぐには、ダブ出力にヘッドホンまたは仮想出力を使ってください。",
+        "ダブ再生中はマイクをミュート",
+        "オン：ダブ再生中はマイクの取り込みを一時停止し、スピーカーからダブがマイクに戻るのを防ぎます。再生中も話し続けたい場合は、ヘッドホンや仮想出力を使うときにオフにしてください。",
+        "System loopback は PC 全体の音声を取得し、元の音も聞こえます。App (Mute and Dub Over) は選択アプリのみ取得して元音を消音 — ダブだけが聞こえます。マイクは入力デバイスを取得し、あなたの声をライブで吹き替えます。",
+    ],
+    "ko": [
+        "마이크:",
+        "마이크 모드에서 OpenDub이 듣는 오디오 입력 장치(마이크, 헤드셋 또는 가상 입력)입니다. Refresh로 입력 장치를 다시 검색합니다. 음향 피드백을 막으려면 더빙 출력에 헤드폰이나 가상 출력을 사용하세요.",
+        "더빙 재생 중 마이크 음소거",
+        "켜짐: 더빙이 재생되는 동안 마이크 캡처를 일시 중지하여 스피커의 더빙이 마이크로 다시 들어오지 않게 합니다. 재생 중에도 계속 말하려면 헤드폰이나 가상 출력을 사용할 때 끄세요.",
+        "System loopback은 PC의 모든 오디오를 캡처하며 원본도 들립니다. App (Mute and Dub Over)은 선택한 앱만 캡처하고 원본을 음소거합니다 — 더빙만 들립니다. 마이크는 입력 장치를 캡처해 말을 실시간으로 더빙합니다.",
+    ],
+    "zh": [
+        "麦克风：",
+        "麦克风模式下 OpenDub 监听的音频输入设备（麦克风、耳机或虚拟输入）。Refresh 重新扫描输入设备。为配音选择耳机或虚拟输出可避免声学反馈。",
+        "播放配音时静音麦克风",
+        "开启：配音播放期间暂停麦克风采集，避免扬声器把配音回送给麦克风。如果使用耳机或虚拟输出并希望播放时继续说话，请关闭此项。",
+        "System loopback 采集全部电脑音频，你仍能听到原声。App (Mute and Dub Over) 只采集所选应用并静音原声 — 只听到配音。麦克风采集输入设备并实时为你的语音配音。",
+    ],
+    "ar": [
+        "ميكروفون:",
+        "جهاز إدخال الصوت الذي يستمع إليه OpenDub في وضع الميكروفون (ميكروفون أو سماعة رأس أو إدخال افتراضي). Refresh يعيد البحث عن أجهزة الإدخال. استخدم سماعات رأس أو مخرجاً افتراضياً للدبلجة لتجنّب التغذية الراجعة الصوتية.",
+        "كتم الميكروفون أثناء تشغيل الدبلجة",
+        "مفعّل: يتوقف التقاط الميكروفون أثناء تشغيل الدبلجة حتى لا تعيد السماعات الدبلجة إلى الميكروفون. أوقفه عند استخدام سماعات رأس أو مخرج افتراضي إذا أردت متابعة الكلام أثناء التشغيل.",
+        "System loopback يلتقط كل صوت الحاسوب وتبقى تسمع الأصل. App (Mute and Dub Over) يلتقط التطبيق المختار فقط ويكتم الأصل — تسمع الدبلجة فقط. الميكروفون يلتقط جهاز إدخال ويُدبلج كلامك مباشرة.",
+    ],
+}
+for _lang, _vals in _INFO_EXTRA_T.items():
+    _INFO_T.setdefault(_lang, []).extend(_vals)
+
+_UI_EXTRA_T = {
+    "es": {
+        "Microphone": "Micrófono",
+        "Microphone:": "Micrófono:",
+        "Mute mic while dub plays": "Silenciar el micrófono mientras suena el doblaje",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "Modo micrófono: usa auriculares o una salida virtual en «Reproducir doblaje en» para que el micrófono no oiga el doblaje.",
+    },
+    "fr": {
+        "Microphone": "Microphone",
+        "Microphone:": "Microphone :",
+        "Mute mic while dub plays": "Couper le micro pendant la lecture du doublage",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "Mode micro : utilisez un casque ou une sortie virtuelle dans « Lire le doublage sur » pour que le micro n’entende pas le doublage.",
+    },
+    "de": {
+        "Microphone": "Mikrofon",
+        "Microphone:": "Mikrofon:",
+        "Mute mic while dub plays": "Mikrofon während der Dub-Wiedergabe stummschalten",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "Mikrofonmodus: Nutze Kopfhörer oder eine virtuelle Ausgabe bei „Dub ausgeben auf“, damit das Mikrofon den Dub nicht hört.",
+    },
+    "it": {
+        "Microphone": "Microfono",
+        "Microphone:": "Microfono:",
+        "Mute mic while dub plays": "Muta il microfono durante la riproduzione del doppiaggio",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "Modalità microfono: usa cuffie o un'uscita virtuale in «Riproduci il doppiaggio su» così il microfono non sente il doppiaggio.",
+    },
+    "pt": {
+        "Microphone": "Microfone",
+        "Microphone:": "Microfone:",
+        "Mute mic while dub plays": "Silenciar microfone enquanto a dublagem toca",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "Modo microfone: use fones ou uma saída virtual em «Reproduzir dublagem em» para o microfone não ouvir a dublagem.",
+    },
+    "ru": {
+        "Microphone": "Микрофон",
+        "Microphone:": "Микрофон:",
+        "Mute mic while dub plays": "Отключать микрофон во время воспроизведения дубляжа",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "Режим микрофона: используйте наушники или виртуальный вывод в «Воспроизводить дубляж на», чтобы микрофон не слышал дубляж.",
+    },
+    "ja": {
+        "Microphone": "マイク",
+        "Microphone:": "マイク:",
+        "Mute mic while dub plays": "ダブ再生中はマイクをミュート",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "マイクモード：マイクがダブを拾わないよう、「吹き替えの出力先」でヘッドホンまたは仮想出力を選んでください。",
+    },
+    "ko": {
+        "Microphone": "마이크",
+        "Microphone:": "마이크:",
+        "Mute mic while dub plays": "더빙 재생 중 마이크 음소거",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "마이크 모드: 마이크가 더빙을 듣지 않도록 '더빙 재생 장치'에서 헤드폰이나 가상 출력을 선택하세요.",
+    },
+    "zh": {
+        "Microphone": "麦克风",
+        "Microphone:": "麦克风：",
+        "Mute mic while dub plays": "播放配音时静音麦克风",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "麦克风模式：请在“播放配音到”中选择耳机或虚拟输出，避免麦克风听到配音。",
+    },
+    "ar": {
+        "Microphone": "ميكروفون",
+        "Microphone:": "ميكروفون:",
+        "Mute mic while dub plays": "كتم الميكروفون أثناء تشغيل الدبلجة",
+        "Microphone mode: use headphones or a virtual output in Play dub to so the mic does not hear the dub.":
+            "وضع الميكروفون: استخدم سماعات رأس أو مخرجاً افتراضياً في «تشغيل الدبلجة على» حتى لا يلتقط الميكروفون الدبلجة.",
+    },
+}
+for _lang, _extra in _UI_EXTRA_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update(_extra)
+
 for _lang, _vals in _INFO_T.items():
     UI_STRINGS.setdefault(_lang, {}).update(dict(zip(_INFO_EN, _vals)))

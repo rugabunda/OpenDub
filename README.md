@@ -31,7 +31,7 @@ After the initial runtime and model downloads, speech processing stays on your m
 
 ## What OpenDub does
 
-- **Dubs applications, not just files.** Capture one specific process or system loopback, then listen to the dubbed speech on the output device you pick **in realtime.**
+- **Dubs applications, not just files.** Capture one specific process, system loopback, or your microphone, then listen to the dubbed speech on the output device you pick **in realtime.**
 - **Understands Whisper's 100 languages.** Use **Auto** source language, or choose from 34 explicit language presets in the dropdown.
 - **Speaks 10 target languages.** English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, and Chinese — plus **Auto**, which follows your PC's language when supported and otherwise falls back to English.
 - **Clones voices across languages.** Start from the bundled voice, 20 included reference clips, or your own 3–30 s clip. The reference supplies the timbre; **Target language** determines what language it speaks.
@@ -56,8 +56,8 @@ There are three independent language settings, which is worth keeping straight:
 
 ```text
 Audio source (16 kHz mono)
-  Windows: WASAPI process loopback (App) or endpoint loopback (System)
-  Linux:   PulseAudio / PipeWire monitor via parec
+  Windows: WASAPI process loopback (App), endpoint loopback (System), or microphone input
+  Linux:   PulseAudio / PipeWire monitor via parec, or an input source
         │
         ▼
 Adaptive 20 ms voice-activity chunker
@@ -92,8 +92,9 @@ Engineering details that keep long sessions usable:
 
 - **Windows 10 2004+ / Windows 11, x64** (WASAPI loopback, process loopback, and `pycaw` device control).
   - **App mode on Windows also requires an active virtual playback device**: **VB-CABLE** (`CABLE Input`) or **Voicemeeter** (`Voicemeeter Input`). VB-CABLE is free from [vb-audio.com/Cable](https://vb-audio.com/Cable/). Install its setup program **as administrator**, then **reboot**. System loopback does not need it.
+  - **Microphone mode on Windows** needs microphone access allowed for desktop apps (Windows Settings → Privacy & security → Microphone).
 - **Linux** with PulseAudio or PipeWire's PulseAudio compatibility layer and the CLI tools `pactl`, `pacat`, and `parec` (typically the `pulseaudio-utils` package), plus `python3-tk` for the GUI.
-  - Linux support was exercised in **WSL2 (Ubuntu 24.04)**; real hardware sinks, browser stream routing, and A/V sync on a native Linux desktop still need broader testing. See [docs/LINUX-WSL-TESTING.md](docs/LINUX-WSL-TESTING.md).
+  - Linux support was exercised in **WSL2 (Ubuntu 24.04)**; real hardware sinks, microphones, browser stream routing, and A/V sync on a native Linux desktop still need broader testing. See [docs/LINUX-WSL-TESTING.md](docs/LINUX-WSL-TESTING.md).
   - **WSL cannot capture audio from Windows-host applications.** Audio must play inside the Linux PulseAudio/PipeWire server that OpenDub is talking to.
 
 ### Compute, Python, and storage
@@ -165,28 +166,29 @@ Click **Setup / Models…**. Downloads retry with backoff, resume interrupted di
 
 ### 4. Choose input, output, and language
 
-1. **Audio → Capture mode:** choose **App (Mute and Dub Over)** and pick the browser/player that is currently producing audio, or choose **System loopback**.
+1. **Audio → Capture mode:** choose **App (Mute and Dub Over)** and pick the browser/player that is currently producing audio, or choose **System loopback**. For voice input, choose **Microphone** and pick your input device — use headphones or a virtual output in **Play dub to** to avoid feedback.
 2. **Play dub to:** explicitly select your real headphones or speakers. Do **not** select the silent virtual cable here.
 3. **Engine → Target language:** pick a target (or leave **Auto** for your PC's language). Leave **Source language = Auto** with **Lock** on unless you know the source language or expect frequent language switches.
 4. Click **▶ Start dubbing**. Press **■ Stop** or close the window cleanly to restore routing and release devices.
 
 ## Capture modes
 
-Understanding where the original sound goes prevents most first-run surprises.
+Understanding where audio comes from — and where the original goes — prevents most first-run surprises.
 
-| | **App (Mute and Dub Over)** — default | **System loopback** — fallback |
-|---|---|---|
-| What is captured | **Windows:** per-process WASAPI loopback of the chosen process tree.<br>**Linux:** monitor of a private `OpenDub` null sink fed by the chosen PID's streams. | **Windows:** WASAPI loopback of the selected output endpoint.<br>**Linux:** monitor source of the selected PulseAudio sink. |
-| What happens to original sound | **Windows:** default playback across all three Windows audio roles moves to `Voicemeeter Input` or `CABLE Input`, so the original stream plays into a silent sink. The dub itself is rendered directly to **Play dub to**.<br>**Linux:** only the target app's streams are moved into the `OpenDub` null sink; streams belonging to other apps keep their original sinks. | The original audio continues to play normally. The dub plays alongside it (or to a separate output device you select in **Play dub to**). |
-| Feedback handling | Process/null-sink capture does not listen to the dub's real output endpoint, so it does not transcribe its own dub. | OpenDub deliberately resets capture while its own dub is playing (`playing` guard). It avoids dubbing itself, but speech in the source during dub playback is not captured in this mode. |
-| Side effects & limits | On Windows, other apps that follow the system default output also become silent until Stop. The source app must follow default-device changes, and DRM, exclusive-mode, or elevated audio can refuse process capture. | Original speech is audible under the dub, capture is post-volume, and phrases spoken while the dub is playing are skipped. Choose headphones in **Play dub to** if you want the dub separate from room audio. |
-| Cleanup | Restores saved default devices (Windows) or moves streams back and unloads the null sink (Linux) on Stop / clean close. On Windows, startup also repairs a stuck silent-sink default using the remembered `last_out_id`. | No device switching required. |
+| | **App (Mute and Dub Over)** — default | **System loopback** — fallback | **Microphone** |
+|---|---|---|---|
+| What is captured | **Windows:** per-process WASAPI loopback of the chosen process tree.<br>**Linux:** monitor of a private `OpenDub` null sink fed by the chosen PID's streams. | **Windows:** WASAPI loopback of the selected output endpoint.<br>**Linux:** monitor source of the selected PulseAudio sink. | **Windows:** WASAPI input stream of the chosen microphone/device (channels downmixed to mono, resampled to 16 kHz).<br>**Linux:** a non-monitor PulseAudio/PipeWire input source via `parec`. |
+| What happens to the source | **Windows:** default playback across all three Windows audio roles moves to `Voicemeeter Input` or `CABLE Input`, so the original stream plays into a silent sink. The dub is rendered directly to **Play dub to**.<br>**Linux:** only the target app's streams move into the `OpenDub` null sink; other apps keep their sinks. | The original audio continues to play normally. The dub plays alongside it (or to a separate output device selected in **Play dub to**). | Nothing is muted and Windows default devices are untouched: your voice is recognized and the dub plays through **Play dub to**. Pick a virtual cable there to send the dub into a call or OBS. |
+| Feedback handling | Process/null-sink capture does not listen to the dub's real output endpoint, so it does not transcribe its own dub. | OpenDub deliberately resets capture while its own dub is playing (`playing` guard). It avoids dubbing itself, but speech in the source during dub playback is not captured in this mode. | **Mute mic while dub plays** (default off) pauses microphone capture during playback. Headphones or a virtual output are the clean setup; speakers without the guard can feed the dub back into the mic. |
+| Side effects & limits | On Windows, other apps that follow the system default output also become silent until Stop. The source app must follow default-device changes, and DRM, exclusive-mode, or elevated audio can refuse process capture. | Original speech is audible under the dub, capture is post-volume, and phrases spoken while the dub is playing are skipped. Choose headphones in **Play dub to** if you want the dub separate from room audio. | Best for spoken phrases rather than continuous overlapping conversation; chunk timing adds phrase-level delay. On Windows, desktop microphone access must be allowed in Settings → Privacy & security → Microphone. |
+| Cleanup | Restores saved default devices (Windows) or moves streams back and unloads the null sink (Linux) on Stop / clean close. On Windows, startup also repairs a stuck silent-sink default using the remembered `last_out_id`. | No device switching required. | No device switching required. |
 
 **Rules of thumb:**
 
 - Want to *replace* the original voice in your headphones? Use **App mode**.
 - Want zero virtual-cable setup or want to monitor speakers while dubbing to headphones? Use **System loopback**.
-- On Linux, click **Refresh** and start playing audio in the target app before selecting it — App mode lists active PulseAudio sink inputs, not installed programs.
+- Want to dub your own voice for a call or stream? Use **Microphone** with headphones or a virtual cable selected in **Play dub to**. Enable **Mute mic while dub plays** only when speakers are unavoidable.
+- On Linux, click **Refresh** and start playing audio in the target app before selecting it — App mode lists active PulseAudio sink inputs, not installed programs. Microphone mode lists input sources and filters out monitor sources.
 
 ## Voices and background audio
 
@@ -222,7 +224,7 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 
 **Applies live while dubbing (no Whisper reload or capture restart):**
 
-- Capture mode, App to capture, and Loopback device (re-targets capture in place)
+- Capture mode, App to capture, Loopback device, Microphone, and Mute mic while dub plays (re-targets capture in place; the guard applies immediately)
 - Target language (reuses the loaded Whisper model; starts/stops Hy-MT3 as needed)
 - Lock (when Source language is Auto)
 - Vol, Bg, Keep background music/noise, Match voice to speaker gender, Different voice per speaker, Collapse repeated text
@@ -292,7 +294,7 @@ CTranslate2 supports `bfloat16` at the same weight size as `float16` and `float3
 
 ## Privacy and local networking
 
-- **Audio and transcripts never leave the machine** for recognition, translation, separation, or speech synthesis. Those run in local processes.
+- **Audio and transcripts — including live microphone input — never leave the machine** for recognition, translation, separation, or speech synthesis. Those run in local processes.
 - **Network access happens only for setup and updates:** downloading model/runtime files from GitHub or Hugging Face, and checking/pulling updates if a git `origin` remote is configured.
 - **Auto-update is off by default, but update *checks* still run** ~3 s after launch and every 4 hours. With Auto-update off they only report status; with Auto-update on they apply available updates. A check runs `git fetch` only when the resolved source checkout has an `origin` remote. Remove `origin` or run from a non-git folder if you want strictly local-only startup.
 - **Local HTTP servers use a random per-install bearer key** stored in `tmp/api_key` (permissions `0600` on Linux), passed to `llama-server` via `--api-key`. It is *not* a cloud API key and does not incur charges.
@@ -309,6 +311,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `target_lang` | `"auto"` | `"auto"` or one of `"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"` |
 | `lang` / `lang_lock` | `"AUTO"` / `true` | Source language code (uppercase, e.g. `"AR"`, `"EN"`) or Auto; whether Auto locks after detection |
 | `model` | `"large-v3"` | `"large-v3"`, `"medium"`, or `"small"` |
+| `capture_mode` / `mic_device` / `mic_bleed_guard` | `"app"` / `""` / `false` | Capture source (`"app"`, `"loopback"`, `"mic"`), selected input device for Microphone mode, and pause mic capture while the dub plays |
 | `threshold` / `silence` / `maxseg` | `0.003` / `2.0` / `9.0` | VAD floor, silence gap (s), and maximum chunk length (s) |
 | `volume` / `background_volume` | `100` / `100` | Dub and background-bed playback volume (0–100) |
 | `voice_label`, `ref_path`, `ref_text` | default voice / empty | Selected voice label, custom reference file, and optional custom transcript |
@@ -385,6 +388,8 @@ For a packaged end-user release without source checkouts, a GitHub Releases vers
 | Symptom | What is happening / what to do |
 |---|---|
 | App mode prompts for a silent output device, or refuses to Start | Windows App mode needs an active `CABLE Input` (VB-CABLE) or `Voicemeeter Input` endpoint. Install VB-CABLE **as administrator and reboot**, click **Refresh**, or switch to **System loopback**. |
+| Microphone is missing from the list, or Start says to pick an input | Click **Refresh**; on Windows allow desktop apps to use the microphone in **Settings → Privacy & security → Microphone**. On Linux verify `pactl list sources` works under the same user/PulseAudio server. |
+| Voice echoes, repeats, or cuts out in Microphone mode | Play the dub through headphones or a virtual cable in **Play dub to**. If speakers are unavoidable, enable **Mute mic while dub plays**; OpenDub then pauses mic capture while the dub is speaking. |
 | Your browser/player does not appear under **App to capture** | The list comes from live audio sessions, not installed apps. Start playing sound in the app, click **Refresh**, and reopen the dropdown. |
 | You hear no dub, or only silence | Set **Play dub to** explicitly to real headphones/speakers (when left blank, Windows fallback looks for an endpoint with `Speakers` in its name — never pick the virtual cable). Check **Vol**. Confirm the TTS server indicator is ready. |
 | Original audio stays loud in System loopback, or phrases disappear | That is expected in System loopback: original sound is not muted, and OpenDub suppresses loopback capture while its own dub is playing. Switch to **App mode** for clean dub-only listening. |
@@ -415,7 +420,7 @@ python opendub.pyw --selftest
 | `opendub.sh` | Linux launcher preferring `.venv/bin/python3` |
 | `requirements.txt` | Cross-platform Python dependencies with OS and Python-version markers |
 | `scripts/procloop.py` | Windows per-process WASAPI loopback via COM (`ProcessLoopback`, 16 kHz mono float) |
-| `scripts/pulse.py` | Linux PulseAudio/PipeWire backend via `pactl` JSON, `pacat`, `parec` (including `module-null-sink` routing) |
+| `scripts/pulse.py` | Linux PulseAudio/PipeWire backend via `pactl` JSON (sinks, sources, sink inputs), `pacat`, `parec` (including `module-null-sink` routing) |
 | `scripts/speaker_gender.py` | Offline ONNX gender classifier with a pure NumPy/SciPy 40-MFCC front end |
 | `scripts/speaker_diarize.py` | Session speaker tracker built on polyvoice embeddings/clustering |
 | `scripts/background_sep.py` | HT-Demucs vocals ONNX wrapper and streaming overlap-add `BedStreamer` |
