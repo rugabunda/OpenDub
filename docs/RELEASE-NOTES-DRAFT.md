@@ -33,7 +33,7 @@ Models are not included. Core models and llama.cpp need roughly 6–8 GB; Hy-MT3
 
 Clones the actual speaker from live captured speech instead of a saved reference clip.
 
-- **Live reference:** builds per-session voice-cloned profiles from live streamed voices — pauses and silence are trimmed (VAD), whole utterances are joined with short fades (8 ms) and 60 ms gaps, and the level is normalized. The profile grows to about **8 s**, then freezes for stable timbre (10 s speech hard cap). Until usable live speech is captured, chunks fall back to the bundled reference; very short chunks reuse the previous live reference.
+- **Live reference:** builds per-session voice-cloned profiles from live streamed voices — pauses and silence are trimmed (VAD), whole utterances are joined with short fades (8 ms) and 60 ms gaps, and the level is normalized. The profile grows to about **8 seconds**, then freezes for stable timbre (10 seconds speech hard cap). Until usable live speech is captured, chunks fall back to the bundled reference; very short chunks reuse the previous live reference.
 - **Previous voice renamed:** the old bundled voice is now **Bundled voice (reference clip)** and remains selectable. Configs that saved `Default voice (bundled)` migrate to Realtime clone on first load.
 - **Preview voice** does not synthesize for realtime clone; it explains there is no clip to preview yet.
 - **Gender matching is skipped and disabled** while Realtime clone is selected (the checkbox is shown unchecked): the dub follows the speaker's own live timbre, avoiding bank-voice gender misclassification and wobble.
@@ -42,22 +42,22 @@ Clones the actual speaker from live captured speech instead of a saved reference
 #### Cost and efficiency
 
 - The live profile adds little per-chunk work: gender classification is skipped (roughly 5 ms/chunk saved), reference encoding is cached once the profile locks, and `/tts` already carried a similarly sized reference clip for preset voices, so TTS cost is unchanged.
-- Diarization off (per-chunk cloning, no speaker tracking) is the lowest-latency voice mode. With diarization on, polyvoice adds about **0.4–0.6 s CPU per 4 s chunk** on the critical path before TTS (measured on a 12-core desktop).
+- Diarization off (per-chunk cloning, no speaker tracking) is the lowest-latency voice mode. With diarization on, polyvoice adds about **0.4–0.6 seconds CPU per 4-second chunk** on the critical path before TTS (measured on a 12-core desktop).
 - Memory for up to 8 live profiles is about **4 MB**.
 
 ### 2. Diarization with Realtime clone
 
-Enable **Different voice per speaker (diarization)** to track speakers and give each one a live profile. With diarization off there is no speaker limit and the voice is cloned per chunk from the live audio; with diarization on, each tracked speaker's profile grows to about **8 s and then freezes**.
+Enable **Different voice per speaker (diarization)** to track speakers and give each one a live profile. With diarization off there is no speaker limit and the voice is cloned per chunk from the live audio; with diarization on, each tracked speaker's profile grows to about **8 seconds and then freezes**.
 
 | | Diarization off | Diarization on |
 |---|---|---|
 | Speakers | Unlimited | Up to 8 tracked speakers (extra speakers fold into speaker 1) |
 | Profiles | Voice cloned per chunk from the live audio (not split per speaker) | One profile per tracked speaker, built only from that speaker's sliced turns |
-| Growth | Follows each chunk's live audio | Each speaker's profile grows to ~8 s, then freezes |
+| Growth | Follows each chunk's live audio | Each speaker's profile grows to ~8 seconds, then freezes |
 | Voice changes | Follows whoever is speaking in each chunk | Voice switches to the saved tracked profile as the speaker changes |
 | Uncertain speaker | n/a | Reuses the previous live voice without updating any profile |
 | Wrong-voice risk | No speaker IDs to misassign; the per-chunk clone can shift when the speaker changes | Correct when tracking is right; a bad merge/split or first match can lock the wrong voice for the session |
-| Cost & logs | Lowest latency; `→ live voice (4.1s)` | Polyvoice adds ~0.4–0.6 s CPU per 4 s chunk; `→ live spk 1 (6.2s)` |
+| Cost & logs | Lowest latency; `→ live voice (4.1s)` | Polyvoice adds ~0.4–0.6 seconds CPU per 4-second chunk; `→ live spk 1 (6.2s)` |
 
 - **Speaker cap with diarization on:** up to **8** speakers get live profiles. Extra speakers fold into speaker 1 (`sid 0`) and keep reusing the voices locked earlier in the session rather than creating new ones. Profiles log once when locked.
 - **Live toggle, no restart:** enabling diarization loads polyvoice lazily on the next chunk and starts per-speaker profiles from that point (it has no retroactive speaker history); disabling returns to per-chunk cloning. Profiles are namespaced by mode so voices cannot mix.
@@ -68,7 +68,7 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 New **Clear voices** button beside **Preview voice**, plus an **Auto-reset voices every** option (seconds spinner, 1–3600 s; default 120; off by default) to the right of the diarization checkbox and a **Graceful reset** checkbox directly below it (checked by default; enabled when auto-reset is on), each with an **(i)** card:
 
 - Enabled only with Realtime clone; disabled (with an explanatory log) otherwise. Graceful reset is additionally enabled only while Auto-reset voices every is on.
-- **Clear voices** (live, manual): clears all live voice profiles and per-chunk clone state, resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 s to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
+- **Clear voices** (live, manual): clears all live voice profiles and per-chunk clone state, resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 seconds to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
 - **Auto-reset voices every** repeats the same reset automatically on the chosen interval while dubbing, so a wrong locked voice cannot persist; toggling or changing the interval saves and applies live. Logs `realtime clone: voices reset (auto-reset every 120s) — rebuilding live profiles`.
 - **Graceful reset** (default on): with diarization, an expired auto-reset waits for the tracked speaker to change before resetting, so the current speaker keeps their voice until another speaker starts (`realtime clone: auto-reset pending — waiting for a speaker change` → `voices reset (auto-reset graceful, speaker change)`). Without diarization (no speaker-change detection), it falls back to the timed reset. Manual Clear voices stays immediate.
 - Use these when a wrong voice gets locked or speakers change.
@@ -95,7 +95,7 @@ New footer **Changelog** button opens release notes from the manifest (`notes_ur
 
 ### 7. Verification
 
-- WSL2 (Ubuntu 24.04): core and updater tests, `opendub.sh` runtime precedence, Pulse system-loopback and App-mode capture, Tk GUI selftest, and a live GPU realtime-clone run (Whisper `small` CUDA + Qwen3-TTS; live profile locked at 8.4 s, dub playback verified).
+- WSL2 (Ubuntu 24.04): core and updater tests, `opendub.sh` runtime precedence, Pulse system-loopback and App-mode capture, Tk GUI selftest, and a live GPU realtime-clone run (Whisper `small` CUDA + Qwen3-TTS; live profile locked at 8.4 seconds, dub playback verified).
 - Windows GUI tests: Clear voices/auto-reset/graceful-reset state, deferred reset waiting for a speaker change, timed fallback without diarization, footer version label, and all UI translations.
 
 ## Requirements and notes
