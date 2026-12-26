@@ -4,7 +4,8 @@
 
 ## Realtime clone (live speaker)
 
-- New **Voice** option **Realtime clone (live speaker)** clones the actual speaker from live captured audio instead of a saved clip.
+- New default **Voice** option **Realtime clone (live speaker)** clones the actual speaker from live captured audio instead of a saved clip.
+- The previous built-in voice is renamed **Bundled voice (reference clip)** and remains selectable; configs that saved the old `Default voice (bundled)` selection move to Realtime clone on first load.
 - Builds a per-session reference from speech-active audio only: VAD silence/pauses are trimmed, whole utterances are joined with short fades and silence gaps, level is normalized, and the profile grows to about 8 s (10 s speech hard cap) and then freezes for stable timbre.
 - Works with **Different voice per speaker (diarization)**: one live profile per tracked speaker (up to 8 speakers; extra speakers fold into speaker 1). Chunks whose speaker cannot be identified reuse the previous live voice instead of updating speaker profiles, and profiles are namespaced per mode so toggling diarization cannot mix voices. With diarization off, one shared live profile follows the capture.
 - Gender classification is skipped in this mode (**Match voice to speaker gender** is disabled): the dub follows the speaker's own live timbre, removing bank-voice gender misclassification/wobble.

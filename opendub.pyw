@@ -106,7 +106,7 @@ DEFAULT_REF_TEXT = ("The Minister of Interior said that the city is witnessing a
 VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
-DEFAULT_VOICE_LABEL = "Default voice (bundled)"
+DEFAULT_VOICE_LABEL = "Bundled voice (reference clip)"
 REALTIME_CLONE_LABEL = "Realtime clone (live speaker)"
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
 VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
@@ -137,7 +137,12 @@ def target_ui_code(label: str) -> str:
     return "auto"
 
 
-LEGACY_VOICE_LABELS = {"Native English — default (bundled)": DEFAULT_VOICE_LABEL}
+LEGACY_VOICE_LABELS = {
+    "Native English — default (bundled)": DEFAULT_VOICE_LABEL,
+    # Realtime clone is now the out-of-the-box default; configs that saved the previous built-in
+    # default switch to it, while the bundled reference clip stays selectable.
+    "Default voice (bundled)": REALTIME_CLONE_LABEL,
+}
 
 
 def voice_display_label(stem: str) -> str:
@@ -174,8 +179,8 @@ def _voice_label_aliases() -> dict:
 
 
 def list_voice_choices():
-    """[(label, ref_path)] — default, realtime clone, assets/voices/*.wav, custom."""
-    out = [(DEFAULT_VOICE_LABEL, None), (REALTIME_CLONE_LABEL, "live")]
+    """[(label, ref_path)] — realtime clone (default), bundled voice, assets/voices/*.wav, custom."""
+    out = [(REALTIME_CLONE_LABEL, "live"), (DEFAULT_VOICE_LABEL, None)]
     try:
         if VOICES_DIR.is_dir():
             for f in sorted(VOICES_DIR.glob("*.wav")):
@@ -817,7 +822,8 @@ def find_silent_sink():
 
 
 DEFAULTS = {
-    "voice_mode": "default",   # "default" (bundled ref) | "live" (realtime clone) | "preset" | "custom"
+    "voice_mode": "live",      # "live" (realtime clone, default) | "default" | "preset" | "custom"
+    "voice_label": REALTIME_CLONE_LABEL,
     "ref_path": "",
     "ref_text": "",
     "capture": "",             # loopback device name ("" = system default loopback)
@@ -4153,8 +4159,12 @@ class OpenDubApp(_TkStub):
         sel = _voice_label_aliases().get(sel, sel)
         if sel not in labels:
             mode = self.cfg.get("voice_mode")
-            sel = (CUSTOM_VOICE_LABEL if mode in ("clone", "custom")
-                   else REALTIME_CLONE_LABEL if mode == "live" else DEFAULT_VOICE_LABEL)
+            if mode in ("clone", "custom"):
+                sel = CUSTOM_VOICE_LABEL
+            elif mode == "preset":
+                sel = DEFAULT_VOICE_LABEL
+            else:                      # live / default / unknown -> realtime clone
+                sel = REALTIME_CLONE_LABEL
         self.v_voice.set(sel)
         ttk.Label(v, text=_t(VOICE_HINT), style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
@@ -5665,11 +5675,11 @@ class OpenDubApp(_TkStub):
             return
         label = cfg.get("voice_label") or ""
         if label == DEFAULT_VOICE_LABEL and not st["voice_ref"]:
-            self._dialog("OpenDub", "Default voice reference missing — click 'Setup / Models…' or pick a custom clip.")
+            self._dialog("OpenDub", "Bundled voice reference missing — click 'Setup / Models…' or pick a custom clip.")
             return
         if label == CUSTOM_VOICE_LABEL:
             if not cfg["ref_path"] or not os.path.isfile(cfg["ref_path"]):
-                self._dialog("OpenDub", "Custom voice: pick a reference clip file (or choose the default voice).")
+                self._dialog("OpenDub", "Custom voice: pick a reference clip file (or choose the bundled voice).")
                 return
         elif label not in (DEFAULT_VOICE_LABEL, REALTIME_CLONE_LABEL) and label not in self._voice_map:
             self._dialog("OpenDub", "Voice choice not found — pick a listed voice or a custom clip.")
