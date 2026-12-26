@@ -1,9 +1,7 @@
-# OpenDub v0.1.2 — Realtime clone by default, voice auto-reset, and portable auto-updates
-
 <!-- Internal draft metadata (not part of the published release body):
 Status: finalized for release v0.1.2 (2026-12-26); published release notes are the visible body below.
 Scope: incremental only — changes since v0.1.1. For the next release, start a fresh draft listing only changes after v0.1.2; older notes stay on their own release pages.
-Publishing: use this H1, the upgrade callout, and everything below as the release body; omit this comment.
+Publishing: set the release title separately; the body starts with the upgrade callout below (no H1). Omit this comment.
 -->
 
 > ## ⚠ Upgrading from v0.1.1 — portable ZIP users must update manually once
