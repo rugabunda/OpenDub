@@ -448,6 +448,7 @@ These scripts were written as engineering harnesses. Some carry legacy defaults 
 - [Linux & WSL2 testing record](docs/LINUX-WSL-TESTING.md) — Linux audio design, reproducible WSL2 setup, pitfalls, and remaining native-Linux verification gaps.
 - [Code-review fix plan](docs/FIX-PLAN-2026-12-25.md) — review findings, applied fixes, and verification evidence.
 - [Future work & feature research](docs/FUTURE-WORK-2026-12-25.md) — source-language re-detection research and implementation/measurement notes for gender matching, diarization, and background separation (source re-detection is now implemented).
+- [Auto-update & portable runtime architecture (DRAFT)](docs/UPDATER-DESIGN-DRAFT.md) — non-final design notes and open decisions for release manifests, portable runtime updates, channels, rollback, and migration; not implemented yet.
 - [Historical state record (2026-12-24)](docs/STATE-2026-12-24.md) — pre-rename Zen-Audio engineering log. Useful for benchmark provenance, but old defaults and names in it are historical; use this README for current behavior.
 
 ## License and credits
