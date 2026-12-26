@@ -1,4 +1,4 @@
-# OpenDub v0.1.2 — Realtime clone by default, portable auto-updates, and loop-guard fix
+# OpenDub v0.1.2 — Realtime clone by default, voice auto-reset, and portable auto-updates
 
 <!-- Internal draft metadata (not part of the published release body):
 Status: working notes accumulated on `dev`; edit/prune before tagging. Latest published release is `v0.1.1`.
@@ -67,7 +67,7 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 
 New **Clear voices** button beside **Preview voice**, plus an **Auto-reset voices every** option (seconds spinner, 1–3600 s; default 120; off by default) to the right of the diarization checkbox and a **Graceful reset** checkbox directly below it (checked by default; enabled when auto-reset is on), each with an **(i)** card:
 
-- Enabled only with Realtime clone; disabled (with an explanatory log) otherwise.
+- Enabled only with Realtime clone; disabled (with an explanatory log) otherwise. Graceful reset is additionally enabled only while Auto-reset voices every is on.
 - **Clear voices** (live, manual): clears all live voice profiles and per-chunk clone state, resets diarization speaker IDs/anchors and the last live reference, and rebuilds voices from fresh speech on the next chunks (~8 s to lock) — no restart needed. Logs `realtime clone: voices cleared — rebuilding live profiles`.
 - **Auto-reset voices every** repeats the same reset automatically on the chosen interval while dubbing, so a wrong locked voice cannot persist; toggling or changing the interval saves and applies live. Logs `realtime clone: voices reset (auto-reset every 120s) — rebuilding live profiles`.
 - **Graceful reset** (default on): with diarization, an expired auto-reset waits for the tracked speaker to change before resetting, so the current speaker keeps their voice until another speaker starts (`realtime clone: auto-reset pending — waiting for a speaker change` → `voices reset (auto-reset graceful, speaker change)`). Without diarization (no speaker-change detection), it falls back to the timed reset. Manual Clear voices stays immediate.
@@ -96,6 +96,7 @@ New footer **Changelog** button opens release notes from the manifest (`notes_ur
 ### 7. Verification
 
 - WSL2 (Ubuntu 24.04): core and updater tests, `opendub.sh` runtime precedence, Pulse system-loopback and App-mode capture, Tk GUI selftest, and a live GPU realtime-clone run (Whisper `small` CUDA + Qwen3-TTS; live profile locked at 8.4 s, dub playback verified).
+- Windows GUI tests: Clear voices/auto-reset/graceful-reset state, deferred reset waiting for a speaker change, timed fallback without diarization, footer version label, and all UI translations.
 
 ## Requirements and notes
 
