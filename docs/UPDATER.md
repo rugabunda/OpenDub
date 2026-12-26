@@ -1,6 +1,6 @@
 # Update, release, and portable runtime architecture
 
-**Status:** implemented on `dev` (2026-12-26) for the next release (`VERSION` = `0.1.2`). For user-facing behavior and commands see [Updating and syncing an installed copy](../README.md#updating-and-syncing-an-installed-copy).
+**Status:** implemented and shipped in `v0.1.2` (2026-12-26). For user-facing behavior and commands see [Updating and syncing an installed copy](../README.md#updating-and-syncing-an-installed-copy).
 
 ## Two update paths
 
