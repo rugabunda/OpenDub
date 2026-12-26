@@ -252,7 +252,7 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 - **UI selector (title bar):** switches among 11 languages immediately, preserving the log and any running dub. Target-language names in the dropdown are localized too.
 - **Dark mode:** switches the full Tk palette, including **(i)** info cards and buttons. Click an **(i)** to open its card; click the same **(i)**, click anywhere else, press **Esc**, or move/resize the window to close it.
 - **auto-start server:** starts the local Qwen3-TTS server automatically at launch once runtime/model files are present and keeps it healthy in the background. You can also use **Start TTS server** manually.
-- **Window and instance behavior:** frameless custom title bar (drag header, double-click to maximize), resize grip, position/size memory (centered on first run; default 820×930, minimum 780×620), atomic config writes, and a single-instance lock per app folder. Starting a second instance warns and asks before continuing.
+- **Window and instance behavior:** frameless custom title bar (drag header, double-click to maximize), bottom-right resize grip, position/size memory, and screen-safe sizing: the default window (up to 820×930, minimum 780×620) opens centered inside the monitor’s usable work area, and saved geometry is clamped above the taskbar so the footer and resize grip stay reachable on 1080p screens at 100–150% scaling. Atomic config writes and a single-instance lock per app folder; starting a second instance warns and asks before continuing.
 
 ## Performance and hardware
 

@@ -3239,8 +3239,6 @@ class OpenDubApp(_TkStub):
     def __init__(self):
         super().__init__()
         self.withdraw()
-        self.geometry("820x930")
-        self.minsize(780, 620)
         self.cfg = self._load_cfg()
         self._ui_lang = set_ui_lang(self.cfg.get("ui_lang", "auto"))
         self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
@@ -3555,20 +3553,41 @@ class OpenDubApp(_TkStub):
         return result["v"]
 
     # ---------- frameless window ----------
+    def _work_area(self):
+        """Usable desktop area excluding taskbar/panels: (left, top, width, height)."""
+        try:
+            if IS_WIN:
+                import ctypes
+                from ctypes import wintypes
+                rect = wintypes.RECT()
+                if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                    w, h = rect.right - rect.left, rect.bottom - rect.top
+                    if w > 200 and h > 200:
+                        return rect.left, rect.top, w, h
+        except Exception:
+            pass
+        return 0, 0, self.winfo_screenwidth(), self.winfo_screenheight()
+
     def _restore_geom(self):
-        """Restore the window geometry saved at the last close (clamped to the current screen);
-        with no saved geometry yet, open centered instead of top-left."""
-        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        """Fit the default window and any saved geometry inside the current work area so the
+        footer and bottom-right resize grip are never hidden behind the taskbar/offscreen."""
+        left, top, aw, ah = self._work_area()
+        aw, ah = max(320, aw), max(300, ah)
+        margin = 8
+        avail_w, avail_h = max(300, aw - margin), max(280, ah - margin)
+        min_w, min_h = min(780, avail_w), min(620, avail_h)
+        self.minsize(min_w, min_h)
         m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(self.cfg.get("win_geom") or "").strip())
         if not m:
-            w, h = min(820, sw), min(930, sh)      # tall enough for the whole layout incl. the log box
-            self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - 20)}")
-            return
-        w, h, x, y = (int(v) for v in m.groups())
-        w = max(780, min(w, sw))
-        h = max(620, min(h, sh))
-        x = max(-(w - 140), min(x, sw - 140))     # keep part of the window reachable on-screen
-        y = max(0, min(y, sh - 80))
+            w, h = min(820, avail_w), min(930, avail_h)
+            x = left + max(0, (aw - w) // 2)
+            y = top + max(0, (ah - h) // 2 - 20)
+        else:
+            w, h, x, y = (int(v) for v in m.groups())
+            w = max(min_w, min(w, avail_w))
+            h = max(min_h, min(h, avail_h))
+            x = max(left, min(x, left + aw - w))
+            y = max(top, min(y, top + ah - h))
         self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _win_geom_now(self):
@@ -3828,7 +3847,7 @@ class OpenDubApp(_TkStub):
         self._info_hide()
         self._info_map = {}
         self._info_btns = set()
-        frm = ttk.Frame(self, padding=(14, 6, 14, 8))
+        frm = ttk.Frame(self, padding=(14, 3, 14, 4))
         frm.pack(fill="both", expand=True)
 
         hdr = ttk.Frame(frm)
@@ -3857,7 +3876,7 @@ class OpenDubApp(_TkStub):
             w.bind("<Double-Button-1>", lambda e: self._win_max())
 
         top = ttk.Frame(frm)
-        top.pack(fill="x", pady=(6, 2))
+        top.pack(fill="x", pady=(3, 1))
         self.lbl_server = tk.Label(top, text=_t("○ TTS server …"), anchor="w")
         self.lbl_server.pack(side="left")
         self.v_auto = tk.BooleanVar(value=bool(self.cfg.get("auto_server", True)))
@@ -3871,8 +3890,8 @@ class OpenDubApp(_TkStub):
         ttk.Button(top, text=_t("Setup / Models…"), command=self._setup_models).pack(side="right", padx=(0, 6))
 
         # voice
-        v = ttk.LabelFrame(frm, text=_t("Voice"), padding=10)
-        v.pack(fill="x", pady=(8, 4))
+        v = ttk.LabelFrame(frm, text=_t("Voice"), padding=(10, 6))
+        v.pack(fill="x", pady=(4, 2))
         self.voice_choices = list_voice_choices()
         self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p != "custom"}
         labels = [lbl for lbl, _ in self.voice_choices]
@@ -3890,7 +3909,7 @@ class OpenDubApp(_TkStub):
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
         self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         vmf = ttk.Frame(v)
-        vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(3, 0))
         ttk.Checkbutton(vmf, text=_t("Match voice to speaker gender"), variable=self.v_gender,
                         command=self._on_voice_mode_change).pack(side="left")
         self._info_btn(vmf, *INFO_TIPS["gender"]).pack(side="left", padx=(1, 0))
@@ -3899,7 +3918,7 @@ class OpenDubApp(_TkStub):
         self._info_btn(vmf, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
         self._lbl_info(v, "Custom clip (3–30 s) — used when “Custom reference clip…” is selected:",
                        *INFO_TIPS["customref"], style="Hint.TLabel").grid(
-                           row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
+                           row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.v_ref = tk.StringVar(value=self.cfg["ref_path"])
         ttk.Entry(v, textvariable=self.v_ref, width=58).grid(row=4, column=0, columnspan=2, sticky="we", padx=(0, 4), pady=(2, 2))
         ttk.Button(v, text=_t("Browse…"), command=self._pick_ref).grid(row=4, column=2, sticky="e", pady=(2, 2))
@@ -3909,8 +3928,8 @@ class OpenDubApp(_TkStub):
         v.columnconfigure(1, weight=1)
 
         # audio
-        a = ttk.LabelFrame(frm, text=_t("Audio"), padding=10)
-        a.pack(fill="x", pady=4)
+        a = ttk.LabelFrame(frm, text=_t("Audio"), padding=(10, 6))
+        a.pack(fill="x", pady=2)
         self._lbl_info(a, "Capture mode:", *INFO_TIPS["capture"]).grid(row=0, column=0, sticky="w")
         mf = ttk.Frame(a)
         mf.grid(row=0, column=1, sticky="w", padx=2)
@@ -3968,26 +3987,26 @@ class OpenDubApp(_TkStub):
 
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
         self.bgf = ttk.Frame(a)
-        self.bgf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.bgf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
         ttk.Checkbutton(self.bgf, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
                         command=self._on_background_change).pack(side="left")
         self._info_btn(self.bgf, *INFO_TIPS["bg"]).pack(side="left", padx=(2, 0))
 
         self.v_mic_guard = tk.BooleanVar(value=bool(self.cfg.get("mic_bleed_guard", False)))
         self.micf = ttk.Frame(a)
-        self.micf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.micf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
         ttk.Checkbutton(self.micf, text=_t("Mute mic while dub plays"), variable=self.v_mic_guard,
                         command=self._on_mic_guard_change).pack(side="left")
         self._info_btn(self.micf, *INFO_TIPS["micguard"]).pack(side="left", padx=(2, 0))
 
         self.lbl_sink_hint = ttk.Label(a, text="", style="Hint.TLabel", wraplength=740, justify="left")
-        self.lbl_sink_hint.grid(row=6, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.lbl_sink_hint.grid(row=6, column=0, columnspan=3, sticky="w", pady=(1, 0))
         self._update_capture_mode_ui()
         a.columnconfigure(1, weight=1)
 
         # engine
-        e = ttk.LabelFrame(frm, text=_t("Engine"), padding=10)
-        e.pack(fill="x", pady=4)
+        e = ttk.LabelFrame(frm, text=_t("Engine"), padding=(10, 6))
+        e.pack(fill="x", pady=2)
         top = ttk.Frame(e)
         top.pack(fill="x")
         left = ttk.Frame(top)
@@ -4011,7 +4030,7 @@ class OpenDubApp(_TkStub):
         self.chk_lang_lock.pack(side="left", padx=(4, 0))
         self._info_btn(lr0, *INFO_TIPS["lock"]).pack(side="left", padx=(1, 0))
         lr1 = ttk.Frame(left)
-        lr1.pack(anchor="w", pady=(4, 0))
+        lr1.pack(anchor="w", pady=(2, 0))
         self._lbl_info(lr1, "VAD floor:", *INFO_TIPS["vad"]).pack(side="left")
         self.v_thr = tk.DoubleVar(value=float(self.cfg["threshold"]))
         ttk.Scale(lr1, from_=0.001, to=0.03, variable=self.v_thr, length=170, command=lambda *_: self._thr_label()).pack(side="left", padx=4)
@@ -4026,9 +4045,9 @@ class OpenDubApp(_TkStub):
         ttk.Spinbox(right, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=1, sticky="w", padx=(4, 0))
         self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
-        ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(4, 0))
+        ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(2, 0))
         r2 = ttk.Frame(e)
-        r2.pack(anchor="w", fill="x", pady=(6, 0))
+        r2.pack(anchor="w", fill="x", pady=(3, 0))
         self._lbl_info(r2, "Target language:", *INFO_TIPS["target"]).pack(side="left")
         cur_t = str(self.cfg.get("target_lang") or "auto").lower()
         cur_tlbl = AUTO_TARGET_LABEL if cur_t == "auto" else next((lbl for code, lbl, _ in TARGET_LANGS if code == cur_t), "English")
@@ -4041,19 +4060,19 @@ class OpenDubApp(_TkStub):
         ttk.Label(r2, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
                   style="Hint.TLabel", wraplength=400, justify="left").pack(side="left", padx=(8, 0))
         colf = ttk.Frame(e)
-        colf.pack(anchor="w", pady=(4, 0))
+        colf.pack(anchor="w", pady=(2, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left")
         self._info_btn(colf, *INFO_TIPS["collapse"]).pack(side="left", padx=(2, 0))
         self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
-        self.lbl_engine_info.pack(anchor="w", pady=(4, 0))
+        self.lbl_engine_info.pack(anchor="w", pady=(2, 0))
         self._update_fit()
         self._update_lang_lock_state()
 
         # controls
         bar = ttk.Frame(frm)
-        bar.pack(fill="x", pady=(10, 4))
+        bar.pack(fill="x", pady=(4, 2))
         self.btn_toggle = ttk.Button(bar, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
         self.btn_toggle.pack(side="left")
         self.lbl_state = ttk.Label(bar, text=_t("idle"))
