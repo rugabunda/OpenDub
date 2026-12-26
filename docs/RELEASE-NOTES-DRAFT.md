@@ -51,9 +51,9 @@ Enable **Different voice per speaker (diarization)** to track speakers and give 
 
 | | Diarization off | Diarization on |
 |---|---|---|
-| Profiles | One shared profile, fed by all captured speech | One profile per tracked speaker, fed only by that speaker's sliced turns |
+| Profiles | One shared profile built from the combined audio of all speakers (not a per-speaker clone) | One profile per tracked speaker, built only from that speaker's sliced turns |
 | Growth | Grows to ~8 s, then freezes | Each speaker's profile grows to ~8 s, then freezes |
-| Voice changes | Same voice throughout; early chunks may shift, and multiple speakers may blend or skew toward whoever spoke most | Voice switches as the tracked speaker changes |
+| Voice changes | Same mixed voice for every chunk; early chunks may shift, and multiple speakers' timbres may blend or skew toward whoever spoke most | Voice switches as the tracked speaker changes |
 | Uncertain speaker | n/a | Reuses the previous live voice without updating any profile |
 | Overlap in one chunk | One voice | One voice (that chunk's assigned speaker) |
 | Wrong-voice risk | No speaker IDs to misassign; shared voice may not match any individual | Correct when tracking is right; a bad merge/split or first match can lock the wrong voice for the session |
