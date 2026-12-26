@@ -26,6 +26,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 LOG_FILE = REPO / "tmp" / "sync-installed.log"
 BUILD_FILE = ".opendub-build.json"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0   # hide git console popups
 SKIP_PARTS = {".git", ".venv", "__pycache__", "tmp", "models", "llama-cpp",
               "llama-cpp-linux", "outputs", "_clips", "runtime"}
 FALLBACK_ROOTS = ["opendub.pyw", "OpenDub.vbs", "OpenDub.cmd", "opendub.sh",
@@ -74,7 +75,8 @@ def _list_repo_files(repo: Path) -> list[str]:
     try:
         out = subprocess.run(
             ["git", "-C", str(repo), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            check=True, capture_output=True, timeout=20,
+            check=True, capture_output=True, timeout=20, stdin=subprocess.DEVNULL,
+            creationflags=NO_WINDOW,
         ).stdout
         files = [p.decode("utf-8", "replace") for p in out.split(b"\0") if p]
         if files:
@@ -127,7 +129,8 @@ def _atomic_write_json(path: Path, data: dict) -> None:
 
 def _git_out(repo: Path, *args: str) -> str:
     try:
-        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
         return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:
         return ""
