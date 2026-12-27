@@ -911,6 +911,7 @@ DEFAULTS = {
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
+    "ramp_up": True,           # fresh-start max-cut ramp adapted to maxseg/silence
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
     "background_volume": 100,  # background bed (music/noise layer) playback volume, percent (0-100), applied live
@@ -1876,7 +1877,30 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
 CHUNK_OVERLAP_S = 0.3   # prepend this much of a max-cut chunk to the next chunk to avoid clipped boundary words
-CHUNK_RAMP_S = (2.5, 4.0, 6.0)   # fresh-start max-chunk ramp (then the configured Max chunk, default 9 s)
+
+
+def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
+    """Fresh-start max-cut limits adapted to Max chunk + Silence gap (then the configured max).
+    Starts near 30% of Max chunk (respecting silence + merge thresholds), grows x1.5 per short
+    chunk, with at most 3 ramp steps. E.g. 9 s / 2 s -> (2.7, 4.1, 6.1) then 9 s."""
+    try:
+        m = float(maxseg)
+        sil = float(silence)
+    except Exception:
+        m, sil = 9.0, 2.0
+    if m <= 3.2:
+        return ()
+    gate = min(max(sil + 0.5, 2.5), m * 0.5)
+    first = min(max(2.5, min(m * 0.30, 4.0), gate), max(2.5, m * 0.6))
+    if first >= m - 0.5:
+        return ()
+    limits, v = [], first
+    while v < m * 0.88 and len(limits) < 3:
+        r = int(v * 10.0 + 0.5) / 10.0
+        if not limits or r - limits[-1] >= 0.4:
+            limits.append(r)
+        v *= 1.5
+    return tuple(x for x in limits if x < m - 0.2)
 
 
 class _VadChunker:
@@ -3270,9 +3294,11 @@ class DubEngine:
 
     def _chunker(self):
         cfg = self.cfg
+        ramp = (chunk_ramp_limits(cfg["maxseg"], cfg.get("silence", 2.0))
+                if cfg.get("ramp_up", True) else ())
         return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                            float(cfg.get("minseg", 0.8)), self.on_rms,
-                           emit=self._enqueue_chunk, log=self.log, ramp=CHUNK_RAMP_S)
+                           emit=self._enqueue_chunk, log=self.log, ramp=ramp)
 
     def _enqueue_chunk(self, seg, max_cut=False):
         # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
@@ -3660,6 +3686,11 @@ INFO_TIPS = {
     "maxseg": ("Max chunk (s):",
                "Longest audio sent to Whisper at once. Larger = more context but more latency; "
                "smaller = faster replies, choppier phrases. Default 9 s."),
+    "rampup": ("Ramp up",
+               "Fresh dubs begin with shorter max-cut chunks for faster first sound, adapted to "
+               "Max chunk and Silence gap: about 30% of Max chunk, then ×1.5 steps (at most 3), "
+               "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. Pause-ended chunks "
+               "are unaffected. Applies on the next dub."),
     "vad": ("VAD floor:",
             "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and "
             "background noise. The threshold also rises automatically with louder audio."),
@@ -4287,6 +4318,7 @@ class OpenDubApp(_TkStub):
             cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
         cfg["auto_update"] = bool(cfg.get("auto_update", False))
         cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
+        cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
         cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
         cfg["update_target"] = str(cfg.get("update_target") or "").strip()
         cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
@@ -4347,6 +4379,7 @@ class OpenDubApp(_TkStub):
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
+            "ramp_up": bool(self.v_ramp_up.get()),
             "volume": int(round(fnum(self.v_volume, 100.0))),
             "background_volume": int(round(max(0.0, min(100.0, fnum(self.v_bgvol, 100.0))))),
             "minseg": _as_float(self.cfg.get("minseg"), 0.8),
@@ -4633,6 +4666,11 @@ class OpenDubApp(_TkStub):
         self._lbl_info(right, "Max chunk (s):", *INFO_TIPS["maxseg"]).grid(row=0, column=0, sticky="w")
         self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
         ttk.Spinbox(right, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=1, sticky="w", padx=(4, 0))
+        self.v_ramp_up = tk.BooleanVar(value=bool(self.cfg.get("ramp_up", True)))
+        self.chk_ramp_up = ttk.Checkbutton(right, text=_t("Ramp up"), variable=self.v_ramp_up,
+                                           command=self._on_ramp_up_toggle)
+        self.chk_ramp_up.grid(row=0, column=2, sticky="w", padx=(10, 0))
+        self._info_btn(right, *INFO_TIPS["rampup"]).grid(row=0, column=3, sticky="w", padx=(1, 0))
         self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
         ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(2, 0))
@@ -5369,6 +5407,13 @@ class OpenDubApp(_TkStub):
                          if self.cfg["speaker_voices"] else
                          "voice mode: match voice to speaker gender" if self.cfg["gender_match"] else
                          "voice mode: fixed voice")
+        self._save_cfg()
+
+    def _on_ramp_up_toggle(self, *_):
+        """Ramp up checkbox toggled: save (applies on next dub)."""
+        self.cfg["ramp_up"] = bool(self.v_ramp_up.get())
+        self._ui_log("chunk ramp up: on (applies on next dub)" if self.cfg["ramp_up"]
+                     else "chunk ramp up: off (applies on next dub)")
         self._save_cfg()
 
     def _on_background_change(self, *_):
