@@ -44,3 +44,10 @@ Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, an
 
 - User-facing behavior/commands belong in `README.md`; updater/release architecture and the release checklist belong in `docs/UPDATER.md`; next-release notes belong in `docs/RELEASE-NOTES-DRAFT.md` (reset it for each release; no H1 in the body).
 - When a release mistake happens, update the relevant doc **and** this file's checklist in the same fix so it cannot recur.
+
+## Release notes style
+
+- Keep release notes **terse and user-facing**: describe what changed for users and why it matters, not internal implementation details or micro-changes.
+- Do **not** enumerate minor UI/copy/info-card wording tweaks, small polish, or meta notes like “drops the X intro” or “mentions Y instead.” Those are noise and waste space.
+- Collect all such small items into a single closing note at the **bottom** of the release notes: **“Other bug fixes and improvements.”** Do not expand it into a list unless a change materially affects users.
+- Prefer one short bullet per meaningful change. Omit details that do not help someone decide to upgrade or understand behavior.
