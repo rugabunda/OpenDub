@@ -95,6 +95,9 @@ def app_version() -> str:
         return ""
 
 
+PROJECT_URL = "https://github.com/rugabunda/OpenDub"
+
+
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 # local-first layout (self-contained app folder); optional OPENDUB_LLAMA_DIR override
@@ -4819,6 +4822,9 @@ class OpenDubApp(_TkStub):
         _ver = app_version()
         self.lbl_version = ttk.Label(foot, text=(f"v{_ver}" if _ver else ""), style="Hint.TLabel")
         self.lbl_version.pack(side="right", padx=(0, 6))
+        self.lbl_git = ttk.Label(foot, text="GitHub ↗", style="Hint.TLabel", cursor="hand2")
+        self.lbl_git.pack(side="right", padx=(0, 8))
+        self.lbl_git.bind("<Button-1>", self._on_repo_link_click)
         lg.pack(fill="both", expand=True)
         self.txt = tk.Text(lg, height=10, state="disabled", wrap="word", font=(MONO_FAMILY, 9))
         sb = ttk.Scrollbar(lg, command=self.txt.yview)
@@ -5647,6 +5653,15 @@ class OpenDubApp(_TkStub):
             self._ui_log(f"restart failed: {_short_err(e)}")
             return
         self._on_close()
+
+    def _on_repo_link_click(self, *_):
+        try:
+            import webbrowser
+            ok = webbrowser.open(PROJECT_URL)
+        except Exception as e:
+            self._ui_log(f"github: could not open browser ({_short_err(e)}): {PROJECT_URL}")
+            return
+        self._ui_log(("github: opened " if ok else "github: open failed — ") + PROJECT_URL)
 
     def _on_changelog_click(self, *_):
         url = str(getattr(self, "_update_notes_url", "") or "").strip()
