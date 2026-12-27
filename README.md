@@ -387,7 +387,7 @@ If you omit `target`, the script uses `OPENDUB_INSTALL_DIR`; if neither is provi
 
 The footer shows status, **Check for updates** / **Install update**, **Changelog**, **Auto-update**, and an **(i)** card. The updater chooses one of two paths automatically. **Changelog** opens the release notes from the manifest (`notes_url`), or for git sources a GitHub compare/releases page derived from `origin` (falling back to the upstream releases page).
 
-**Automatic checks:** ~3 s after launch and every 4 hours. With **Auto-update off** (default) they only check; with **Auto-update on** they run the install path automatically. Turning Auto-update on also triggers an immediate update pass. **Restart required:** Python code is loaded at process start; after updating, restart OpenDub to run it.
+**Automatic checks:** ~3 s after launch and every 4 hours. With **Auto-update off** (default) they only check; with **Auto-update on** they run the install path automatically. Turning Auto-update on also triggers an immediate update pass. **Restart required:** Python code is loaded at process start. After an update applies, OpenDub asks **Restart Now?** (Yes / No); **No** leaves a **Restart now** footer button so you can restart later. Yes closes cleanly (stopping dubbing/servers) and relaunches through the launcher, picking up any new runtime.
 
 #### Path A — source git checkout / synced install
 

@@ -1579,3 +1579,23 @@ _GRACEFUL_RESET_T = {
 for _lang, _txt in _GRACEFUL_RESET_LABEL.items():
     UI_STRINGS.setdefault(_lang, {})["Graceful reset"] = _txt
     UI_STRINGS.setdefault(_lang, {})[_GRACEFUL_RESET_EN] = _GRACEFUL_RESET_T[_lang]
+
+# ---------- Restart Now? dialog + Restart now button ----------
+_RESTART_TITLE = "Restart Now?"
+_RESTART_MSG = "OpenDub has been updated. Restart now to use the new version?"
+_RESTART_T = {
+    "es": ("¿Reiniciar ahora?", "OpenDub se ha actualizado. ¿Reiniciar ahora para usar la nueva versión?", "Sí", "No", "Reiniciar ahora"),
+    "fr": ("Redémarrer maintenant ?", "OpenDub a été mis à jour. Redémarrer maintenant pour utiliser la nouvelle version ?", "Oui", "Non", "Redémarrer maintenant"),
+    "de": ("Jetzt neu starten?", "OpenDub wurde aktualisiert. Jetzt neu starten, um die neue Version zu verwenden?", "Ja", "Nein", "Jetzt neu starten"),
+    "it": ("Riavviare ora?", "OpenDub è stato aggiornato. Riavviare ora per usare la nuova versione?", "Sì", "No", "Riavvia ora"),
+    "pt": ("Reiniciar agora?", "O OpenDub foi atualizado. Reiniciar agora para usar a nova versão?", "Sim", "Não", "Reiniciar agora"),
+    "ru": ("Перезапустить сейчас?", "OpenDub обновлён. Перезапустить сейчас, чтобы использовать новую версию?", "Да", "Нет", "Перезапустить сейчас"),
+    "ja": ("今すぐ再起動しますか？", "OpenDub が更新されました。今すぐ再起動して新しいバージョンを使いますか？", "はい", "いいえ", "今すぐ再起動"),
+    "ko": ("지금 재시작할까요?", "OpenDub이 업데이트되었습니다. 지금 재시작하여 새 버전을 사용할까요?", "예", "아니요", "지금 재시작"),
+    "zh": ("立即重启？", "OpenDub 已更新。立即重启以使用新版本吗？", "是", "否", "立即重启"),
+    "ar": ("إعادة التشغيل الآن؟", "تم تحديث OpenDub. هل تريد إعادة التشغيل الآن لاستخدام الإصدار الجديد؟", "نعم", "لا", "إعادة التشغيل الآن"),
+}
+for _lang, (_title, _msg, _yes, _no, _btn) in _RESTART_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({
+        _RESTART_TITLE: _title, _RESTART_MSG: _msg, "Yes": _yes, "No": _no, "Restart now": _btn,
+    })

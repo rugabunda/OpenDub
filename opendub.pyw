@@ -3915,7 +3915,7 @@ class OpenDubApp(_TkStub):
         except Exception:
             self._info_hide()
 
-    def _dialog(self, title, message, yesno=False, ok_text=None, extra=None):
+    def _dialog(self, title, message, yesno=False, ok_text=None, extra=None, cancel_text=None):
         """Themed modal dialog (follows dark/light theme). Returns True=OK, False=Cancel,
         or extra[1] when the optional extra button (label, value) is clicked."""
         P = getattr(self, "_pal", None) or dict(bg="#1e1e22", fg="#e8e8ea", bord="#3c3c46")
@@ -3945,7 +3945,7 @@ class OpenDubApp(_TkStub):
         if extra is not None:
             ttk.Button(btns, text=_t(extra[0]), command=lambda: close(extra[1])).pack(side="left")
         if yesno:
-            ttk.Button(btns, text=_t("Cancel"), command=lambda: close(False)).pack(side="right")
+            ttk.Button(btns, text=_t(cancel_text or "Cancel"), command=lambda: close(False)).pack(side="right")
             ttk.Button(btns, text=_t(ok_text or "OK"), style="Accent.TButton", command=lambda: close(True)).pack(side="right", padx=(0, 8))
         else:
             ttk.Button(btns, text=_t(ok_text or "OK"), style="Accent.TButton", command=lambda: close(True)).pack(side="right")
@@ -5241,8 +5241,72 @@ class OpenDubApp(_TkStub):
     def _on_update_click(self, *_):
         if getattr(self, "_update_busy", False):
             return
-        apply = bool(getattr(self, "_update_available", False)) and not bool(getattr(self, "_update_applied", False))
+        if getattr(self, "_update_applied", False):
+            self._prompt_restart()
+            return
+        apply = bool(getattr(self, "_update_available", False))
         self._start_update_task(apply=apply)
+
+    def _prompt_restart(self):
+        """Ask Yes/No whether to restart OpenDub now (after an update was applied)."""
+        if self._dialog("Restart Now?",
+                        "OpenDub has been updated. Restart now to use the new version?",
+                        yesno=True, ok_text="Yes", cancel_text="No"):
+            self._restart_app()
+
+    def _restart_app(self):
+        """Close cleanly and launch a fresh OpenDub instance once this process releases its lock."""
+        try:
+            # Portable installs must relaunch through the launcher so a newly activated runtime is picked up.
+            try:
+                under_runtime = Path(sys.executable).resolve().is_relative_to((ROOT / "runtime").resolve())
+            except Exception:
+                under_runtime = False
+            if under_runtime and IS_WIN and (ROOT / "OpenDub.vbs").is_file():
+                launch_cmd = ["wscript.exe", str(ROOT / "OpenDub.vbs")]
+            elif under_runtime and (not IS_WIN) and (ROOT / "opendub.sh").is_file():
+                launch_cmd = ["/bin/sh", str(ROOT / "opendub.sh")]
+            else:
+                launch_cmd = [sys.executable, str(ROOT / "opendub.pyw")]
+            helper = (
+                "import os,sys,time,subprocess\n"
+                "lock,cwd,cmd=sys.argv[1],sys.argv[2],sys.argv[3:]\n"
+                "def free():\n"
+                "    f=None\n"
+                "    try:\n"
+                "        f=open(lock,'a+b')\n"
+                "        if os.name=='nt':\n"
+                "            import msvcrt\n"
+                "            f.seek(0,os.SEEK_END)\n"
+                "            if f.tell()==0: f.write(b'x'); f.flush()\n"
+                "            f.seek(0); msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1); msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)\n"
+                "        else:\n"
+                "            import fcntl\n"
+                "            fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB); fcntl.flock(f.fileno(),fcntl.LOCK_UN)\n"
+                "        f.close(); return True\n"
+                "    except Exception:\n"
+                "        try:\n"
+                "            if f: f.close()\n"
+                "        except Exception: pass\n"
+                "        return False\n"
+                "deadline=time.time()+20\n"
+                "while time.time()<deadline and not free(): time.sleep(0.2)\n"
+                "subprocess.Popen(cmd,cwd=cwd,close_fds=True)\n"
+            )
+            win_flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            kw = {"cwd": str(ROOT), "close_fds": True}
+            if IS_WIN:
+                kw["creationflags"] = win_flags
+            else:
+                kw["start_new_session"] = True
+            subprocess.Popen([sys.executable, "-c", helper, str(TMP / "opendub.lock"),
+                              str(ROOT)] + launch_cmd, **kw)
+            self._ui_log("restart: launching a new OpenDub instance after this one closes…")
+        except Exception as e:
+            self._ui_log(f"restart failed: {_short_err(e)}")
+            return
+        self._on_close()
 
     def _on_changelog_click(self, *_):
         url = str(getattr(self, "_update_notes_url", "") or "").strip()
@@ -5304,7 +5368,7 @@ class OpenDubApp(_TkStub):
             self._update_available = False
             self._update_applied = True
             self._set_update_status("Updated — restart OpenDub")
-            btn = "Check for updates"
+            btn = "Restart now"
         elif avail:
             self._update_available = True
             self._update_applied = False
@@ -5337,11 +5401,13 @@ class OpenDubApp(_TkStub):
             pass
         if detail:
             self._ui_log("update: " + detail)
+        if applied:
+            self._prompt_restart()
 
     def _auto_update_tick(self):
         if getattr(self, "_closing", False):
             return
-        if not getattr(self, "_update_busy", False):
+        if not getattr(self, "_update_busy", False) and not getattr(self, "_update_applied", False):
             try:
                 auto = bool(self.v_auto_update.get())
             except Exception:
