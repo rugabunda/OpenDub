@@ -1221,6 +1221,37 @@ def collapse_repeats(text: str):
     return " ".join(out).strip(), removed
 
 
+def strip_overlap_prefix(prev_text: str, cur_text: str, max_words: int = 6):
+    """Drop words at the start of cur_text already spoken at the end of prev_text (repeated because
+    overlapping audio was prepended to the chunk). Returns (remaining_text, removed_text)."""
+    prev = (prev_text or "").strip()
+    cur = (cur_text or "").strip()
+    if not prev or not cur:
+        return cur, ""
+    pw, cw = prev.split(), cur.split()
+    if pw and cw:
+        pn = [_alnum_key(w) for w in pw]
+        cn = [_alnum_key(w) for w in cw]
+        for m in range(min(max_words, len(pn), len(cn)), 0, -1):
+            if any(cn[:m]) and pn[-m:] == cn[:m]:
+                return " ".join(cw[m:]).strip(), " ".join(cw[:m])
+    # scripts without word spaces (e.g. Chinese/Japanese): character-level overlap
+    if not any(ch.isspace() for ch in prev) and not any(ch.isspace() for ch in cur):
+        pn, cn = _alnum_key(prev), _alnum_key(cur)
+        for k in range(min(len(pn), len(cn), 24), 1, -1):
+            if pn.endswith(cn[:k]):
+                count = cut = 0
+                for i, ch in enumerate(cur):
+                    if ch.isalnum():
+                        count += 1
+                        if count >= k:
+                            cut = i + 1
+                            break
+                if cut:
+                    return cur[cut:].lstrip(" \t\r\n,.;:!?，。、；：！？"), cur[:cut]
+    return cur, ""
+
+
 def _with_retries(what: str, fn, log, attempts: int = 4, delay: float = 3.0, cancel=None):
     """Run fn() and retry with backoff on failure; logs every failed attempt visibly."""
     last = None
@@ -1841,6 +1872,7 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
+CHUNK_OVERLAP_S = 0.5   # prepend this much of a 9 s max-cut chunk to the next chunk to avoid clipped boundary words
 
 
 class _VadChunker:
@@ -2299,6 +2331,10 @@ class DubEngine:
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
+        maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
+        overlap_n = int(round(CHUNK_OVERLAP_S * 16000))
+        pending_overlap = None      # last 0.5 s of a max-cut chunk, prepended to the next chunk
+        prev_chunk_text = ""        # transcript of the previous chunk, for boundary de-duplication
 
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
@@ -2441,7 +2477,15 @@ class DubEngine:
                 break
             if seg is _GAP:
                 pending = None           # stale chunks were dropped: never splice non-contiguous audio
+                pending_overlap = None
+                prev_chunk_text = ""
                 continue
+            seg_is_max_cut = False
+            if not is_idle:
+                try:
+                    seg_is_max_cut = (len(seg) / 16000.0) >= (maxseg_worker - 0.001)
+                except Exception:
+                    seg_is_max_cut = False
             now = time.time()
             if not is_idle:
                 pending = seg if pending is None else np.concatenate([pending, seg])
@@ -2453,6 +2497,17 @@ class DubEngine:
                 continue
             audio = pending
             pending = None
+            overlap_s = 0.0
+            overlap_prev_text = ""
+            if pending_overlap is not None and len(pending_overlap):
+                overlap_prev_text = prev_chunk_text
+                audio = np.concatenate([pending_overlap, audio])
+                overlap_s = len(pending_overlap) / 16000.0
+                pending_overlap = None
+            # Only a max-length (9 s) cut seeds overlap for the next chunk; pause-ended chunks don't.
+            if seg_is_max_cut:
+                pending_overlap = (audio[-overlap_n:].copy() if len(audio) >= overlap_n else audio.copy())
+            dur = len(audio) / 16000.0
             t1 = time.time()
             with self._target_lock:                 # target may be switched live -> read per chunk
                 target_code = self._target_code
@@ -2528,16 +2583,27 @@ class DubEngine:
                     else:
                         text = ""            # a single stray symbol ("B", "♪", …) is noise, not speech
             except Exception as e:
+                prev_chunk_text = ""
                 self.log(f"whisper error: {e}")
                 continue
             t2 = time.time()
             if not text:
+                prev_chunk_text = ""
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
             if self.cfg.get("collapse_repeats", True):
                 text, n_rep = collapse_repeats(text)     # Whisper loop hallucination on music/noisy chunks
                 if n_rep:
                     self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
+            if overlap_s > 0.0 and overlap_prev_text and text:
+                text, removed = strip_overlap_prefix(overlap_prev_text, text)
+                if removed:
+                    self.log(f"overlap: removed repeated boundary text | {removed[:80]}")
+                if not text:
+                    prev_chunk_text = ""
+                    self.log(f"in {dur:.1f}s → overlap-only speech (skipped)")
+                    continue
+            prev_chunk_text = text
             # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.
