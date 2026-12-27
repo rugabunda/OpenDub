@@ -4757,8 +4757,13 @@ class OpenDubApp(_TkStub):
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left")
         self._info_btn(colf, *INFO_TIPS["collapse"]).pack(side="left", padx=(2, 0))
-        self.lbl_engine_info = ttk.Label(e, text="", style="Hint.TLabel")
-        self.lbl_engine_info.pack(anchor="w", pady=(2, 0))
+        eng_bottom = ttk.Frame(e)
+        eng_bottom.pack(fill="x", pady=(2, 0))
+        self.lbl_engine_info = ttk.Label(eng_bottom, text="", style="Hint.TLabel")
+        self.lbl_engine_info.pack(side="left", anchor="w")
+        self.btn_reset_defaults = ttk.Button(eng_bottom, text=_t("Reset to defaults"),
+                                             command=self._on_reset_defaults)
+        self.btn_reset_defaults.pack(side="right")
         self._update_fit()
         self._update_lang_lock_state()
 
@@ -5506,6 +5511,64 @@ class OpenDubApp(_TkStub):
         self.cfg["chunk_overlap"] = secs
         self._ui_log(f"boundary overlap: {secs:g} s (applies on next dub)")
         self._save_cfg()
+
+    def _on_reset_defaults(self, *_):
+        """Reset all app settings to the installation defaults (keeps update wiring and window geometry)."""
+        if not self._dialog(
+                "Reset to defaults?",
+                "Reset all settings to the installation defaults? Current settings will be replaced. "
+                "Models and custom reference files are not deleted.",
+                yesno=True, ok_text="Yes", cancel_text="No"):
+            return
+        keep_keys = ("update_repo", "update_target", "update_manifest_url", "win_geom")
+        keep = {k: self.cfg.get(k, DEFAULTS.get(k)) for k in keep_keys}
+        new_cfg = dict(DEFAULTS)
+        new_cfg.update(keep)
+        try:
+            with _CFG_LOCK:
+                _atomic_write_text(CONFIG_FILE, json.dumps(new_cfg, indent=2))
+        except Exception as e:
+            self._ui_log(f"reset defaults failed: {_short_err(e)}")
+            return
+        with self._log_lock:
+            if self._log_fh is not None:
+                try:
+                    self._log_fh.write(time.strftime("%H:%M:%S ") + "settings reset — log to file off\n")
+                    self._log_fh.flush()
+                    self._log_fh.close()
+                except Exception:
+                    pass
+                self._log_fh = None
+                self._log_path = ""
+        self.cfg = dict(new_cfg)
+        self.v_dark.set(bool(new_cfg.get("dark", True)))
+        self._auto_enabled = bool(new_cfg.get("auto_server", True))
+        self._ui_lang = set_ui_lang(new_cfg.get("ui_lang", "auto"))
+        try:
+            log_text = self.txt.get("1.0", "end-1c")
+        except Exception:
+            log_text = ""
+        try:
+            self._info_hide()
+            self._app_label_snap = self.v_app.get() if hasattr(self, "v_app") else ""
+            for c in self.winfo_children():
+                c.destroy()
+            self._build_ui()
+            self._app_label_snap = ""
+            self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
+            self._apply_theme()
+            if log_text:
+                self.txt.config(state="normal")
+                self.txt.insert("1.0", log_text)
+                self.txt.see("end")
+                self.txt.config(state="disabled")
+            if self.engine is not None:
+                self.lbl_state.config(text=_t("listening — dubbing live"))
+                self.btn_toggle.config(text=_t("■  Stop"))
+            self._ui_log("settings reset to installation defaults (applies on next start)")
+            self._refresh_all()
+        except Exception as e:
+            self._ui_log(f"reset defaults UI error: {_short_err(e)}")
 
     def _on_ramp_up_toggle(self, *_):
         """Ramp up checkbox toggled: save (applies on next dub)."""

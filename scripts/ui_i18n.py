@@ -1679,3 +1679,24 @@ _OVERLAP_T = {
 }
 for _lang, (_lbl, _body) in _OVERLAP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Overlap (s):": _lbl, _OVERLAP_EN: _body})
+
+# ---------- Reset to defaults button + confirmation ----------
+_RESET_TITLE = "Reset to defaults?"
+_RESET_MSG = ("Reset all settings to the installation defaults? Current settings will be replaced. "
+              "Models and custom reference files are not deleted.")
+_RESET_T = {
+    "es": ("Restablecer valores predeterminados", "¿Restablecer valores predeterminados?", "¿Restablecer toda la configuración a los valores predeterminados de la instalación? La configuración actual se reemplazará. Los modelos y los archivos de referencia personalizados no se eliminan."),
+    "fr": ("Rétablir les valeurs par défaut", "Rétablir les valeurs par défaut ?", "Rétablir tous les paramètres sur les valeurs par défaut de l'installation ? Les paramètres actuels seront remplacés. Les modèles et les fichiers de référence personnalisés ne sont pas supprimés."),
+    "de": ("Auf Standardwerte zurücksetzen", "Auf Standardwerte zurücksetzen?", "Alle Einstellungen auf die Installationsstandardwerte zurücksetzen? Aktuelle Einstellungen werden ersetzt. Modelle und eigene Referenzdateien werden nicht gelöscht."),
+    "it": ("Ripristina valori predefiniti", "Ripristinare i valori predefiniti?", "Ripristinare tutte le impostazioni ai valori predefiniti dell'installazione? Le impostazioni attuali saranno sostituite. Modelli e file di riferimento personalizzati non vengono eliminati."),
+    "pt": ("Restaurar padrões", "Restaurar padrões?", "Restaurar todas as configurações para os padrões da instalação? As configurações atuais serão substituídas. Modelos e arquivos de referência personalizados não são excluídos."),
+    "ru": ("Сбросить настройки по умолчанию", "Сбросить настройки по умолчанию?", "Сбросить все параметры к значениям по умолчанию, заданным при установке? Текущие параметры будут заменены. Модели и пользовательские референс-файлы не удаляются."),
+    "ja": ("デフォルトに戻す", "デフォルトに戻しますか？", "すべての設定をインストール時のデフォルトに戻しますか？現在の設定は置き換えられます。モデルとカスタム参照ファイルは削除されません。"),
+    "ko": ("기본값으로 재설정", "기본값으로 재설정할까요?", "모든 설정을 설치 시 기본값으로 재설정할까요? 현재 설정은 대체됩니다. 모델과 사용자 지정 참조 파일은 삭제되지 않습니다."),
+    "zh": ("恢复默认设置", "恢复默认设置？", "将所有设置恢复为安装默认值？当前设置将被替换。模型和自定义参考文件不会删除。"),
+    "ar": ("إعادة الضبط إلى الافتراضي", "إعادة الضبط إلى الافتراضي؟", "هل تريد إعادة ضبط جميع الإعدادات إلى افتراضيات التثبيت؟ سيتم استبدال الإعدادات الحالية. لا تُحذف الطرازات وملفات المرجع المخصصة."),
+}
+for _lang, (_btn, _title, _msg) in _RESET_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({
+        "Reset to defaults": _btn, _RESET_TITLE: _title, _RESET_MSG: _msg,
+    })
