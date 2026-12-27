@@ -3617,16 +3617,16 @@ INFO_TIPS = {
                "speaker; keeps your chosen voice if its gender fits. Ignored with Realtime clone."),
     "diar": ("Different voice per speaker (diarization)",
              "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
-             "gender-matched on first detection. With Realtime clone, each speaker gets a live voice; "
-             "uncertain chunks reuse the last voice."),
+             "gender-matched on first detection. With Realtime clone (1 live speaker), each tracked "
+             "speaker gets a live voice; uncertain chunks reuse the last voice. Disabled in unlimited mode."),
     "clearvoices": ("Clear voices",
                     "Realtime clone only: discards the current live voice profiles (and diarization "
                     "speaker IDs) so the next chunks rebuild voices from fresh speech. Use when a wrong "
                     "voice gets locked."),
     "autoreset": ("Auto-reset voices every",
-                  "Realtime clone only: automatically resets live voice profiles and diarization speaker IDs "
-                  "every set number of seconds while dubbing, so the next chunks rebuild voices from fresh "
-                  "speech instead of keeping a locked voice. Same effect as Clear voices."),
+                  "Realtime clone (1 live speaker) only: automatically resets live voice profiles and diarization "
+                  "speaker IDs every set number of seconds while dubbing, so the next chunks rebuild voices from "
+                  "fresh speech instead of keeping a locked voice. Same effect as Clear voices."),
     "autoresetgraceful": ("Graceful reset",
                           "With diarization: when the auto-reset interval expires, waits for the tracked speaker "
                           "to change before resetting voices, so the current speaker is not cut mid-turn. Without "
