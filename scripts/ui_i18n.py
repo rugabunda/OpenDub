@@ -1426,19 +1426,20 @@ _TIPS_APPEND = {
     "voice": (
         "Timbre for the dub. Presets and cloned reference clips work with every target language — "
         "the spoken language follows Target language.",
-        "Realtime clone clones the live speaker: one shared voice with diarization off; "
-        "per tracked speaker (up to 8) with it on.",
+        "Realtime clone clones the live speaker: (unlimited live speakers) builds a fresh clone "
+        "from every chunk; (1 live speaker) locks one ~8 s profile — per tracked speaker (up to 8) "
+        "when diarization is on.",
         {
-            "es": "Clon en tiempo real clona al hablante en vivo: una voz compartida con diarización desactivada; una por hablante, hasta 8, con diarización activada.",
-            "fr": "Clone en temps réel clone le locuteur en direct : une voix partagée sans diarisation ; une par locuteur suivi, jusqu'à 8, avec elle.",
-            "de": "Echtzeit-Klon klont den Sprecher live: eine gemeinsame Stimme ohne Diarisierung; eine pro erkanntem Sprecher, bis zu 8, mit ihr.",
-            "it": "Clone in tempo reale clona il parlante dal vivo: una voce condivisa senza diarizzazione; una per parlante tracciato, fino a 8, con diarizzazione.",
-            "pt": "Clone em tempo real clona o falante ao vivo: uma voz compartilhada sem diarização; uma por falante rastreado, até 8, com ela.",
-            "ru": "Клон в реальном времени клонирует живого говорящего: общий голос без диаризации; свой на говорящего, до 8, с ней.",
-            "ja": "リアルタイムクローンはライブ話者をクローン（話者分離オフは共有1声、オンは追跡話者ごと最大8声）。",
-            "ko": "실시간 복제는 라이브 화자를 복제(화자 분리 꺼짐 시 공유 1음성, 켜짐 시 추적 화자별 최대 8음성).",
-            "zh": "实时克隆克隆实时说话人（说话人分离关闭时共用一个声音；开启时每个追踪说话人一个，最多 8 个）。",
-            "ar": "الاستنساخ المباشر يستنسخ المتحدث الحي: صوت مشترك دون تمييز المتحدثين؛ صوت لكل متحدث متتبَّع، حتى 8، معه.",
+            "es": "El Clon en tiempo real clona al hablante en vivo: (hablantes en vivo ilimitados) crea un clon nuevo en cada fragmento; (1 hablante en vivo) fija un perfil de ~8 s — uno por hablante rastreado (hasta 8) con diarización activada.",
+            "fr": "Le Clone en temps réel clone le locuteur en direct : (locuteurs en direct illimités) crée un clone frais pour chaque segment ; (1 locuteur en direct) verrouille un profil d'environ 8 s — un par locuteur suivi (jusqu'à 8) avec la diarisation.",
+            "de": "Der Echtzeit-Klon klont den Sprecher live: (unbegrenzt viele Live-Sprecher) erstellt für jeden Block einen frischen Klon; (1 Live-Sprecher) sperrt ein Profil von ~8 s — eines pro erkanntem Sprecher (bis zu 8) mit Diarisierung.",
+            "it": "Il Clone in tempo reale clona il parlante dal vivo: (parlanti dal vivo illimitati) crea un clone fresco per ogni segmento; (1 parlante dal vivo) blocca un profilo di ~8 s — uno per parlante tracciato (fino a 8) con la diarizzazione.",
+            "pt": "O Clone em tempo real clona o falante ao vivo: (falantes ao vivo ilimitados) cria um clone novo a cada trecho; (1 falante ao vivo) trava um perfil de ~8 s — um por falante rastreado (até 8) com a diarização.",
+            "ru": "Клон в реальном времени клонирует живого говорящего: (неограниченно живых говорящих) создаёт новый клон для каждого фрагмента; (1 живой говорящий) фиксирует профиль ~8 с — по одному на отслеживаемого говорящего (до 8) с диаризацией.",
+            "ja": "リアルタイムクローンはライブ話者をクローン：（ライブ話者無制限）はチャンクごとに新しいクローンを作成、（ライブ話者1人）は約8秒のプロフィールを固定（話者分離オン時は追跡話者ごとに最大8個）。",
+            "ko": "실시간 복제는 라이브 화자를 복제합니다: (무제한 라이브 화자)는 청크마다 새로 복제하고, (라이브 화자 1명)은 약 8초 프로필을 고정합니다(화자 분리 켜짐 시 추적 화자별 최대 8개).",
+            "zh": "实时克隆克隆实时说话人：（无限实时说话人）每个片段重新克隆一次；（1 位实时说话人）锁定约 8 秒的声音档案——开启说话人分离时每个追踪说话人一个，最多 8 个。",
+            "ar": "الاستنساخ المباشر يستنسخ المتحدث الحي: (متحدثون مباشرون بلا حدود) ينشئ استنساخًا جديدًا لكل مقطع؛ (متحدث مباشر واحد) يثبّت ملفًا صوتيًا لقرابة 8 ثوانٍ — واحد لكل متحدث متتبَّع (حتى 8) مع تمييز المتحدثين.",
         },
     ),
     "gender": (

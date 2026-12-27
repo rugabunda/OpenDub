@@ -118,7 +118,9 @@ VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
 DEFAULT_VOICE_LABEL = "Bundled voice (reference clip)"
-REALTIME_CLONE_LABEL = "Realtime clone (live speaker)"
+REALTIME_CLONE_LABEL = "Realtime clone (unlimited live speakers)"   # per-chunk fresh clone
+REALTIME_CLONE_SINGLE_LABEL = "Realtime clone (1 live speaker)"     # locked ~8 s profile (per tracked speaker with diarization)
+REALTIME_CLONE_LABELS = (REALTIME_CLONE_LABEL, REALTIME_CLONE_SINGLE_LABEL)
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
 VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
 
@@ -153,6 +155,7 @@ LEGACY_VOICE_LABELS = {
     # Realtime clone is now the out-of-the-box default; configs that saved the previous built-in
     # default switch to it, while the bundled reference clip stays selectable.
     "Default voice (bundled)": REALTIME_CLONE_LABEL,
+    "Realtime clone (live speaker)": REALTIME_CLONE_LABEL,
 }
 
 
@@ -191,7 +194,8 @@ def _voice_label_aliases() -> dict:
 
 def list_voice_choices():
     """[(label, ref_path)] — realtime clone (default), bundled voice, assets/voices/*.wav, custom."""
-    out = [(REALTIME_CLONE_LABEL, "live"), (DEFAULT_VOICE_LABEL, None)]
+    out = [(REALTIME_CLONE_LABEL, "live"), (REALTIME_CLONE_SINGLE_LABEL, "live"),
+           (DEFAULT_VOICE_LABEL, None)]
     try:
         if VOICES_DIR.is_dir():
             for f in sorted(VOICES_DIR.glob("*.wav")):
@@ -335,7 +339,7 @@ def wav16_b64(audio, sr=16000):
 
 
 class LiveVoiceBook:
-    """Per-session 'Realtime clone (live speaker)' voice references.
+    """Per-session 'Realtime clone (1 live speaker)' / per-chunk voice references.
 
     `key` is caller-chosen (e.g. ('spk', sid) with diarization, ('one', 0) without) so profiles from
     different voice modes never collide. Each profile keeps whole speech-active pieces (silence
@@ -396,6 +400,23 @@ class LiveVoiceBook:
         prof = self.profiles.get(key)
         return 0.0 if prof is None else prof["n"] / float(self.sr)
 
+    def one_shot(self, audio):
+        """Build a throwaway live reference from this chunk's speech-active audio.
+        Returns (b64_wav, seconds) or (None, seconds) when the chunk has too little speech."""
+        pieces = []
+        n = 0
+        for piece in split_active_speech(audio, self.sr):
+            if n + piece.size <= self.hard_n:
+                pieces.append(piece)
+                n += piece.size
+            elif n == 0:
+                pieces.append(piece[: self.hard_n])
+                n += pieces[-1].size
+        if n < self.min_n or not pieces:
+            return None, n / float(self.sr)
+        joined = join_voice_pieces(pieces, self.sr)
+        return wav16_b64(normalize_voice_ref(joined), self.sr), n / float(self.sr)
+
 
 def diarize_models_ok() -> bool:
     try:
@@ -440,7 +461,7 @@ def _as_float(v, default: float) -> float:
 
 def live_auto_reset_seconds(cfg) -> float:
     """Auto-reset interval (seconds) for Realtime clone, clamped to 1-3600 s."""
-    return max(1.0, min(3600.0, _as_float(cfg.get("auto_reset_seconds"), 120.0)))
+    return max(1.0, min(3600.0, _as_float(cfg.get("auto_reset_seconds"), 240.0)))
 
 
 def live_auto_reset_due(cfg, last_t: float, now: float) -> bool:
@@ -880,7 +901,7 @@ DEFAULTS = {
     "gender_match": False,     # per chunk: pick a male/female bank voice matching the detected speaker gender
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
     "auto_reset_voices": False,  # Realtime clone: periodically reset live voice profiles while dubbing
-    "auto_reset_seconds": 120,   # auto-reset interval (s), clamped 1-3600
+    "auto_reset_seconds": 240,   # auto-reset interval (s), clamped 1-3600
     "auto_reset_graceful": True, # wait for a tracked speaker change before resetting (with diarization)
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
@@ -1970,7 +1991,7 @@ class DubEngine:
         try:
             secs = int(round(live_auto_reset_seconds({"auto_reset_seconds": seconds})))
         except Exception:
-            secs = 120
+            secs = 240
         self.cfg["auto_reset_voices"] = bool(enabled)
         self.cfg["auto_reset_seconds"] = secs
         if graceful is not None:
@@ -2268,7 +2289,7 @@ class DubEngine:
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
         d_state = {"tracker": None, "failed": False, "voices": {}}             # session speaker id -> voice label
-        live_clone = (self._base_label == REALTIME_CLONE_LABEL)                # Realtime clone (live speaker)
+        live_clone = (self._base_label in REALTIME_CLONE_LABELS)              # Realtime clone (either mode)
 
         def _live_lock_log(key, sec):
             who = (f"speaker {key[1] + 1}" if isinstance(key, tuple) and key[0] == "spk"
@@ -2582,11 +2603,14 @@ class DubEngine:
                     spk_part = " → live (last voice)" if last_live_ref is not None else ""
                     self.log(f"realtime clone error (using the last voice for this chunk): {_short_err(e)}")
                 if update_live:
-                    b64 = live_book.add(live_key, seg_for_ref)
+                    if self._base_label == REALTIME_CLONE_LABEL:
+                        b64, sec = live_book.one_shot(seg_for_ref)   # unlimited: fresh clone every chunk
+                    else:
+                        b64 = live_book.add(live_key, seg_for_ref)   # 1 live speaker: locked ~8 s profile(s)
+                        sec = live_book.seconds(live_key)
                     if b64:
                         live_ref = (b64, "")
                         last_live_ref = live_ref
-                        sec = live_book.seconds(live_key)
                         spk_part = (f" → live spk {live_key[1] + 1} ({sec:.1f}s)"
                                     if live_key[0] == "spk" else f" → live voice ({sec:.1f}s)")
                 if live_ref is None and last_live_ref is not None:
@@ -3573,8 +3597,9 @@ INFO_TIPS = {
            "~8 GB of free graphics-card memory (set in opendub-config.json)."),
     "voice": ("Voice:",
               "Timbre for the dub. Presets and cloned reference clips work with every target language — "
-              "the spoken language follows Target language. Realtime clone clones the live speaker: one "
-              "shared voice with diarization off; per tracked speaker (up to 8) with it on."),
+              "the spoken language follows Target language. Realtime clone clones the live speaker: "
+              "(unlimited live speakers) builds a fresh clone from every chunk; (1 live speaker) locks "
+              "one ~8 s profile — per tracked speaker (up to 8) when diarization is on."),
     "gender": ("Match voice to speaker gender",
                "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
                "speaker; keeps your chosen voice if its gender fits. Ignored with Realtime clone."),
@@ -4178,7 +4203,7 @@ class OpenDubApp(_TkStub):
 
         return {
             "voice_mode": ("custom" if self.v_voice.get() == CUSTOM_VOICE_LABEL
-                           else "live" if self.v_voice.get() == REALTIME_CLONE_LABEL else "preset"),
+                           else "live" if self.v_voice.get() in REALTIME_CLONE_LABELS else "preset"),
             "voice_label": self.v_voice.get(),
             "ref_path": self.v_ref.get().strip(),
             "ref_text": self.v_reftext.get().strip(),
@@ -4961,7 +4986,7 @@ class OpenDubApp(_TkStub):
     def _sync_voice_choice_ui(self):
         """Realtime clone follows the actual speaker, so gender matching does not apply."""
         try:
-            if self.v_voice.get() == REALTIME_CLONE_LABEL:
+            if self.v_voice.get() in REALTIME_CLONE_LABELS:
                 self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
                 self.btn_clear_voices.state(["!disabled"])
@@ -4980,8 +5005,8 @@ class OpenDubApp(_TkStub):
 
     def _on_clear_voices(self, *_):
         """Clear live voice profiles + diarization anchors (applies live to a running engine)."""
-        if self.v_voice.get() != REALTIME_CLONE_LABEL:
-            self._ui_log("clear voices: only available with Realtime clone (live speaker)")
+        if self.v_voice.get() not in REALTIME_CLONE_LABELS:
+            self._ui_log("clear voices: only available with Realtime clone")
             return
         if self.engine is None:
             self._ui_log("clear voices: start dubbing first")
@@ -4997,7 +5022,7 @@ class OpenDubApp(_TkStub):
         try:
             secs = float(str(self.v_auto_reset_s.get()).strip().replace(",", "."))
         except Exception:
-            secs = live_auto_reset_seconds({"auto_reset_seconds": self.cfg.get("auto_reset_seconds", 120)})
+            secs = live_auto_reset_seconds({"auto_reset_seconds": self.cfg.get("auto_reset_seconds", 240)})
         return int(round(max(1.0, min(3600.0, secs))))
 
     def _on_auto_reset_change(self, *_):
@@ -5006,7 +5031,7 @@ class OpenDubApp(_TkStub):
         self.v_auto_reset_s.set(str(secs))
         enabled = bool(self.v_auto_reset.get())
         old_enabled = bool(self.cfg.get("auto_reset_voices", False))
-        old_secs = int(round(live_auto_reset_seconds({"auto_reset_seconds": self.cfg.get("auto_reset_seconds", 120)})))
+        old_secs = int(round(live_auto_reset_seconds({"auto_reset_seconds": self.cfg.get("auto_reset_seconds", 240)})))
         if enabled == old_enabled and secs == old_secs:
             return
         graceful = bool(self.v_auto_reset_graceful.get())
@@ -5019,7 +5044,7 @@ class OpenDubApp(_TkStub):
         self.cfg["auto_reset_seconds"] = secs
         self.cfg["auto_reset_graceful"] = graceful
         self._save_cfg()
-        if self.v_voice.get() == REALTIME_CLONE_LABEL:
+        if self.v_voice.get() in REALTIME_CLONE_LABELS:
             try:
                 self.chk_auto_reset_graceful.state(["!disabled"] if enabled else ["disabled"])
             except Exception:
@@ -5040,7 +5065,7 @@ class OpenDubApp(_TkStub):
                 pass
         self.cfg["auto_reset_graceful"] = graceful
         self._save_cfg()
-        if self.v_voice.get() == REALTIME_CLONE_LABEL:
+        if self.v_voice.get() in REALTIME_CLONE_LABELS:
             self._ui_log("auto-reset voices: graceful — waits for a speaker change" if graceful
                          else "auto-reset voices: timed (graceful off)")
 
@@ -5054,7 +5079,7 @@ class OpenDubApp(_TkStub):
                 self.engine.cfg["speaker_voices"] = self.cfg["speaker_voices"]
             except Exception:
                 pass
-        if self.v_voice.get() == REALTIME_CLONE_LABEL:
+        if self.v_voice.get() in REALTIME_CLONE_LABELS:
             self._ui_log("voice mode: realtime clone — live voice"
                          + (" per speaker (diarization)" if self.cfg["speaker_voices"] else "")
                          + " (gender matching ignored)")
@@ -5590,7 +5615,7 @@ class OpenDubApp(_TkStub):
 
         def run():
             try:
-                if label == REALTIME_CLONE_LABEL:
+                if label in REALTIME_CLONE_LABELS:
                     self._ui_log("realtime clone has no clip to preview — it clones the live speaker while dubbing")
                     return
                 if not self._ensure_server():
@@ -5961,7 +5986,7 @@ class OpenDubApp(_TkStub):
             if not cfg["ref_path"] or not os.path.isfile(cfg["ref_path"]):
                 self._dialog("OpenDub", "Custom voice: pick a reference clip file (or choose the bundled voice).")
                 return
-        elif label not in (DEFAULT_VOICE_LABEL, REALTIME_CLONE_LABEL) and label not in self._voice_map:
+        elif label not in ((DEFAULT_VOICE_LABEL,) + REALTIME_CLONE_LABELS) and label not in self._voice_map:
             self._dialog("OpenDub", "Voice choice not found — pick a listed voice or a custom clip.")
             return
         self._save_cfg()
