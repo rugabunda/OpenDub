@@ -28,6 +28,9 @@ class WhisperPolicy:
     retry_no_speech_threshold: float = 1.0
     retry_temperature: float = 0.0
     emit_guard_logs: bool = True
+    # B3 root-cause gate: require at least this much Silero VAD speech in the base chunk audio
+    # (before boundary-overlap prepend). 0 disables the precheck.
+    min_speech_s: float = 0.0
 
 
 @dataclass
@@ -45,6 +48,8 @@ class TranscribeResult:
     retry_dropped_segments: int = 0
     first_segments: tuple[Any, ...] = ()
     retry_segments: tuple[Any, ...] = ()
+    vad_speech_s: float | None = None
+    skipped_low_speech: bool = False
 
 
 # Frozen per-model profile snapshots for reproducibility (do not edit existing baselines).
@@ -58,6 +63,16 @@ _B2_PROFILES = {
     "medium": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.26},
     "large-v3": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.25},
 }
+
+
+def vad_speech_seconds(audio) -> float:
+    """Total Silero VAD speech duration (seconds); lazy import for pure-policy tests."""
+    import numpy as np
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    arr = np.asarray(audio, dtype=np.float32)
+    spans = get_speech_timestamps(arr, VadOptions())
+    return sum(max(0, int(s.get("end", 0)) - int(s.get("start", 0))) for s in spans) / 16000.0
 
 # B0 = exact pre-refinement behavior (kept for comparisons; do not edit).
 BASELINE_POLICIES: dict[str, WhisperPolicy] = {
@@ -89,8 +104,19 @@ BASELINE_POLICIES: dict[str, WhisperPolicy] = {
         retry_mode="duration_scaled",
         emit_guard_logs=True,
     ),
+    # B3 = B2 profiles + base-audio VAD speech precheck before overlap/transcription.
+    "B3": WhisperPolicy(
+        policy_id="B3",
+        vad_filter=True,
+        retry_vad_filter=True,
+        confidence_gate=True,
+        confidence_profiles=_B2_PROFILES,
+        retry_mode="duration_scaled",
+        emit_guard_logs=True,
+        min_speech_s=1.0,
+    ),
 }
-ACTIVE_BASELINE = "B2"
+ACTIVE_BASELINE = "B3"
 
 
 def get_whisper_policy(policy_id: str | None = None) -> WhisperPolicy:
@@ -151,15 +177,31 @@ def _call_kwargs(policy: WhisperPolicy, *, task: str, language: str | None,
 def transcribe_with_policy(wm, audio, *, task: str, language: str | None, model_name: str,
                            policy: WhisperPolicy | None = None,
                            log: Callable[[str], None] | None = None,
-                           on_first_info: Callable[[Any], str | None] | None = None
+                           on_first_info: Callable[[Any], str | None] | None = None,
+                           base_audio=None, speech_s: float | None = None,
+                           speech_duration_fn: Callable[[Any], float] | None = None
                            ) -> TranscribeResult:
     """Run one chunk through the policy (first pass, optional retry, guards) and return details.
 
     `on_first_info(info)` is called after the first pass and before deciding the retry language,
     preserving the worker's auto-language update timing; its non-None return replaces the retry
-    language.
+    language. `base_audio` is the chunk audio before overlap prepend (used by B3's VAD precheck);
+    `speech_s` or `speech_duration_fn` can inject/override speech-duration measurement.
     """
     policy = policy or get_whisper_policy()
+    result = TranscribeResult(policy_id=policy.policy_id)
+    if policy.min_speech_s > 0:
+        try:
+            if speech_s is None:
+                fn = speech_duration_fn or vad_speech_seconds
+                speech_s = float(fn(base_audio if base_audio is not None else audio))
+            result.vad_speech_s = float(speech_s)
+            if result.vad_speech_s < float(policy.min_speech_s):
+                result.skipped_low_speech = True
+                return result
+        except Exception:
+            pass            # fail open if VAD precheck is unavailable
+
     limits = resolve_confidence_limits(model_name, policy)
     dur_s = len(audio) / 16000.0
 
@@ -174,13 +216,10 @@ def transcribe_with_policy(wm, audio, *, task: str, language: str | None, model_
     else:
         text, dropped = first_raw, 0
 
-    result = TranscribeResult(
-        policy_id=policy.policy_id,
-        info=info,
-        first_raw=first_raw,
-        dropped_segments=dropped,
-        first_segments=tuple(first_segs),
-    )
+    result.info = info
+    result.first_raw = first_raw
+    result.dropped_segments = dropped
+    result.first_segments = tuple(first_segs)
 
     retry_language = language
     if on_first_info is not None:

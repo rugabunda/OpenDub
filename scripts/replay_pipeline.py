@@ -29,11 +29,12 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from chunker import _VadChunker, chunk_ramp_limits  # noqa: E402
+from chunker import OverlapState, _VadChunker, chunk_ramp_limits  # noqa: E402
 from replay_capture import load_segments  # noqa: E402
-from text_guard import collapse_repeats  # noqa: E402
+from text_guard import collapse_repeats, is_near_duplicate, strip_overlap_prefix  # noqa: E402
 from transcribe_policy import (  # noqa: E402
     WhisperPolicy, get_whisper_policy, policy_call_kwargs, transcribe_with_policy,
+    vad_speech_seconds,
 )
 
 SAMPLE_RATE = 16000
@@ -450,12 +451,6 @@ def token_scores(ref: str, hyp: str) -> dict:
             "ref_tokens": len(r), "hyp_tokens": len(h)}
 
 
-def vad_speech_seconds(audio: np.ndarray) -> float:
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-    spans = get_speech_timestamps(audio, VadOptions())
-    return sum(max(0, int(s.get("end", 0)) - int(s.get("start", 0))) for s in spans) / float(SAMPLE_RATE)
-
-
 def _load_model(model: str, device: str, compute_type: str):
     from faster_whisper import WhisperModel
     return WhisperModel(model, device=device, compute_type=compute_type)
@@ -625,6 +620,98 @@ def cache_decodes(manifest_path: Path, *, models: list[str], device: str = "cuda
     return {"models": summary}
 
 
+def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str = "cuda",
+                 compute_type: str = "float16", start_s: float = 0.0,
+                 end_s: float | None = None, overlap_s: float = 0.3,
+                 out_path: Path | None = None, max_seconds: float | None = None) -> dict:
+    """Run a policy over consecutive merged chunks with real overlap/duplicate/repetition guards.
+
+    TTS is stubbed (successful enqueue), so cross-chunk state mirrors the text side of the worker.
+    """
+    sd = Path(capture_dir).resolve()
+    duration = end_s if end_s is not None else max_seconds
+    session, raw, meta = collect_raw_chunks(sd, max_seconds=duration)
+    merged = merge_raw_chunks(raw)
+    chunks = [c for c in merged if c["end_s"] > start_s and (end_s is None or c["start_s"] < end_s)]
+    policy = get_whisper_policy(policy_id)
+    overlap_n = int(round(max(0.0, overlap_s) * SAMPLE_RATE))
+    overlap_state = OverlapState(overlap_n)
+    recent: list[str] = []
+    wm = _load_model(model, device, compute_type)
+    outputs = []
+    counts = Counter()
+    try:
+        for c in chunks:
+            overlap_tail, overlap_prev_text = overlap_state.take()
+            audio = read_absolute_ranges(sd, c["ranges"])
+            base_audio = audio
+            if overlap_tail is not None and len(overlap_tail):
+                audio = np.concatenate([overlap_tail, audio])
+            logs = []
+            t0 = time.time()
+            res = transcribe_with_policy(wm, audio, task="translate", language="ar",
+                                         model_name=model, policy=policy, log=logs.append,
+                                         base_audio=base_audio)
+            elapsed = time.time() - t0
+            rec = {
+                "start_s": c["start_s"], "end_s": c["end_s"], "dur_s": round(len(audio) / float(SAMPLE_RATE), 3),
+                "max_cut": c["max_cut"], "policy_text": res.text, "logs": logs,
+                "retry_used": res.retry_used, "elapsed_s": round(elapsed, 4),
+                "status": "emitted", "text": "", "removed_overlap": "", "collapsed": 0,
+                "skipped_low_speech": res.skipped_low_speech, "vad_speech_s": res.vad_speech_s,
+            }
+            counts["chunks"] += 1
+            if res.retry_used:
+                counts["retry_used"] += 1
+            text = res.text
+            if not text:
+                rec["status"] = "empty"
+                counts["empty"] += 1
+                outputs.append(rec)
+                continue
+            text, n_rep = collapse_repeats(text) if text else ("", 0)
+            rec["collapsed"] = n_rep
+            if n_rep:
+                counts["repetition_collapsed"] += 1
+            if overlap_n > 0 and overlap_prev_text and text:
+                text, removed = strip_overlap_prefix(overlap_prev_text, text)
+                rec["removed_overlap"] = removed
+                if removed:
+                    counts["overlap_removed"] += 1
+                if not text:
+                    rec["status"] = "overlap_only"
+                    counts["overlap_only"] += 1
+                    outputs.append(rec)
+                    continue
+            norm = "".join(ch for ch in text.lower() if ch.isalnum())
+            if norm and any(is_near_duplicate(norm, p) for p in recent):
+                rec["status"] = "duplicate"
+                rec["text"] = text
+                counts["duplicate_skipped"] += 1
+                outputs.append(rec)
+                continue
+            if c["max_cut"] and overlap_n > 0:
+                overlap_state.commit(audio, text)
+            rec["text"] = text
+            outputs.append(rec)
+            counts["emitted"] += 1
+            recent.append(norm)
+            del recent[:-3]
+    finally:
+        del wm
+    summary = {
+        "policy": policy.policy_id, "model": model, "device": device, "compute_type": compute_type,
+        "start_s": start_s, "end_s": end_s if end_s is not None else meta["total_s"],
+        "overlap_s": overlap_s, "counts": dict(counts),
+        "emitted": counts["emitted"],
+    }
+    payload = {"summary": summary, "chunks": outputs}
+    if out_path:
+        Path(out_path).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                                  encoding="utf-8")
+    return payload
+
+
 def summarize_results(manifest: dict, results: list[dict]) -> dict:
     by_id = {c["id"]: c for c in manifest.get("clips", [])}
     counts = Counter()
@@ -725,6 +812,8 @@ def run_manifest(manifest_path: Path, *, policy_id: str, model: str, device: str
                 "retry_segments": len(res.retry_segments),
                 "elapsed_s": round(elapsed, 4),
                 "logs": logs,
+                "skipped_low_speech": res.skipped_low_speech,
+                "vad_speech_s": res.vad_speech_s,
                 "ref_f1": sc["f1"] if sc else None,
                 "ref_recall": sc["recall"] if sc else None,
                 "ref_precision": sc["precision"] if sc else None,
@@ -808,6 +897,17 @@ def main(argv=None) -> int:
     c.add_argument("--compute-type", default="float16")
     c.add_argument("--out-dir", required=True)
 
+    s = sub.add_parser("sequence", help="replay consecutive chunks with overlap/duplicate/repetition guards")
+    s.add_argument("--capture-dir", required=True)
+    s.add_argument("--policy", default="B2")
+    s.add_argument("--model", required=True)
+    s.add_argument("--device", default="cuda")
+    s.add_argument("--compute-type", default="float16")
+    s.add_argument("--start-s", type=float, default=0.0)
+    s.add_argument("--end-s", type=float, default=None)
+    s.add_argument("--overlap-s", type=float, default=0.3)
+    s.add_argument("--out", default="")
+
     args = ap.parse_args(argv)
     if args.cmd == "build":
         man = build_manifest(Path(args.capture_dir), Path(args.out_dir),
@@ -839,6 +939,13 @@ def main(argv=None) -> int:
         info = cache_decodes(Path(args.manifest), models=models, device=args.device,
                              compute_type=args.compute_type, out_dir=Path(args.out_dir))
         print(json.dumps(info, indent=2, ensure_ascii=False))
+        return 0
+    if args.cmd == "sequence":
+        payload = run_sequence(Path(args.capture_dir), policy_id=args.policy, model=args.model,
+                               device=args.device, compute_type=args.compute_type,
+                               start_s=args.start_s, end_s=args.end_s, overlap_s=args.overlap_s,
+                               out_path=Path(args.out) if args.out else None)
+        print(json.dumps(payload["summary"], indent=2, ensure_ascii=False))
         return 0
     return 2
 

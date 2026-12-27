@@ -2227,6 +2227,7 @@ class DubEngine:
                 continue
             audio = pending
             pending = None
+            base_audio = audio
             overlap_s = 0.0
             overlap_tail, overlap_prev_text = overlap_state.take()
             if overlap_tail is not None and len(overlap_tail):
@@ -2283,7 +2284,7 @@ class DubEngine:
                 tr = transcribe_with_policy(
                     wm, audio, task=whisper_task, language=use_language,
                     model_name=cfg.get("model"), policy=whisper_policy,
-                    log=self.log, on_first_info=offer_info)
+                    log=self.log, on_first_info=offer_info, base_audio=base_audio)
                 text = tr.text
             except Exception as e:
                 self.log(f"whisper error: {e}")

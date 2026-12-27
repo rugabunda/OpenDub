@@ -26,15 +26,47 @@ def seg(text, ns=0.0, lp=0.0):
 
 
 class TranscribePolicyTests(unittest.TestCase):
-    def test_active_policy_is_b2(self):
-        self.assertEqual(get_whisper_policy().policy_id, "B2")
-        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2"})
+    def test_active_policy_is_b3(self):
+        self.assertEqual(get_whisper_policy().policy_id, "B3")
+        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3"})
         with self.assertRaises(KeyError):
             get_whisper_policy("nope")
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B1"))["logprob_floor"], -1.07)
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B2"))["logprob_floor"], -1.26)
         self.assertEqual(BASELINE_POLICIES["B1"].confidence_profiles["small"]["logprob_floor"], -1.35)
         self.assertEqual(BASELINE_POLICIES["B2"].confidence_profiles["small"]["logprob_floor"], -1.52)
+        self.assertEqual(BASELINE_POLICIES["B3"].min_speech_s, 1.0)
+        self.assertEqual(BASELINE_POLICIES["B2"].min_speech_s, 0.0)
+
+    def test_b3_low_speech_precheck_skips_before_transcribe(self):
+        wm = FakeWhisper([])
+        res = transcribe_with_policy(wm, [0.0] * 16000, task="translate", language="ar",
+                                     model_name="medium", policy=get_whisper_policy("B3"),
+                                     speech_s=0.2)
+        self.assertTrue(res.skipped_low_speech)
+        self.assertEqual(res.text, "")
+        self.assertEqual(res.vad_speech_s, 0.2)
+        self.assertEqual(wm.calls, [])
+        seen = []
+
+        def fake_vad(audio):
+            seen.append(audio)
+            return 0.1
+
+        res2 = transcribe_with_policy(wm, [0.0] * 16000, task="translate", language="ar",
+                                      model_name="medium", policy=get_whisper_policy("B3"),
+                                      speech_duration_fn=fake_vad)
+        self.assertTrue(res2.skipped_low_speech)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(wm.calls, [])
+
+        wm2 = FakeWhisper([([seg("real speech")], None)])
+        res3 = transcribe_with_policy(wm2, [0.0] * 16000, task="translate", language="ar",
+                                      model_name="medium", policy=get_whisper_policy("B3"),
+                                      speech_s=2.0)
+        self.assertFalse(res3.skipped_low_speech)
+        self.assertEqual(res3.text, "real speech")
+        self.assertEqual(len(wm2.calls), 1)
 
     def test_b0_legacy_calls_and_retry(self):
         wm = FakeWhisper([([], None), ([seg("Hello world")], None)])
