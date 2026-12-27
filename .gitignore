@@ -16,3 +16,4 @@ __pycache__/
 /Sync-Installed.vbs
 /.venv/
 *.log
+/docs/WHATSNEW-v0.1.28.md
