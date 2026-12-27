@@ -1222,7 +1222,43 @@ def collapse_repeats(text: str):
             continue
         out.append(p)
         prev = key
-    return " ".join(out).strip(), removed
+    out_text = " ".join(out).strip()
+    out_text, n_phrase = _collapse_phrase_loops(out_text)
+    return out_text, removed + n_phrase
+
+
+def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):
+    """Collapse consecutive repeated multi-word blocks anywhere (including comma-separated
+    phrases with no sentence punctuation), and a trailing partial repeat of the block.
+    Returns (cleaned_text, removed_repeat_count)."""
+    words = (text or "").split()
+    removed = 0
+    changed = True
+    while changed and len(words) >= 2 * min_words:
+        changed = False
+        keys = [_alnum_key(w) for w in words]
+        n = len(keys)
+        for u in range(min_words, min(max_block, n // 2) + 1):
+            for i in range(0, n - 2 * u + 1):
+                block = keys[i:i + u]
+                if not all(block) or keys[i + u:i + 2 * u] != block:
+                    continue
+                reps, end = 2, i + 2 * u
+                while end + u <= n and keys[end:end + u] == block:
+                    end += u
+                    reps += 1
+                tail = keys[end:]
+                prefix = 0
+                while prefix < min(len(tail), u) and tail[prefix] == block[prefix]:
+                    prefix += 1
+                drop_prefix = prefix if prefix >= max(2, u // 2) else 0
+                words = words[:i + u] + words[end + drop_prefix:]
+                removed += (reps - 1) + (1 if drop_prefix else 0)
+                changed = True
+                break
+            if changed:
+                break
+    return " ".join(words).strip(), removed
 
 
 def strip_overlap_prefix(prev_text: str, cur_text: str, max_words: int = 6):
