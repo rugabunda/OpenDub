@@ -3,7 +3,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from text_guard import collapse_repeats, strip_overlap_prefix  # noqa: E402
+from text_guard import (  # noqa: E402
+    collapse_repeats, is_boilerplate_hallucination, is_near_duplicate, retry_transcript_ok,
+    strip_overlap_prefix,
+)
 
 
 class TextGuardTests(unittest.TestCase):
@@ -34,6 +37,26 @@ class TextGuardTests(unittest.TestCase):
     def test_empty_inputs(self):
         self.assertEqual(strip_overlap_prefix("", "hello"), ("hello", ""))
         self.assertEqual(collapse_repeats(""), ("", 0))
+
+    def test_retry_rejects_boilerplate_and_tiny_text(self):
+        self.assertTrue(is_boilerplate_hallucination("Thank you for watching the video, please subscribe!"))
+        ok, why = retry_transcript_ok("Thank you for watching the video. Don't forget to subscribe to my channel.", 9.3)
+        self.assertFalse(ok)
+        self.assertEqual(why, "boilerplate_outro")
+        ok, why = retry_transcript_ok("Yes", 9.3)
+        self.assertFalse(ok)
+        self.assertEqual(why, "too_short")
+        ok, why = retry_transcript_ok("or hiding that he used force, even if it was not clear, he had transferred the messages", 9.3)
+        self.assertTrue(ok, why)
+
+    def test_near_duplicate_outro_variants(self):
+        a = "".join(ch for ch in "Thank you for watching this video. Don't forget to subscribe to my channel and share this video with your friends.".lower() if ch.isalnum())
+        b = "".join(ch for ch in "Thank you for watching this video, don't forget to subscribe to my channel and share this video with your friends.".lower() if ch.isalnum())
+        self.assertTrue(is_near_duplicate(a, b))
+        self.assertTrue(is_near_duplicate("thankyouforwatching", "thankyouforwatchingthevideopleasesubscribe"))
+        self.assertTrue(is_near_duplicate("thankyouforwatching", "thankyouforwatching"))
+        self.assertFalse(is_near_duplicate("thankyouforwatching", "israeliforcesdestroyedtwoholestoday"))
+        self.assertFalse(is_near_duplicate("yes", "no"))
 
 
 if __name__ == "__main__":

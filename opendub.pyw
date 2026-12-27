@@ -142,7 +142,9 @@ from chunker import (  # noqa: E402
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config,
 )
-from text_guard import collapse_repeats, strip_overlap_prefix  # noqa: E402
+from text_guard import (  # noqa: E402
+    collapse_repeats, strip_overlap_prefix, retry_transcript_ok, is_near_duplicate,
+)
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
     split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
@@ -2286,10 +2288,14 @@ class DubEngine:
                                                   condition_on_previous_text=False,
                                                   no_speech_threshold=1.0, temperature=0.0)
                     text = " ".join(s.text.strip() for s in segs2).strip()
-                    if sum(ch.isalnum() for ch in text) >= 2:
+                    ok_retry, why_retry = retry_transcript_ok(text, dur)
+                    if ok_retry:
                         self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — recovered on retry")
                     else:
-                        text = ""            # a single stray symbol ("B", "♪", …) is noise, not speech
+                        if text:
+                            self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — retry rejected "
+                                     f"({why_retry}) | {text[:80]}")
+                        text = ""            # stray symbols / quiet music: not speech
             except Exception as e:
                 prev_chunk_text = ""
                 self.log(f"whisper error: {e}")
@@ -2316,8 +2322,7 @@ class DubEngine:
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            if norm and any(norm == p or (len(norm) >= 12 and len(p) >= 12 and (norm in p or p in norm))
-                            for p in recent):
+            if norm and any(is_near_duplicate(norm, p) for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
             spoken = text

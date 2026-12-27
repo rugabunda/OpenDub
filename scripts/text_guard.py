@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?…؟۔。！？])\s+")
 _SENT_END = ".!?…؟۔。！？"
@@ -9,6 +10,63 @@ _SENT_END = ".!?…؟۔。！？"
 
 def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+# Common Whisper music/noise hallucinations (normalized, punctuation-insensitive).
+_HALLUCINATION_KEYS = (
+    "thankyouforwatching",
+    "thanksforwatching",
+    "pleasesubscribe",
+    "dontforgettosubscribe",
+    "likeandsubscribe",
+    "subscribeandshare",
+    "sharethisvideo",
+    "seeyouinthenextvideo",
+    "seeyounexttime",
+    "subtitlesby",
+    "amaraorg",
+)
+
+
+def is_boilerplate_hallucination(text: str) -> bool:
+    """True for common English YouTube/outro hallucination phrases."""
+    norm = _alnum_key(text or "")
+    return bool(norm) and any(key in norm for key in _HALLUCINATION_KEYS)
+
+
+def retry_transcript_ok(text: str, dur_s: float) -> tuple[bool, str]:
+    """Validate a no-speech-gate retry transcript against duration-scaled evidence.
+
+    Returns (ok, reason). Rejects empty/tiny text and boilerplate outro hallucinations so a
+    forced retry does not dub 'Thank you for watching' on quiet/music chunks.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False, "empty"
+    alnum = sum(1 for ch in t if ch.isalnum())
+    need = max(3, min(16, int(round(float(dur_s or 0.0) * 1.2))))
+    if alnum < need:
+        return False, "too_short"
+    if is_boilerplate_hallucination(t):
+        return False, "boilerplate_outro"
+    return True, ""
+
+
+def is_near_duplicate(norm_a: str, norm_b: str, threshold: float = 0.86) -> bool:
+    """Compare normalized (alnum lowercase) transcripts for exact/substring/fuzzy duplicates."""
+    a = norm_a or ""
+    b = norm_b or ""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if len(a) < 12 or len(b) < 12:
+        return False
+    if a in b or b in a:
+        return True
+    if abs(len(a) - len(b)) > max(len(a), len(b)) * 0.7:
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
 def collapse_repeats(text: str):
