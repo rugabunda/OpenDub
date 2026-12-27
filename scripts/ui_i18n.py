@@ -1406,19 +1406,19 @@ _TIPS_APPEND = {
         "Timbre for the dub. Presets and cloned reference clips work with every target language — "
         "the spoken language follows Target language.",
         "Realtime clone clones the live speaker: (unlimited live speakers) builds a fresh clone "
-        "from every chunk; (1 live speaker) locks one ~8 s profile — per tracked speaker (up to 8) "
-        "when diarization is on.",
+        "from every chunk; (1 live speaker) locks one ~8 s profile, becoming (up to 8 live speakers) "
+        "with diarization on — one locked profile per tracked speaker.",
         {
-            "es": "El Clon en tiempo real clona al hablante en vivo: (hablantes en vivo ilimitados) crea un clon nuevo en cada fragmento; (1 hablante en vivo) fija un perfil de ~8 s — uno por hablante rastreado (hasta 8) con diarización activada.",
-            "fr": "Le Clone en temps réel clone le locuteur en direct : (locuteurs en direct illimités) crée un clone frais pour chaque segment ; (1 locuteur en direct) verrouille un profil d'environ 8 s — un par locuteur suivi (jusqu'à 8) avec la diarisation.",
-            "de": "Der Echtzeit-Klon klont den Sprecher live: (unbegrenzt viele Live-Sprecher) erstellt für jeden Block einen frischen Klon; (1 Live-Sprecher) sperrt ein Profil von ~8 s — eines pro erkanntem Sprecher (bis zu 8) mit Diarisierung.",
-            "it": "Il Clone in tempo reale clona il parlante dal vivo: (parlanti dal vivo illimitati) crea un clone fresco per ogni segmento; (1 parlante dal vivo) blocca un profilo di ~8 s — uno per parlante tracciato (fino a 8) con la diarizzazione.",
-            "pt": "O Clone em tempo real clona o falante ao vivo: (falantes ao vivo ilimitados) cria um clone novo a cada trecho; (1 falante ao vivo) trava um perfil de ~8 s — um por falante rastreado (até 8) com a diarização.",
-            "ru": "Клон в реальном времени клонирует живого говорящего: (неограниченно живых говорящих) создаёт новый клон для каждого фрагмента; (1 живой говорящий) фиксирует профиль ~8 с — по одному на отслеживаемого говорящего (до 8) с диаризацией.",
-            "ja": "リアルタイムクローンはライブ話者をクローン：（ライブ話者無制限）はチャンクごとに新しいクローンを作成、（ライブ話者1人）は約8秒のプロフィールを固定（話者分離オン時は追跡話者ごとに最大8個）。",
-            "ko": "실시간 복제는 라이브 화자를 복제합니다: (무제한 라이브 화자)는 청크마다 새로 복제하고, (라이브 화자 1명)은 약 8초 프로필을 고정합니다(화자 분리 켜짐 시 추적 화자별 최대 8개).",
-            "zh": "实时克隆克隆实时说话人：（无限实时说话人）每个片段重新克隆一次；（1 位实时说话人）锁定约 8 秒的声音档案——开启说话人分离时每个追踪说话人一个，最多 8 个。",
-            "ar": "الاستنساخ المباشر يستنسخ المتحدث الحي: (متحدثون مباشرون بلا حدود) ينشئ استنساخًا جديدًا لكل مقطع؛ (متحدث مباشر واحد) يثبّت ملفًا صوتيًا لقرابة 8 ثوانٍ — واحد لكل متحدث متتبَّع (حتى 8) مع تمييز المتحدثين.",
+            "es": "El Clon en tiempo real clona al hablante en vivo: (hablantes en vivo ilimitados) crea un clon nuevo en cada fragmento; (1 hablante en vivo) fija un perfil de ~8 s y pasa a ser (hasta 8 hablantes en vivo) con diarización activada — un perfil fijado por hablante rastreado.",
+            "fr": "Le Clone en temps réel clone le locuteur en direct : (locuteurs en direct illimités) crée un clone frais pour chaque segment ; (1 locuteur en direct) verrouille un profil d'environ 8 s et devient (jusqu'à 8 locuteurs en direct) avec la diarisation — un profil verrouillé par locuteur suivi.",
+            "de": "Der Echtzeit-Klon klont den Sprecher live: (unbegrenzt viele Live-Sprecher) erstellt für jeden Block einen frischen Klon; (1 Live-Sprecher) sperrt ein Profil von ~8 s und wird mit Diarisierung zu (bis zu 8 Live-Sprecher) — ein gesperrtes Profil pro erkanntem Sprecher.",
+            "it": "Il Clone in tempo reale clona il parlante dal vivo: (parlanti dal vivo illimitati) crea un clone fresco per ogni segmento; (1 parlante dal vivo) blocca un profilo di ~8 s e diventa (fino a 8 parlanti dal vivo) con la diarizzazione — un profilo bloccato per parlante tracciato.",
+            "pt": "O Clone em tempo real clona o falante ao vivo: (falantes ao vivo ilimitados) cria um clone novo a cada trecho; (1 falante ao vivo) trava um perfil de ~8 s e passa a (até 8 falantes ao vivo) com a diarização — um perfil travado por falante rastreado.",
+            "ru": "Клон в реальном времени клонирует живого говорящего: (неограниченно живых говорящих) создаёт новый клон для каждого фрагмента; (1 живой говорящий) фиксирует профиль ~8 с и становится (до 8 живых говорящих) с диаризацией — по одному закреплённому профилю на отслеживаемого говорящего.",
+            "ja": "リアルタイムクローンはライブ話者をクローン：（ライブ話者無制限）はチャンクごとに新しいクローンを作成、（ライブ話者1人）は約8秒のプロフィールを固定し、話者分離オン時は（最大8人のライブ話者）に変わります（追跡話者ごとに固定プロフィール1個）。",
+            "ko": "실시간 복제는 라이브 화자를 복제합니다: (무제한 라이브 화자)는 청크마다 새로 복제하고, (라이브 화자 1명)은 약 8초 프로필을 고정하며 화자 분리 켜짐 시 (최대 8명 라이브 화자)로 바뀝니다(추적 화자별 고정 프로필 1개).",
+            "zh": "实时克隆克隆实时说话人：（无限实时说话人）每个片段重新克隆一次；（1 位实时说话人）锁定约 8 秒的声音档案，开启说话人分离后变为（最多 8 位实时说话人）——每个追踪说话人一个锁定档案。",
+            "ar": "الاستنساخ المباشر يستنسخ المتحدث الحي: (متحدثون مباشرون بلا حدود) ينشئ استنساخًا جديدًا لكل مقطع؛ (متحدث مباشر واحد) يثبّت ملفًا صوتيًا لقرابة 8 ثوانٍ ويتحول إلى (حتى 8 متحدثين مباشرين) عند تفعيل تمييز المتحدثين — ملف مثبّت واحد لكل متحدث متتبَّع.",
         },
     ),
     "gender": (
@@ -1441,19 +1441,19 @@ _TIPS_APPEND = {
     "diar": (
         "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
         "gender-matched on first detection.",
-        "With Realtime clone (1 live speaker), each tracked speaker gets a live voice; uncertain chunks "
-        "reuse the last voice. Disabled in unlimited mode.",
+        "With Realtime clone (up to 8 live speakers), each tracked speaker gets a locked live voice; "
+        "uncertain chunks reuse the last voice. Disabled in unlimited mode.",
         {
-            "es": "Con Clon en tiempo real (1 hablante en vivo), cada hablante rastreado recibe una voz en vivo; los fragmentos inciertos reutilizan la última voz. Desactivado en modo ilimitado.",
-            "fr": "Avec Clone en temps réel (1 locuteur en direct), chaque locuteur suivi reçoit une voix en direct ; les segments incertains réutilisent la dernière voix. Désactivé en mode illimité.",
-            "de": "Beim Echtzeit-Klon (1 Live-Sprecher) erhält jeder erkannte Sprecher eine Live-Stimme; unsichere Blöcke nutzen die letzte Stimme weiter. Im Unlimited-Modus deaktiviert.",
-            "it": "Con Clone in tempo reale (1 parlante dal vivo) ogni parlante tracciato riceve una voce dal vivo; i segmenti incerti riusano l'ultima voce. Disattivato in modalità illimitata.",
-            "pt": "Com Clone em tempo real (1 falante ao vivo), cada falante rastreado recebe uma voz ao vivo; trechos incertos reutilizam a última voz. Desativado no modo ilimitado.",
-            "ru": "С Клоном в реальном времени (1 живой говорящий) каждый отслеживаемый говорящий получает живой голос; неуверенные фрагменты используют последний голос. Отключено в неограниченном режиме.",
-            "ja": "リアルタイムクローン（ライブ話者1人）時は追跡話者ごとにライブ音声。不確実なチャンクは直前の音声を再利用。無制限モードでは無効。",
-            "ko": "실시간 복제(라이브 화자 1명) 시 추적 화자마다 라이브 음성이 주어지며 불확실한 청크는 마지막 음성을 재사용합니다. 무제한 모드에서는 비활성화됩니다.",
-            "zh": "实时克隆（1 位实时说话人）时每位追踪说话人获得实时声音；不确定片段沿用上一个声音。无限实时说话人模式下禁用。",
-            "ar": "مع الاستنساخ المباشر (متحدث مباشر واحد) يحصل كل متحدث متتبَّع على صوت مباشر؛ المقاطع غير المؤكدة تعيد استخدام آخر صوت. معطّل في الوضع غير المحدود.",
+            "es": "Con Clon en tiempo real (hasta 8 hablantes en vivo), cada hablante rastreado recibe una voz en vivo fijada; los fragmentos inciertos reutilizan la última voz. Desactivado en modo ilimitado.",
+            "fr": "Avec Clone en temps réel (jusqu'à 8 locuteurs en direct), chaque locuteur suivi reçoit une voix en direct verrouillée ; les segments incertains réutilisent la dernière voix. Désactivé en mode illimité.",
+            "de": "Beim Echtzeit-Klon (bis zu 8 Live-Sprecher) erhält jeder erkannte Sprecher eine gesperrte Live-Stimme; unsichere Blöcke nutzen die letzte Stimme weiter. Im Unlimited-Modus deaktiviert.",
+            "it": "Con Clone in tempo reale (fino a 8 parlanti dal vivo) ogni parlante tracciato riceve una voce dal vivo bloccata; i segmenti incerti riusano l'ultima voce. Disattivato in modalità illimitata.",
+            "pt": "Com Clone em tempo real (até 8 falantes ao vivo), cada falante rastreado recebe uma voz ao vivo travada; trechos incertos reutilizam a última voz. Desativado no modo ilimitado.",
+            "ru": "С Клоном в реальном времени (до 8 живых говорящих) каждый отслеживаемый говорящий получает закреплённый живой голос; неуверенные фрагменты используют последний голос. Отключено в неограниченном режиме.",
+            "ja": "リアルタイムクローン（最大8人のライブ話者）時は追跡話者ごとに固定ライブ音声。不確実なチャンクは直前の音声を再利用。無制限モードでは無効。",
+            "ko": "실시간 복제(최대 8명 라이브 화자) 시 추적 화자마다 고정 라이브 음성이 주어지며 불확실한 청크는 마지막 음성을 재사용합니다. 무제한 모드에서는 비활성화됩니다.",
+            "zh": "实时克隆（最多 8 位实时说话人）时每位追踪说话人获得锁定的实时声音；不确定片段沿用上一个声音。无限实时说话人模式下禁用。",
+            "ar": "مع الاستنساخ المباشر (حتى 8 متحدثين مباشرين) يحصل كل متحدث متتبَّع على صوت مباشر مثبّت؛ المقاطع غير المؤكدة تعيد استخدام آخر صوت. معطّل في الوضع غير المحدود.",
         },
     ),
 }
@@ -1514,9 +1514,9 @@ for _lang, _txt in _CLEAR_VOICES_BTN.items():
 
 # ---------- Auto-reset voices option + info card ----------
 _AUTO_RESET_EN = (
-    "Realtime clone (1 live speaker) only: automatically resets live voice profiles and diarization "
-    "speaker IDs every set number of seconds while dubbing, so the next chunks rebuild voices from "
-    "fresh speech instead of keeping a locked voice. Same effect as Clear voices."
+    "Realtime clone (1 live speaker / up to 8 live speakers) only: automatically resets live voice "
+    "profiles and diarization speaker IDs every set number of seconds while dubbing, so the next "
+    "chunks rebuild voices from fresh speech instead of keeping a locked voice. Same effect as Clear voices."
 )
 _AUTO_RESET_LABEL = {
     "es": "Restablecer voces automáticamente cada",
@@ -1531,16 +1531,16 @@ _AUTO_RESET_LABEL = {
     "ar": "إعادة ضبط الأصوات تلقائيًا كل",
 }
 _AUTO_RESET_T = {
-    "es": "Solo Clon en tiempo real (1 hablante en vivo): restablece automáticamente los perfiles de voz en vivo y los ID de hablante de la diarización cada cierto número de segundos durante el doblaje, para que los siguientes fragmentos reconstruyan las voces desde audio nuevo en lugar de mantener una voz fijada. Igual que Borrar voces.",
-    "fr": "Clone en temps réel (1 locuteur en direct) uniquement : réinitialise automatiquement les profils de voix en direct et les ID de locuteur de la diarisation toutes les N secondes pendant le doublage, afin que les segments suivants reconstruisent les voix à partir d'audio frais au lieu de garder une voix verrouillée. Identique à Effacer les voix.",
-    "de": "Nur Echtzeit-Klon (1 Live-Sprecher): setzt während des Dubbings alle eingestellten Sekunden automatisch die Live-Stimmprofile und die Sprecher-IDs der Diarisierung zurück, damit die nächsten Blöcke Stimmen aus neuem Audio aufbauen, statt eine festgeschriebene Stimme zu behalten. Wie Stimmen löschen.",
-    "it": "Solo Clone in tempo reale (1 parlante dal vivo): reimposta automaticamente i profili vocali dal vivo e gli ID parlante della diarizzazione ogni N secondi durante il doppiaggio, così i segmenti successivi ricostruiscono le voci da audio nuovo invece di mantenere una voce bloccata. Come Cancella voci.",
-    "pt": "Somente Clone em tempo real (1 falante ao vivo): redefine automaticamente os perfis de voz ao vivo e os IDs de falante da diarização a cada número definido de segundos durante a dublagem, para que os próximos trechos reconstruam as vozes a partir de áudio novo em vez de manter uma voz travada. Igual a Limpar vozes.",
-    "ru": "Только Клон в реальном времени (1 живой говорящий): во время дубляжа автоматически сбрасывает живые профили голоса и ID говорящих диаризации каждые заданные секунды, чтобы следующие фрагменты построили голоса заново из нового звука, а не сохраняли закреплённый голос. То же, что Сбросить голоса.",
-    "ja": "リアルタイムクローン（ライブ話者1人）専用：ダブ中に設定した秒数ごとに、ライブ音声プロファイルと話者分離の話者 ID を自動でリセットし、固定された声を保ち続けずに次のチャンクから新しい音声で声を作り直します。「音声をクリア」と同じ動作。",
-    "ko": "실시간 복제(라이브 화자 1명) 전용: 더빙 중 설정한 초마다 라이브 음성 프로필과 화자 분리 화자 ID를 자동으로 초기화하여, 고정된 음성을 유지하지 않고 다음 청크부터 새 음성으로 다시 만듭니다. '음성 지우기'와 동일.",
-    "zh": "仅实时克隆（1 位实时说话人）：配音时每隔设定的秒数自动重置实时声音档案和说话人分离的说话人 ID，让后续片段用新语音重建声音，而不是保留已锁定的声音。等同于“清除声音”。",
-    "ar": "للاستنساخ المباشر (متحدث مباشر واحد) فقط: يعيد ضبط ملفات الصوت المباشرة ومعرّفات المتحدثين من تمييز المتحدثين تلقائيًا كل عدد محدد من الثواني أثناء الدبلجة، لإعادة بناء الأصوات من صوت جديد في المقاطع التالية بدل الإبقاء على صوت مثبّت. مثل مسح الأصوات.",
+    "es": "Solo Clon en tiempo real (1 hablante en vivo / hasta 8 hablantes en vivo): restablece automáticamente los perfiles de voz en vivo y los ID de hablante de la diarización cada cierto número de segundos durante el doblaje, para que los siguientes fragmentos reconstruyan las voces desde audio nuevo en lugar de mantener una voz fijada. Igual que Borrar voces.",
+    "fr": "Clone en temps réel (1 locuteur en direct / jusqu'à 8 locuteurs en direct) uniquement : réinitialise automatiquement les profils de voix en direct et les ID de locuteur de la diarisation toutes les N secondes pendant le doublage, afin que les segments suivants reconstruisent les voix à partir d'audio frais au lieu de garder une voix verrouillée. Identique à Effacer les voix.",
+    "de": "Nur Echtzeit-Klon (1 Live-Sprecher / bis zu 8 Live-Sprecher): setzt während des Dubbings alle eingestellten Sekunden automatisch die Live-Stimmprofile und die Sprecher-IDs der Diarisierung zurück, damit die nächsten Blöcke Stimmen aus neuem Audio aufbauen, statt eine festgeschriebene Stimme zu behalten. Wie Stimmen löschen.",
+    "it": "Solo Clone in tempo reale (1 parlante dal vivo / fino a 8 parlanti dal vivo): reimposta automaticamente i profili vocali dal vivo e gli ID parlante della diarizzazione ogni N secondi durante il doppiaggio, così i segmenti successivi ricostruiscono le voci da audio nuovo invece di mantenere una voce bloccata. Come Cancella voci.",
+    "pt": "Somente Clone em tempo real (1 falante ao vivo / até 8 falantes ao vivo): redefine automaticamente os perfis de voz ao vivo e os IDs de falante da diarização a cada número definido de segundos durante a dublagem, para que os próximos trechos reconstruam as vozes a partir de áudio novo em vez de manter uma voz travada. Igual a Limpar vozes.",
+    "ru": "Только Клон в реальном времени (1 живой говорящий / до 8 живых говорящих): во время дубляжа автоматически сбрасывает живые профили голоса и ID говорящих диаризации каждые заданные секунды, чтобы следующие фрагменты построили голоса заново из нового звука, а не сохраняли закреплённый голос. То же, что Сбросить голоса.",
+    "ja": "リアルタイムクローン（ライブ話者1人 / 最大8人のライブ話者）専用：ダブ中に設定した秒数ごとに、ライブ音声プロファイルと話者分離の話者 ID を自動でリセットし、固定された声を保ち続けずに次のチャンクから新しい音声で声を作り直します。「音声をクリア」と同じ動作。",
+    "ko": "실시간 복제(라이브 화자 1명 / 최대 8명 라이브 화자) 전용: 더빙 중 설정한 초마다 라이브 음성 프로필과 화자 분리 화자 ID를 자동으로 초기화하여, 고정된 음성을 유지하지 않고 다음 청크부터 새 음성으로 다시 만듭니다. '음성 지우기'와 동일.",
+    "zh": "仅实时克隆（1 位实时说话人 / 最多 8 位实时说话人）：配音时每隔设定的秒数自动重置实时声音档案和说话人分离的说话人 ID，让后续片段用新语音重建声音，而不是保留已锁定的声音。等同于“清除声音”。",
+    "ar": "للاستنساخ المباشر (متحدث مباشر واحد / حتى 8 متحدثين مباشرين) فقط: يعيد ضبط ملفات الصوت المباشرة ومعرّفات المتحدثين من تمييز المتحدثين تلقائيًا كل عدد محدد من الثواني أثناء الدبلجة، لإعادة بناء الأصوات من صوت جديد في المقاطع التالية بدل الإبقاء على صوت مثبّت. مثل مسح الأصوات.",
 }
 for _lang, _txt in _AUTO_RESET_LABEL.items():
     UI_STRINGS.setdefault(_lang, {})["Auto-reset voices every"] = _txt

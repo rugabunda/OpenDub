@@ -119,8 +119,10 @@ VOICES_DIR = ASSETS_DIR / "voices"
 # every target language (the language comes from Target language, not from the voice label).
 DEFAULT_VOICE_LABEL = "Bundled voice (reference clip)"
 REALTIME_CLONE_LABEL = "Realtime clone (unlimited live speakers)"   # per-chunk fresh clone
-REALTIME_CLONE_SINGLE_LABEL = "Realtime clone (1 live speaker)"     # locked ~8 s profile (per tracked speaker with diarization)
-REALTIME_CLONE_LABELS = (REALTIME_CLONE_LABEL, REALTIME_CLONE_SINGLE_LABEL)
+REALTIME_CLONE_SINGLE_LABEL = "Realtime clone (1 live speaker)"     # locked ~8 s profile, diarization off
+REALTIME_CLONE_SINGLE_DIAR_LABEL = "Realtime clone (up to 8 live speakers)"  # locked profile per tracked speaker
+REALTIME_CLONE_SINGLE_LABELS = (REALTIME_CLONE_SINGLE_LABEL, REALTIME_CLONE_SINGLE_DIAR_LABEL)
+REALTIME_CLONE_LABELS = (REALTIME_CLONE_LABEL,) + REALTIME_CLONE_SINGLE_LABELS
 CUSTOM_VOICE_LABEL = "Custom reference clip… (use the file below)"
 VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, the language follows Target language."
 
@@ -2405,7 +2407,7 @@ class DubEngine:
                 do_clear = True
                 auto_reset_pending = False
                 t_last_clear = time.monotonic()
-            if self._base_label == REALTIME_CLONE_SINGLE_LABEL and self.cfg.get("auto_reset_voices"):
+            if self._base_label in REALTIME_CLONE_SINGLE_LABELS and self.cfg.get("auto_reset_voices"):
                 auto_secs = live_auto_reset_seconds(self.cfg)
                 graceful = bool(self.cfg.get("auto_reset_graceful", True)) and bool(self.cfg.get("speaker_voices"))
                 if auto_reset_pending and not graceful:
@@ -3611,22 +3613,23 @@ INFO_TIPS = {
               "Timbre for the dub. Presets and cloned reference clips work with every target language — "
               "the spoken language follows Target language. Realtime clone clones the live speaker: "
               "(unlimited live speakers) builds a fresh clone from every chunk; (1 live speaker) locks "
-              "one ~8 s profile — per tracked speaker (up to 8) when diarization is on."),
+              "one ~8 s profile, becoming (up to 8 live speakers) with diarization on — one locked "
+              "profile per tracked speaker."),
     "gender": ("Match voice to speaker gender",
                "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
                "speaker; keeps your chosen voice if its gender fits. Ignored with Realtime clone."),
     "diar": ("Different voice per speaker (diarization)",
              "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
-             "gender-matched on first detection. With Realtime clone (1 live speaker), each tracked "
-             "speaker gets a live voice; uncertain chunks reuse the last voice. Disabled in unlimited mode."),
+             "gender-matched on first detection. With Realtime clone (up to 8 live speakers), each tracked "
+             "speaker gets a locked live voice; uncertain chunks reuse the last voice. Disabled in unlimited mode."),
     "clearvoices": ("Clear voices",
                     "Realtime clone only: discards the current live voice profiles (and diarization "
                     "speaker IDs) so the next chunks rebuild voices from fresh speech. Use when a wrong "
                     "voice gets locked."),
     "autoreset": ("Auto-reset voices every",
-                  "Realtime clone (1 live speaker) only: automatically resets live voice profiles and diarization "
-                  "speaker IDs every set number of seconds while dubbing, so the next chunks rebuild voices from "
-                  "fresh speech instead of keeping a locked voice. Same effect as Clear voices."),
+                  "Realtime clone (1 live speaker / up to 8 live speakers) only: automatically resets live voice "
+                  "profiles and diarization speaker IDs every set number of seconds while dubbing, so the next "
+                  "chunks rebuild voices from fresh speech instead of keeping a locked voice. Same effect as Clear voices."),
     "autoresetgraceful": ("Graceful reset",
                           "With diarization: when the auto-reset interval expires, waits for the tracked speaker "
                           "to change before resetting voices, so the current speaker is not cut mid-turn. Without "
@@ -4215,7 +4218,7 @@ class OpenDubApp(_TkStub):
 
         voice = self.v_voice.get()
         is_unlimited = voice == REALTIME_CLONE_LABEL
-        is_single = voice == REALTIME_CLONE_SINGLE_LABEL
+        is_single = voice in REALTIME_CLONE_SINGLE_LABELS
         prefs = getattr(self, "_live_prefs", {})
         return {
             "voice_mode": ("custom" if voice == CUSTOM_VOICE_LABEL
@@ -4330,9 +4333,11 @@ class OpenDubApp(_TkStub):
         # voice
         v = ttk.LabelFrame(frm, text=_t("Voice"), padding=(10, 6))
         v.pack(fill="x", pady=(4, 2))
+        self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         self.voice_choices = list_voice_choices()
         self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p not in ("custom", "live")}
-        labels = [lbl for lbl, _ in self.voice_choices]
+        labels = [self._live_single_label() if lbl == REALTIME_CLONE_SINGLE_LABEL else lbl
+                  for lbl, _ in self.voice_choices]
         self.v_voice = tk.StringVar()
         self._lbl_info(v, "Voice:", *INFO_TIPS["voice"]).grid(row=0, column=0, sticky="w")
         self.cb_voice = ttk.Combobox(v, textvariable=self.v_voice, values=labels, state="readonly", width=44)
@@ -4346,6 +4351,8 @@ class OpenDubApp(_TkStub):
         self._info_btn(vbtns, *INFO_TIPS["clearvoices"]).pack(side="left", padx=(1, 0))
         sel = self.cfg.get("voice_label") or ""
         sel = _voice_label_aliases().get(sel, sel)
+        if sel in REALTIME_CLONE_SINGLE_LABELS:
+            sel = self._live_single_label()          # label follows current diarization state
         if sel not in labels:
             mode = self.cfg.get("voice_mode")
             if mode in ("clone", "custom"):
@@ -4357,7 +4364,6 @@ class OpenDubApp(_TkStub):
         self.v_voice.set(sel)
         ttk.Label(v, text=_t(VOICE_HINT), style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
-        self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         self.v_auto_reset = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_voices", False)))
         self.v_auto_reset_s = tk.StringVar(value=str(int(round(live_auto_reset_seconds(self.cfg)))))
         self.v_auto_reset_graceful = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_graceful", True)))
@@ -5005,6 +5011,20 @@ class OpenDubApp(_TkStub):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _live_single_label(self):
+        """Single-profile clone label follows diarization: 1 live speaker, or up to 8 with it on."""
+        return (REALTIME_CLONE_SINGLE_DIAR_LABEL if bool(self.v_diar.get())
+                else REALTIME_CLONE_SINGLE_LABEL)
+
+    def _refresh_voice_dropdown(self):
+        """Keep the single-profile clone entry's label in sync with diarization."""
+        label = self._live_single_label()
+        labels = [label if lbl == REALTIME_CLONE_SINGLE_LABEL else lbl for lbl, _ in self.voice_choices]
+        try:
+            self.cb_voice.configure(values=labels)
+        except Exception:
+            pass
+
     def _on_voice_choice_change(self, *_):
         """Voice dropdown picked: update the gender checkbox state and save (applies on next dub)."""
         self._sync_voice_choice_ui()
@@ -5015,7 +5035,7 @@ class OpenDubApp(_TkStub):
         try:
             voice = self.v_voice.get()
             is_unlimited = voice == REALTIME_CLONE_LABEL
-            is_single = voice == REALTIME_CLONE_SINGLE_LABEL
+            is_single = voice in REALTIME_CLONE_SINGLE_LABELS
             if voice in REALTIME_CLONE_LABELS:
                 self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
@@ -5128,6 +5148,9 @@ class OpenDubApp(_TkStub):
             self._live_prefs["speaker_voices"] = self.cfg["speaker_voices"]
         except Exception:
             pass
+        if self.v_voice.get() in REALTIME_CLONE_SINGLE_LABELS:
+            self.v_voice.set(self._live_single_label())
+        self._refresh_voice_dropdown()
         if self.engine is not None:
             try:
                 self.engine.cfg["gender_match"] = self.cfg["gender_match"]
