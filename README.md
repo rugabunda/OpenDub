@@ -547,6 +547,7 @@ python opendub.pyw --selftest
 | `scripts/output_recorder.py` | Dub output recorder: realtime timeline, 15 s pre-roll, WAV + JSON/SRT/VTT cue sidecars |
 | `scripts/capture_stream.py` | Debug source-stream capture: rotating 16 kHz WAV segments, session/status metadata, OpenDub log event flags |
 | `scripts/replay_capture.py` | List capture sessions or slice replay WAV clips by offset/clock time with before/after padding |
+| `scripts/replay_pipeline.py` | Offline refinement pipeline: exact chunker/merge replay from capture, VAD + cross-model auto-labeling, and versioned `WhisperPolicy` evaluation with metrics |
 | `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
 | `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified patch-only/assets-only/runtime-only payloads, versioned runtime install) |
 | `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the patch-only and optional assets-only/runtime-only payloads |
@@ -556,7 +557,7 @@ python opendub.pyw --selftest
 
 ### Tests
 
-The unittest suite covers the extracted helpers, Whisper confidence/retry/duplicate guards, chunker/ramp reset, config migrations, updater runtime-file filtering, capture/replay slicing, output-recorder sidecars, and info-card translation coverage (no extra test runner needed):
+The unittest suite covers the extracted helpers, Whisper confidence/retry/duplicate guards, versioned transcription policies, overlap state, chunker/ramp reset, config migrations, updater runtime-file filtering, capture/replay slicing, offline refinement pipeline, output-recorder sidecars, and info-card translation coverage (no extra test runner needed):
 
 ```bash
 python -m unittest discover -s tests -v

@@ -106,3 +106,21 @@ B0 = original Whisper call + forced retry; B1 = VAD filter + confidence gate + r
 ### Autonomous vs user touchpoints
 - Autonomous: Phase 0–4 offline work (policy/harness/tests/dataset auto-labels/sweeps/ablations/replay).
 - User only: restart OpenDub for live test (do not kill running instance); optional 10–15 min disputed-clip review; optional second-stream capture for external generalization holdout.
+
+## Phase 1 execution log (2026-12-27)
+
+- Added `scripts/replay_pipeline.py` with `build` / `label` / `run` subcommands:
+  - `build`: streams a `capture_stream.py` session through the real `_VadChunker` + worker merge/idle-flush semantics, extracts exact merged chunk audio (no log-clock estimates), tags flagged chunks by nearest event, stratifies selection, and writes manifest + WAVs with SHA-256s.
+  - `label`: independent Silero VAD speech duration + conservative cross-model consensus (reference `large-v3`; speech requires VAD ≥0.55 s and at least one of `medium`/`small` agreeing with max stopword-filtered token F1 ≥0.45; otherwise `disputed`). Supports `--reuse-outputs` to reapply label rules from stored model outputs without GPU inference.
+  - `run`: runs a versioned `WhisperPolicy` (B0/B1/...) + optional repetition collapse over manifest clips and reports per-label/per-split metrics.
+- Built local untracked benchmark dataset in installed copy `recordings/refinement-bench-20261227/` (first 18,500 s of capture, 140 exact clips, 57 flag-tagged):
+  - Manifest SHA-256: `2a0ba052fb315807dbe9d237e3c4d99522ea42f0cd4e947422d65ad415122459`.
+  - Time-block split cutoff 10,737.6 s: dev 86 clips (64 speech, 14 disputed, 8 non-speech); holdout 54 clips (46 speech, 8 disputed, 0 non-speech).
+  - Auto-label counts overall: 110 speech, 22 disputed, 8 non-speech. Label rule originally required all three models to agree; changed to reference + at least one agreeing model because `small` diverged on many valid translations (82 disputed → 22 disputed after `--reuse-outputs`).
+  - Limitation: all 8 non-speech clips come from 00:30–01:05 (music/outro regions) and land in dev; there are no holdout non-speech clips yet. Holdout non-speech needs an external/different-stream set or manual non-speech windows.
+- Preliminary exact-chunk `medium` CUDA `float16` B0 vs B1 results (140 clips):
+  - B0: non-speech false-dubs **8/8 (100%)**, speech non-empty **110/110**, speech empty 0, mean speech ref F1 **0.6555**, mean elapsed **0.353 s/clip**.
+  - B1: non-speech false-dubs **0/8 (0%)**, speech non-empty **102/110**, speech empty **8/110 (7.3%)**, mean speech ref F1 **0.6214**, mean elapsed **0.405 s/clip**.
+  - Dev speech: B0 F1 0.6628, empty 0/64; B1 F1 0.6256, empty 5/64. Holdout speech: B0 F1 0.6454, empty 0/46; B1 F1 0.6156, empty 3/46.
+  - Interpretation so far: B1 removes music/outro false dubs but drops ~7% of auto-labeled speech (likely VAD/confidence gate over-filtering); Phase 2 must inspect the 8 dropped speech clips and tune per-model VAD/retry/confidence settings against both non-speech false dubs and speech recall. References are large-v3 translations (token F1 is approximate, not human reference).
+- Tests: **57/57 pass**; temp GPU benchmark files are stored untracked under installed copy `recordings/refinement-bench-20261227/` (results JSONs `results_B0_medium.json`, `results_B1_medium.json`).
