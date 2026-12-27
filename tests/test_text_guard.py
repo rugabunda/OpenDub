@@ -64,9 +64,14 @@ class TextGuardTests(unittest.TestCase):
                          ("no metrics", 0))
 
     def test_per_model_confidence_limits(self):
+        from text_guard import WHISPER_CONFIDENCE_PROFILES
+        self.assertEqual(set(WHISPER_CONFIDENCE_PROFILES), {"small", "medium", "large-v3"})
         self.assertEqual(whisper_confidence_limits("small")["logprob_floor"], -1.35)
         self.assertEqual(whisper_confidence_limits("large-v3")["logprob_floor"], -1.07)
         self.assertEqual(whisper_confidence_limits("medium")["logprob_floor"], -1.07)
+        self.assertEqual(whisper_confidence_limits("unknown-model"), whisper_confidence_limits("medium"))
+        self.assertEqual(whisper_confidence_limits("small"),
+                         {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.35})
         small_genuine = SimpleNamespace(text="small quiet genuine speech", no_speech_prob=0.42, avg_logprob=-1.246)
         self.assertEqual(accepted_transcript([small_genuine]), ("", 1))
         limits = whisper_confidence_limits("small")

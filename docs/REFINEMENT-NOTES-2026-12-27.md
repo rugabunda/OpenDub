@@ -22,7 +22,7 @@ Old path = original Whisper call + forced retry. New path = VAD filter + confide
 | large-v3 / CUDA | 0/8 → **6/8** | 14/14 → **14/14** | 0.77 → **0.39 s** |
 | small / CPU `int8` | 0/8 → **6/8** | 14/14 → **13/14** | 3.62 → **3.09 s** |
 
-- **Per-model thresholds:** small uses `logprob_floor=-1.35`; medium/large-v3 use `-1.07` (same `no_speech_cut=0.85`, `logprob_cut=-0.9`).
+- **Per-model thresholds:** each model has its own profile in `WHISPER_CONFIDENCE_PROFILES` (`scripts/text_guard.py`), to be tuned independently rather than generalized: small uses `logprob_floor=-1.35`; medium/large-v3 currently `-1.07` (same `no_speech_cut=0.85`, `logprob_cut=-0.9`); update each model's profile when its own sweep finds a better sweet spot.
 - **Residuals:**
   - `H8` is likely mislabeled: all models return coherent speech about an airport, so the extracted window includes real speech. Excluding it, new path suppresses **6/7** for small/large (H1 leaves short “No”) and **7/7** for medium.
   - small CPU `int8` dropped one genuine clip (`G07`: `no_speech_prob=0.885`, `avg_logprob=-0.965`, rejected by the `0.85/-0.9` rule). Possible follow-up: slightly relax `no_speech_cut` for small CPU (e.g. 0.89) and re-verify.

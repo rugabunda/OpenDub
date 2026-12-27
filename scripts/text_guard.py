@@ -12,11 +12,26 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
+# Each Whisper model gets its own profile, tuned independently from its benchmark results
+# (do not assume thresholds generalize between model sizes). Keys: no_speech_cut, logprob_cut,
+# logprob_floor (see accepted_transcript).
+WHISPER_CONFIDENCE_PROFILES = {
+    "small": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.35},
+    "medium": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.07},
+    "large-v3": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.07},
+}
+_WHISPER_CONFIDENCE_DEFAULT = "medium"
+
+
 def whisper_confidence_limits(model_name: str) -> dict:
-    """Per-model confidence thresholds; smaller Whisper models have lower typical log-probabilities."""
+    """Confidence thresholds for a Whisper model (per-model profile, independent tuning)."""
     name = str(model_name or "").strip().lower()
-    floor = -1.35 if name.startswith(("small", "tiny", "base")) else -1.07
-    return {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": floor}
+    if name in WHISPER_CONFIDENCE_PROFILES:
+        return dict(WHISPER_CONFIDENCE_PROFILES[name])
+    for key in ("small", "medium", "large-v3"):
+        if name.startswith(key):
+            return dict(WHISPER_CONFIDENCE_PROFILES[key])
+    return dict(WHISPER_CONFIDENCE_PROFILES[_WHISPER_CONFIDENCE_DEFAULT])
 
 
 def accepted_transcript(segments, no_speech_cut: float = 0.85, logprob_cut: float = -0.9,
