@@ -34,7 +34,7 @@ Models are not included. Core models and llama.cpp need roughly 6–8 GB; Hy-MT3
 ### 2. Adaptive Ramp up and custom Overlap
 
 - **Ramp up** (checkbox beside **Max chunk**, on by default): fresh dubs use shorter max-cut chunks adapted to **Max chunk** and **Silence gap** — ~30% start, ×1.5 steps, up to 3 short chunks, then Max chunk. Default 9 s / 2 s → **2.7 → 4.1 → 6.1 → 9.0 s**; 15 s → **4.0 → 6.0 → 9.0 → 15.0 s**. Pause-ended chunks are unaffected.
-- **Overlap (s)** (spinbox beside **Silence gap**): **0.1–0.85 s**, step 0.05, default **0.3 s**. Max-cut chunks carry the last Overlap amount into the next chunk so words split at the boundary can complete; repeated boundary words are stripped before translation/TTS. Pause-ended chunks are not overlapped.
+- **Overlap (s)** (checkbox + spinbox beside **Silence gap**): checked by default; **0.1–0.85 s**, step 0.05, default **0.3 s**; uncheck to disable overlap (spinner disabled). Max-cut chunks carry the last Overlap amount into the next chunk so words split at the boundary can complete; repeated boundary words are stripped before translation/TTS. Pause-ended chunks are not overlapped.
 
 ### 3. Auto-reset and Graceful reset
 
