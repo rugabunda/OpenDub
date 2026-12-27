@@ -927,6 +927,7 @@ DEFAULTS = {
     "keep_background": False,  # App mode: play the music/noise bed (voices removed) under the dub
     "keep_background_device": "cpu",   # background separator: "cpu" | "cuda" (needs ~8 GB free VRAM; falls back to CPU)
     "collapse_repeats": True,  # collapse repeated sentences/phrase loops in Whisper output (loop hallucination guard)
+    "warmup_whisper": True,    # preload + warm Whisper while TTS/translator servers start
     "ui_lang": "auto",         # app UI language: "auto" (OS UI language) | en + all 10 target languages + ar (scripts/ui_i18n.py)
     "auto_server": True,
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
@@ -2055,15 +2056,48 @@ def _preload_cuda_libs() -> int:
         return 0
 
 
+def load_whisper_model(model_name: str, log=None):
+    """Load faster-whisper WhisperModel (CUDA float16, CPU int8 fallback).
+    Returns (model, device_label, elapsed_seconds)."""
+    _preload_cuda_libs()
+    from faster_whisper import WhisperModel
+    t0 = time.time()
+    try:
+        wm = WhisperModel(model_name, device="cuda", compute_type="float16")
+        dev = "cuda/float16"
+    except Exception as e:
+        if log:
+            log(f"whisper CUDA failed ({e}); CPU fallback")
+        wm = WhisperModel(model_name, device="cpu", compute_type="int8",
+                          cpu_threads=max(1, os.cpu_count() or 4))
+        dev = "cpu/int8"
+    return wm, dev, time.time() - t0
+
+
+def warm_whisper_model(wm):
+    """Run one short dummy transcription so the first real chunk skips cold CUDA/ctranslate2 init."""
+    try:
+        wm.transcribe(np.zeros(8000, dtype=np.float32), task="translate", language=None,
+                      condition_on_previous_text=False)
+        return True
+    except Exception:
+        try:
+            wm.transcribe(np.zeros(8000, dtype=np.float32))
+            return True
+        except Exception:
+            return False
+
+
 class DubEngine:
     """capture loopback -> VAD chunks -> whisper translate -> /tts -> playback"""
 
-    def __init__(self, cfg, ref_b64, log, on_rms=None, ref_text=""):
+    def __init__(self, cfg, ref_b64, log, on_rms=None, ref_text="", preloaded_whisper=None):
         self.cfg = cfg
         self.ref_b64 = ref_b64
         self.ref_text = ref_text
         self.log = log
         self.on_rms = on_rms
+        self._preloaded_whisper = preloaded_whisper   # (wm, dev, elapsed, model_name)
         self.stop_ev = threading.Event()
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
@@ -2393,18 +2427,15 @@ class DubEngine:
     def _worker(self):
         cfg = self.cfg
         try:
-            _preload_cuda_libs()
-            from faster_whisper import WhisperModel
-            t0 = time.time()
-            try:
-                wm = WhisperModel(cfg["model"], device="cuda", compute_type="float16")
-                dev = "cuda/float16"
-            except Exception as e:
-                self.log(f"whisper CUDA failed ({e}); CPU fallback")
-                wm = WhisperModel(cfg["model"], device="cpu", compute_type="int8",
-                                  cpu_threads=max(1, os.cpu_count() or 4))
-                dev = "cpu/int8"
-            self.log(f"whisper {cfg['model']} loaded on {dev} in {time.time() - t0:.1f}s")
+            pre = self._preloaded_whisper
+            self._preloaded_whisper = None
+            if pre is not None and pre[0] is not None and pre[3] == cfg.get("model"):
+                wm, dev, elapsed = pre[0], pre[1], pre[2]
+                self.log(f"whisper {cfg['model']} preloaded + warmed on {dev} in {elapsed:.1f}s "
+                         "(while servers started)")
+            else:
+                wm, dev, elapsed = load_whisper_model(cfg["model"], log=self.log)
+                self.log(f"whisper {cfg['model']} loaded on {dev} in {elapsed:.1f}s")
         except Exception as e:
             hint = " (not enough RAM — close other apps or pick a smaller model)" if "alloc" in str(e).lower() else ""
             self.log(f"whisper load failed: {e}{hint}")
@@ -3755,6 +3786,10 @@ INFO_TIPS = {
                "Language you hear in the dub. Auto = your PC's language (English if not voiced). "
                "English uses Whisper translate directly; other targets use whisper transcribe → Hy-MT3 → "
                "Qwen3-TTS. Switches live."),
+    "warmup": ("Warm up Whisper",
+               "On: while the TTS and translator servers start, load Whisper and run a short dummy "
+               "transcription so model load and cold first-inference cost are hidden behind server "
+               "startup. Off: load Whisper only after the servers are ready. Applies on the next Start."),
     "collapse": ("Collapse repeated text (Whisper loop guard)",
                  "Collapses Whisper repetition loops (e.g. 'X. X. X.' → 'X.') before translation and TTS. "
                  "Keep on to avoid repeated dubbing on music or noise."),
@@ -4374,6 +4409,7 @@ class OpenDubApp(_TkStub):
         cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
         cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
         cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
+        cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
         cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
         cfg["update_target"] = str(cfg.get("update_target") or "").strip()
         cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
@@ -4420,6 +4456,7 @@ class OpenDubApp(_TkStub):
             "keep_background": bool(self.v_bg.get()),
             "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
             "collapse_repeats": bool(self.v_collapse.get()),
+            "warmup_whisper": bool(self.v_warmup.get()),
             "ui_lang": self.cfg.get("ui_lang", "auto"),
             "capture": self.v_cap.get(),
             "capture_mode": self.v_mode.get(),
@@ -4757,6 +4794,11 @@ class OpenDubApp(_TkStub):
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left")
         self._info_btn(colf, *INFO_TIPS["collapse"]).pack(side="left", padx=(2, 0))
+        self.v_warmup = tk.BooleanVar(value=bool(self.cfg.get("warmup_whisper", True)))
+        self.chk_warmup = ttk.Checkbutton(colf, text=_t("Warm up Whisper"), variable=self.v_warmup,
+                                          command=self._on_warmup_toggle)
+        self.chk_warmup.pack(side="left", padx=(16, 0))
+        self._info_btn(colf, *INFO_TIPS["warmup"]).pack(side="left", padx=(1, 0))
         eng_bottom = ttk.Frame(e)
         eng_bottom.pack(fill="x", pady=(2, 0))
         self.lbl_engine_info = ttk.Label(eng_bottom, text="", style="Hint.TLabel")
@@ -5836,6 +5878,13 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
 
+    def _on_warmup_toggle(self, *_):
+        """Whisper warm-up checkbox toggled: save; applies on the next Start."""
+        self.cfg["warmup_whisper"] = bool(self.v_warmup.get())
+        self._ui_log("whisper warm-up: on — preload alongside server startup (applies on next Start)"
+                     if self.cfg["warmup_whisper"] else "whisper warm-up: off (applies on next Start)")
+        self._save_cfg()
+
     def _on_collapse_change(self, *_):
         """Whisper repetition guard toggled: save and apply to a live engine."""
         self.cfg["collapse_repeats"] = bool(self.v_collapse.get())
@@ -6562,6 +6611,22 @@ class OpenDubApp(_TkStub):
             prev = getattr(self, "_stop_thread", None)
             if prev is not None and prev.is_alive():
                 prev.join(timeout=35.0)      # let a slow TTS call finish: avoids two whisper models in RAM at once
+            warm_state = None
+            if bool(cfg.get("warmup_whisper", True)):
+                warm_state = {"done": threading.Event(), "wm": None, "dev": "", "elapsed": 0.0,
+                              "t0": time.time(), "model": cfg.get("model") or "large-v3", "error": ""}
+
+                def _warm_whisper():
+                    try:
+                        wm, dev, elapsed = load_whisper_model(warm_state["model"], log=self._ui_log)
+                        warm_whisper_model(wm)
+                        warm_state["wm"], warm_state["dev"], warm_state["elapsed"] = wm, dev, elapsed
+                    except Exception as e:
+                        warm_state["error"] = str(e)
+                    finally:
+                        warm_state["done"].set()
+
+                threading.Thread(target=_warm_whisper, daemon=True, name="opendub-whisper-warmup").start()
             ok = tts_healthy()
             if not ok:
                 # pressing "Start dubbing" always brings the TTS server up (and the app owns it)
@@ -6590,10 +6655,18 @@ class OpenDubApp(_TkStub):
             elif resolve_default_ref() is not None:
                 ref_b64 = base64.b64encode(resolve_default_ref().read_bytes()).decode("ascii")
                 ref_text = DEFAULT_REF_TEXT
+            preloaded = None
+            if warm_state is not None:
+                warm_state["done"].wait()
+                if warm_state["wm"] is not None:
+                    preloaded = (warm_state["wm"], warm_state["dev"],
+                                 max(0.0, time.time() - warm_state["t0"]), warm_state["model"])
+                elif warm_state["error"]:
+                    self._ui_log(f"whisper warm-up failed ({_short_err(warm_state['error'])}); loading normally")
             eng = DubEngine(cfg, ref_b64,
                             log=lambda s: self.ui_q.put(("log", s)),
                             on_rms=lambda v: self.ui_q.put(("rms", v)),
-                            ref_text=ref_text)
+                            ref_text=ref_text, preloaded_whisper=preloaded)
             self.engine = eng
             eng.start()
             self.ui_q.put(("state", "listening — dubbing live"))

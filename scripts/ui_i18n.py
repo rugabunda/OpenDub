@@ -1700,3 +1700,24 @@ for _lang, (_btn, _title, _msg) in _RESET_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({
         "Reset to defaults": _btn, _RESET_TITLE: _title, _RESET_MSG: _msg,
     })
+
+# ---------- Warm up Whisper option + info card ----------
+_WARMUP_EN = (
+    "On: while the TTS and translator servers start, load Whisper and run a short dummy "
+    "transcription so model load and cold first-inference cost are hidden behind server "
+    "startup. Off: load Whisper only after the servers are ready. Applies on the next Start."
+)
+_WARMUP_T = {
+    "es": ("Precalentar Whisper", "Activado: mientras arrancan los servidores TTS y traductor, carga Whisper y ejecuta una breve transcripción de prueba para ocultar la carga del modelo y el coste de la primera inferencia tras el inicio de los servidores. Desactivado: carga Whisper solo cuando los servidores estén listos. Se aplica en el próximo Inicio."),
+    "fr": ("Préchauffer Whisper", "Activé : pendant le démarrage des serveurs TTS et traducteur, charge Whisper et exécute une courte transcription factice pour masquer le chargement du modèle et le coût de la première inférence derrière le démarrage des serveurs. Désactivé : charge Whisper uniquement une fois les serveurs prêts. S'applique au prochain démarrage."),
+    "de": ("Whisper vorwärmen", "An: Während TTS- und Übersetzerserver starten, wird Whisper geladen und eine kurze Testtranskription ausgeführt, sodass Modellladen und erste Inferenz hinter dem Serverstart verborgen sind. Aus: Whisper wird erst geladen, wenn die Server bereit sind. Gilt ab dem nächsten Start."),
+    "it": ("Preriscalda Whisper", "Attivo: mentre i server TTS e traduttore si avviano, carica Whisper ed esegue una breve trascrizione di prova per nascondere il caricamento del modello e il costo della prima inferenza dietro l'avvio dei server. Spento: carica Whisper solo quando i server sono pronti. Si applica al prossimo avvio."),
+    "pt": ("Aquecer Whisper", "Ligado: enquanto os servidores TTS e tradutor iniciam, carrega o Whisper e executa uma pequena transcrição de teste para esconder o carregamento do modelo e o custo da primeira inferência atrás da inicialização dos servidores. Desligado: carrega o Whisper só depois que os servidores estiverem prontos. Aplica-se na próxima inicialização."),
+    "ru": ("Прогрев Whisper", "Вкл.: пока запускаются серверы TTS и переводчика, загружает Whisper и выполняет короткую пробную транскрипцию, скрывая загрузку модели и стоимость первого вывода за запуском серверов. Выкл.: Whisper загружается только после готовности серверов. Применяется при следующем запуске."),
+    "ja": ("Whisper をウォームアップ", "オン：TTS と翻訳サーバーの起動中に Whisper を読み込み、短いダミー文字起こしを実行して、モデル読み込みと初回推論のコストをサーバー起動の裏に隠します。オフ：サーバー準備後にのみ Whisper を読み込みます。次回の開始から適用。"),
+    "ko": ("Whisper 미리 준비", "켜짐: TTS 및 번역 서버가 시작되는 동안 Whisper를 로드하고 짧은 더미 전사를 실행해 모델 로드와 첫 추론 비용을 서버 시작 뒤로 숨깁니다. 꺼짐: 서버가 준비된 후에만 Whisper를 로드합니다. 다음 시작부터 적용."),
+    "zh": ("预热 Whisper", "开启：在 TTS 和翻译服务器启动期间加载 Whisper 并执行一次简短试转写，把模型加载和首次推理开销隐藏在服务器启动时间内。关闭：仅在服务器就绪后加载 Whisper。下次开始生效。"),
+    "ar": ("تسخين Whisper", "تشغيل: أثناء بدء خادمي TTS والمترجم، يتم تحميل Whisper وتشغيل تفريغ تجريبي قصير لإخفاء تحميل الطراز وتكلفة أول استدلال خلف بدء الخوادم. إيقاف: يُحمّل Whisper فقط بعد جاهزية الخوادم. يُطبق عند البدء التالي."),
+}
+for _lang, (_lbl, _body) in _WARMUP_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({"Warm up Whisper": _lbl, _WARMUP_EN: _body})
