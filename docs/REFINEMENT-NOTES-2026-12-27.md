@@ -8,7 +8,8 @@ Each baseline is kept as a dated, named entry so a later one can be compared and
 |---|---|---|---|---|---|---|
 | **B0** | pre-2026-12-27 | Original baseline (kept for comparison) | No VAD filter; no confidence gate; empty first pass retries once with `no_speech_threshold=1.0`, accepts `>= 2` alnum chars; repetition collapse + last-3 duplicate guard | Captured 5 h Arabic→English clip set (below) | 0/8 flagged hallucination windows empty; 14/14 genuine kept on all tested variants | Pre-refinement commit `266737a` |
 | **C1** | 2026-12-27 | Rejected candidate (not a baseline) | Added duration-scaled retry minimum + hardcoded English outro-phrase keys | Early captured probes | Rejected as stream-specific/brittle; phrase lists removed in B1 | `f2fe0fd` (superseded by `57b596e`) |
-| **B1** | 2026-12-27 | **Current default baseline** | `vad_filter=True` normal+retry; per-model confidence gate (`WHISPER_CONFIDENCE_PROFILES`: `small` floor `-1.35`, `medium`/`large-v3` floor `-1.07`; reject if `avg_logprob <= floor` or (`no_speech_prob >= 0.85` and `avg_logprob <= -0.9`)); retry requires `>= max(3, min(16, round(1.2 × seconds)))` alnum chars + same gate; fuzzy duplicate within last 3 chunks | 22 fixed clips from capture `debug-20261227-0026` (14 genuine + 8 flagged windows; `H8` later found to contain real speech → 7 usable hallucination windows) | CUDA float16: small 6/8 empty, 14/14 genuine; medium 7/8, 14/14; large-v3 6/8, 14/14. small CPU int8: 6/8, 13/14. Details below | `scripts/text_guard.py`, `opendub.pyw` (`57b596e`→`0ca946c`→`e3639b4`→`d018f28`) |
+| **B1** | 2026-12-27 | Superseded baseline (kept for comparison) | Frozen per-model profiles: `small` floor `-1.35`, `medium`/`large-v3` floor `-1.07`; reject if `avg_logprob <= floor` or (`no_speech_prob >= 0.85` and `avg_logprob <= -0.9`); VAD + duration retry + fuzzy duplicate unchanged from original B1 definition | 22 fixed clips from capture `debug-20261227-0026` (14 genuine + 8 flagged windows; `H8` later found to contain real speech → 7 usable hallucination windows); later 140 exact clips | 22-clip: small 6/8 empty, 14/14 genuine; medium 7/8, 14/14; large-v3 6/8, 14/14; small CPU int8 6/8, 13/14. 140 exact clips CUDA: small 0/8 non-speech false dubs, 106/110 speech kept; medium 0/8, 102/110; large-v3 0/8, 106/110 | Frozen in `scripts/transcribe_policy.py` (`_B1_PROFILES`, commit `560c4b0`) |
+| **B2** | 2026-12-27 | **Current default baseline** | Same VAD normal+retry, duration-scaled retry rule, and fuzzy duplicate window as B1; explicit per-model confidence profiles: `small` (`no_speech_cut=0.90`, `logprob_cut=-0.9`, `logprob_floor=-1.52`), `medium` (`0.90`, `-1.0`, `-1.26`), `large-v3` (`0.90`, `-1.0`, `-1.25`); reject segment if `avg_logprob <= floor` or (`no_speech_prob >= no_speech_cut` and `avg_logprob <= logprob_cut`) | 140 exact clips from first 18,500 s of capture (dev 86 / holdout 54; manifest SHA-256 `2a0ba052...415122459`) + old 10 s H9 hard-case audit | Actual CUDA float16: small 0/8 non-speech false dubs, **109/110 speech non-empty**, mean F1 0.4497; medium 0/8, **110/110**, F1 0.6576; large-v3 0/8, **110/110**, F1 0.9969 (self-reference; use coverage); H9 old clip rejected by all three profiles | `scripts/text_guard.py` (`WHISPER_CONFIDENCE_PROFILES`) + `scripts/transcribe_policy.py` (`_B2_PROFILES`, active `B2`) |
 
 **Changing or choosing a baseline:** update the explicit per-model profile in `WHISPER_CONFIDENCE_PROFILES` (`scripts/text_guard.py`) and any transcription/guard flags in `opendub.pyw`, run the fixed clip benchmark plus an expanded/held-out set, add a new registry row (and keep older rows/results), and mark which one is current. A future baseline only supersedes B1 if it matches/improves genuine-speech retention while suppressing more hallucinations without overfitting one stream.
 
@@ -20,10 +21,10 @@ Each baseline is kept as a dated, named entry so a later one can be compared and
 ## B1 settings in detail
 - `vad_filter=True` on normal and retry transcription (Silero VAD via faster-whisper).
 - Segment confidence gate (`accepted_transcript`): reject when `avg_logprob <= logprob_floor` or (`no_speech_prob >= no_speech_cut` and `avg_logprob <= logprob_cut`).
-- Per-model profiles in `WHISPER_CONFIDENCE_PROFILES` (`scripts/text_guard.py`), tuned independently (do not assume one threshold fits all):
-  - `small`: `no_speech_cut=0.85`, `logprob_cut=-0.9`, `logprob_floor=-1.35`
-  - `medium`: `no_speech_cut=0.85`, `logprob_cut=-0.9`, `logprob_floor=-1.07`
-  - `large-v3`: `no_speech_cut=0.85`, `logprob_cut=-0.9`, `logprob_floor=-1.07`
+- **B2 current per-model profiles** in `WHISPER_CONFIDENCE_PROFILES` (`scripts/text_guard.py`), tuned independently (B1's snapshot is frozen in `transcribe_policy.py`):
+  - `small`: `no_speech_cut=0.90`, `logprob_cut=-0.9`, `logprob_floor=-1.52`
+  - `medium`: `no_speech_cut=0.90`, `logprob_cut=-1.0`, `logprob_floor=-1.26`
+  - `large-v3`: `no_speech_cut=0.90`, `logprob_cut=-1.0`, `logprob_floor=-1.25`
 - No-speech retry requires duration-scaled text evidence (`>= max(3, min(16, round(1.2 * seconds)))` alphanumeric chars) and the same VAD/confidence checks.
 - Generic fuzzy duplicate matching within the last 3 emitted chunks (`is_near_duplicate`, threshold 0.86).
 - Unit tests: 41 tests pass (`python -m unittest discover -s tests -v`).
@@ -44,10 +45,10 @@ B0 = original Whisper call + forced retry; B1 = VAD filter + confidence gate + r
 - Tested variants: 3 CUDA float16 model sizes on 22 clips each; 1 CPU int8 variant (`small` only, by design); no other quants or larger sweeps yet.
 
 ## Still to verify / next refinements
-- Live test after restarting OpenDub with B1 and the Record output button.
-- Larger/held-out clip set and a different stream/language before calling B1 a sweet spot or promoting B2.
-- CPU path stays `small` int8 only (medium/large CPU not planned); optionally tune small CPU `no_speech_cut` (e.g. 0.89) and re-verify `G07` plus hallucinations.
-- Expand labeled clips from the 5 h capture; run per-model threshold sweeps separately and record any new baseline as B2+ in the registry.
+- Live test after restarting OpenDub with B2 and the Record output button.
+- Larger/held-out clip set and a different stream/language before calling B2 a final sweet spot (H9/c0036 edges show confidence-threshold margins are small).
+- CPU path stays `small` int8 only (medium/large CPU not planned); re-check B2 small CPU thresholds separately (GPU/CPU logprobs differ).
+- Expand labeled clips from the 5 h capture and add harder VAD-positive non-speech/music clips; current 8 non-speech clips are all VAD-empty and in dev only. Record any new baseline as B3+ in the registry.
 
 ## Master refinement plan (2026-12-27)
 
@@ -124,3 +125,28 @@ B0 = original Whisper call + forced retry; B1 = VAD filter + confidence gate + r
   - Dev speech: B0 F1 0.6628, empty 0/64; B1 F1 0.6256, empty 5/64. Holdout speech: B0 F1 0.6454, empty 0/46; B1 F1 0.6156, empty 3/46.
   - Interpretation so far: B1 removes music/outro false dubs but drops ~7% of auto-labeled speech (likely VAD/confidence gate over-filtering); Phase 2 must inspect the 8 dropped speech clips and tune per-model VAD/retry/confidence settings against both non-speech false dubs and speech recall. References are large-v3 translations (token F1 is approximate, not human reference).
 - Tests: **57/57 pass**; temp GPU benchmark files are stored untracked under installed copy `recordings/refinement-bench-20261227/` (results JSONs `results_B0_medium.json`, `results_B1_medium.json`).
+
+## Phase 2 execution log (2026-12-27)
+
+- Added `cache` subcommand to `scripts/replay_pipeline.py`: caches raw first-pass + forced-retry segment payloads per clip (`refinement-bench/decodes/decodes_<model>_<device>_<compute>.json`); confidence threshold sweeps then run in pure Python.
+- Cached 140 clips for `small`, `medium`, `large-v3` CUDA `float16`; simulation matched actual B1 `medium` output on all 140 clips.
+- Inspected the 8 speech clips B1 `medium` dropped: all were quiet/retry cases where VAD found speech but first-pass gate/retry confidence got rejected (`c0008`, `c0014`, `c0027`, `c0064`, `c0075`, `c0089`, `c0110`, `c0115`). Six clearly contained real speech; `c0064`/`c0110` are short low-energy clips still in the auto-labeled speech set.
+- Key ablation finding: all 8 non-speech clips produced **empty segments under VAD filtering for every model**; VAD-only matched B2 exactly on the 140 clips. On this dataset the confidence gate is a safety net for future VAD-positive hallucinations, not the source of the current non-speech suppression. B1's confidence thresholds only hurt speech recall.
+- Hard-case audit (old 10 s H9 window around 02:42:45, VAD speech 8.8 s): all three models hallucinated under VAD — small `0.506 / -1.558` (“This is an example…”), medium `0.75 / -1.296` (thank-you loop), large-v3 `0.744 / -1.333` (“happy to be part of…”). B2 floors `-1.52 / -1.26 / -1.25` reject all three.
+- Actual 140-clip benchmark (`replay_pipeline run`, CUDA `float16`, split dev 86 / holdout 54):
+
+| Model | Policy | Non-speech false dubs | Speech non-empty | Mean F1 (0 for empty) | Mean recall | Avg s/clip |
+|---|---|---:|---:|---:|---:|---:|
+| small | B1 | 0/8 | 106/110 (96.4%) | 0.4423 | 0.4534 | 0.386 |
+| small | **B2** | **0/8** | **109/110 (99.1%)** | **0.4497** | **0.4606** | 0.395 |
+| medium | B0 | 8/8 (100%) | 110/110 | 0.6555 | 0.6604 | 0.353 |
+| medium | B1 | 0/8 | 102/110 (92.7%) | 0.6214 | 0.6285 | 0.405 |
+| medium | **B2** | **0/8** | **110/110 (100%)** | **0.6576** | **0.6627** | 0.280 |
+| large-v3 | B1 | 0/8 | 106/110 (96.4%) | 0.9605 | 0.9580 | 0.488 |
+| large-v3 | **B2** | **0/8** | **110/110 (100%)** | **0.9969*** | **0.9944** | 0.518 |
+
+`*` Large-v3 references in this dataset are its own `translate` outputs, so large-v3 F1 is self-reference-only; treat coverage/missed rate as the meaningful large-v3 comparison.
+- Holdout B2: all 46/46 speech clips kept on all three models; no holdout non-speech clips exist yet (limitation).
+- Residual: B2 `small` dropped `c0036` in the actual run (1/110) while the cache had accepted it — Whisper temperature-fallback made `c0036`'s `avg_logprob` jitter from -1.483 to -1.58/-1.596 around the -1.52 floor. H9 small is -1.558, so no clean linear threshold retains `c0036` and rejects H9; kept safer rejection of H9. `c0064`/`c0110` are auto-labeled speech but may be borderline/hallucination-prone; confirm with human listening if desired.
+- No speech-aware retry precheck (skip retry when VAD speech duration is zero) was added yet; it does not change text on this dataset (all non-speech VAD-empty in both passes) and is deferred to reduce latency on CPU/non-speech chunks in a later candidate.
+- Tests: **57/57 pass**; B2 active (`ACTIVE_BASELINE = "B2"`), B0/B1 frozen in `scripts/transcribe_policy.py`. Actual result JSONs saved untracked: `results_B1_{small,medium,large-v3}.json`, `results_B2_{small,medium,large-v3}.json`, `results_B0_medium.json`.

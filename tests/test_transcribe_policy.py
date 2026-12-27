@@ -26,11 +26,15 @@ def seg(text, ns=0.0, lp=0.0):
 
 
 class TranscribePolicyTests(unittest.TestCase):
-    def test_active_policy_is_b1(self):
-        self.assertEqual(get_whisper_policy().policy_id, "B1")
-        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1"})
+    def test_active_policy_is_b2(self):
+        self.assertEqual(get_whisper_policy().policy_id, "B2")
+        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2"})
         with self.assertRaises(KeyError):
             get_whisper_policy("nope")
+        self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B1"))["logprob_floor"], -1.07)
+        self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B2"))["logprob_floor"], -1.26)
+        self.assertEqual(BASELINE_POLICIES["B1"].confidence_profiles["small"]["logprob_floor"], -1.35)
+        self.assertEqual(BASELINE_POLICIES["B2"].confidence_profiles["small"]["logprob_floor"], -1.52)
 
     def test_b0_legacy_calls_and_retry(self):
         wm = FakeWhisper([([], None), ([seg("Hello world")], None)])

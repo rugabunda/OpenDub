@@ -66,18 +66,22 @@ class TextGuardTests(unittest.TestCase):
     def test_per_model_confidence_limits(self):
         from text_guard import WHISPER_CONFIDENCE_PROFILES
         self.assertEqual(set(WHISPER_CONFIDENCE_PROFILES), {"small", "medium", "large-v3"})
-        self.assertEqual(whisper_confidence_limits("small")["logprob_floor"], -1.35)
-        self.assertEqual(whisper_confidence_limits("large-v3")["logprob_floor"], -1.07)
-        self.assertEqual(whisper_confidence_limits("medium")["logprob_floor"], -1.07)
+        self.assertEqual(whisper_confidence_limits("small")["logprob_floor"], -1.52)
+        self.assertEqual(whisper_confidence_limits("large-v3")["logprob_floor"], -1.25)
+        self.assertEqual(whisper_confidence_limits("medium")["logprob_floor"], -1.26)
         self.assertEqual(whisper_confidence_limits("unknown-model"), whisper_confidence_limits("medium"))
         self.assertEqual(whisper_confidence_limits("small"),
-                         {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.35})
+                         {"no_speech_cut": 0.90, "logprob_cut": -0.9, "logprob_floor": -1.52})
         small_genuine = SimpleNamespace(text="small quiet genuine speech", no_speech_prob=0.42, avg_logprob=-1.246)
         self.assertEqual(accepted_transcript([small_genuine]), ("", 1))
         limits = whisper_confidence_limits("small")
         self.assertEqual(accepted_transcript([small_genuine], **limits), ("small quiet genuine speech", 0))
         small_halluc = SimpleNamespace(text="example situation", no_speech_prob=0.506, avg_logprob=-1.558)
         self.assertEqual(accepted_transcript([small_halluc], **limits), ("", 1))
+        medium_halluc = SimpleNamespace(text="thank you for your attention", no_speech_prob=0.75, avg_logprob=-1.296)
+        self.assertEqual(accepted_transcript([medium_halluc], **whisper_confidence_limits("medium")), ("", 1))
+        large_halluc = SimpleNamespace(text="happy to be part of this event", no_speech_prob=0.744, avg_logprob=-1.333)
+        self.assertEqual(accepted_transcript([large_halluc], **whisper_confidence_limits("large-v3")), ("", 1))
 
     def test_near_duplicate_outro_variants(self):
         a = "".join(ch for ch in "Thank you for watching this video. Don't forget to subscribe to my channel and share this video with your friends.".lower() if ch.isalnum())

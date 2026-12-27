@@ -47,6 +47,18 @@ class TranscribeResult:
     retry_segments: tuple[Any, ...] = ()
 
 
+# Frozen per-model profile snapshots for reproducibility (do not edit existing baselines).
+_B1_PROFILES = {
+    "small": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.35},
+    "medium": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.07},
+    "large-v3": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.07},
+}
+_B2_PROFILES = {
+    "small": {"no_speech_cut": 0.90, "logprob_cut": -0.9, "logprob_floor": -1.52},
+    "medium": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.26},
+    "large-v3": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.25},
+}
+
 # B0 = exact pre-refinement behavior (kept for comparisons; do not edit).
 BASELINE_POLICIES: dict[str, WhisperPolicy] = {
     "B0": WhisperPolicy(
@@ -57,17 +69,28 @@ BASELINE_POLICIES: dict[str, WhisperPolicy] = {
         retry_mode="legacy",
         emit_guard_logs=False,
     ),
-    # B1 = current default baseline (VAD + confidence profiles + duration-scaled retry).
+    # B1 = first VAD + per-model confidence baseline (superseded by B2; kept frozen).
     "B1": WhisperPolicy(
         policy_id="B1",
         vad_filter=True,
         retry_vad_filter=True,
         confidence_gate=True,
+        confidence_profiles=_B1_PROFILES,
+        retry_mode="duration_scaled",
+        emit_guard_logs=True,
+    ),
+    # B2 = current default baseline: looser per-model confidence thresholds keep quiet speech.
+    "B2": WhisperPolicy(
+        policy_id="B2",
+        vad_filter=True,
+        retry_vad_filter=True,
+        confidence_gate=True,
+        confidence_profiles=_B2_PROFILES,
         retry_mode="duration_scaled",
         emit_guard_logs=True,
     ),
 }
-ACTIVE_BASELINE = "B1"
+ACTIVE_BASELINE = "B2"
 
 
 def get_whisper_policy(policy_id: str | None = None) -> WhisperPolicy:
@@ -98,6 +121,12 @@ def resolve_confidence_limits(model_name: str, policy: WhisperPolicy) -> dict[st
 
 def _join_segments(segments) -> str:
     return " ".join(str(getattr(s, "text", "") or "").strip() for s in segments).strip()
+
+
+def policy_call_kwargs(policy: WhisperPolicy, *, task: str, language: str | None,
+                       retry: bool = False) -> dict[str, Any]:
+    """Public helper for caching raw decode calls exactly as the policy would make them."""
+    return _call_kwargs(policy, task=task, language=language, retry=retry)
 
 
 def _call_kwargs(policy: WhisperPolicy, *, task: str, language: str | None,

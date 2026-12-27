@@ -32,7 +32,9 @@ if str(SCRIPTS) not in sys.path:
 from chunker import _VadChunker, chunk_ramp_limits  # noqa: E402
 from replay_capture import load_segments  # noqa: E402
 from text_guard import collapse_repeats  # noqa: E402
-from transcribe_policy import WhisperPolicy, get_whisper_policy, transcribe_with_policy  # noqa: E402
+from transcribe_policy import (  # noqa: E402
+    WhisperPolicy, get_whisper_policy, policy_call_kwargs, transcribe_with_policy,
+)
 
 SAMPLE_RATE = 16000
 DEFAULT_CHUNKER = {
@@ -556,6 +558,73 @@ def label_manifest(manifest_path: Path, *, models: list[str], device: str = "cud
     return manifest["labeling"]
 
 
+def _segment_payload(s) -> dict:
+    return {
+        "text": str(getattr(s, "text", "") or ""),
+        "no_speech_prob": float(getattr(s, "no_speech_prob", 0.0) or 0.0),
+        "avg_logprob": float(getattr(s, "avg_logprob", 0.0) or 0.0),
+        "compression_ratio": float(getattr(s, "compression_ratio", 0.0) or 0.0),
+        "start": float(getattr(s, "start", 0.0) or 0.0),
+        "end": float(getattr(s, "end", 0.0) or 0.0),
+    }
+
+
+def cache_decodes(manifest_path: Path, *, models: list[str], device: str = "cuda",
+                  compute_type: str = "float16", out_dir: Path) -> dict:
+    """Cache raw first-pass + forced-retry segments per clip for threshold sweeps (B1 call config)."""
+    mp = Path(manifest_path).resolve()
+    base = mp.parent
+    manifest = json.loads(mp.read_text(encoding="utf-8"))
+    task = manifest.get("task", "translate")
+    language = manifest.get("language", "ar")
+    policy = get_whisper_policy("B1")
+    first_kw = policy_call_kwargs(policy, task=task, language=language, retry=False)
+    retry_kw = policy_call_kwargs(policy, task=task, language=language, retry=True)
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary = []
+    for model in models:
+        wm = _load_model(model, device, compute_type)
+        clips_out = {}
+        try:
+            for c in manifest.get("clips", []):
+                audio = read_wav16(base / c["wav"])
+                t0 = time.time()
+                it1, _info1 = wm.transcribe(audio, **first_kw)
+                first = [_segment_payload(s) for s in it1]
+                t1 = time.time() - t0
+                t0 = time.time()
+                it2, _info2 = wm.transcribe(audio, **retry_kw)
+                retry = [_segment_payload(s) for s in it2]
+                t2 = time.time() - t0
+                clips_out[c["id"]] = {
+                    "dur_s": len(audio) / float(SAMPLE_RATE),
+                    "first": first,
+                    "retry": retry,
+                    "first_s": round(t1, 4),
+                    "retry_s": round(t2, 4),
+                }
+        finally:
+            del wm
+        payload = {
+            "schema": 1,
+            "model": model,
+            "device": device,
+            "compute_type": compute_type,
+            "task": task,
+            "language": language,
+            "policy_call_config": "B1",
+            "first_kwargs": first_kw,
+            "retry_kwargs": retry_kw,
+            "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "clips": clips_out,
+        }
+        fp = out_dir / f"decodes_{model}_{device}_{compute_type}.json"
+        fp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        summary.append({"model": model, "path": str(fp), "clips": len(clips_out)})
+    return {"models": summary}
+
+
 def summarize_results(manifest: dict, results: list[dict]) -> dict:
     by_id = {c["id"]: c for c in manifest.get("clips", [])}
     counts = Counter()
@@ -732,6 +801,13 @@ def main(argv=None) -> int:
     r.add_argument("--trace-jsonl", default="")
     r.add_argument("--no-collapse", action="store_true")
 
+    c = sub.add_parser("cache", help="cache raw first/retry decode segments for threshold sweeps")
+    c.add_argument("--manifest", required=True)
+    c.add_argument("--models", default="small,medium,large-v3")
+    c.add_argument("--device", default="cuda")
+    c.add_argument("--compute-type", default="float16")
+    c.add_argument("--out-dir", required=True)
+
     args = ap.parse_args(argv)
     if args.cmd == "build":
         man = build_manifest(Path(args.capture_dir), Path(args.out_dir),
@@ -757,6 +833,12 @@ def main(argv=None) -> int:
                                trace_jsonl=Path(args.trace_jsonl) if args.trace_jsonl else None,
                                use_collapse=not args.no_collapse)
         print(json.dumps(payload["summary"], indent=2, ensure_ascii=False))
+        return 0
+    if args.cmd == "cache":
+        models = [m.strip() for m in args.models.split(",") if m.strip()]
+        info = cache_decodes(Path(args.manifest), models=models, device=args.device,
+                             compute_type=args.compute_type, out_dir=Path(args.out_dir))
+        print(json.dumps(info, indent=2, ensure_ascii=False))
         return 0
     return 2
 
