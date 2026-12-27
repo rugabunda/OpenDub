@@ -911,6 +911,7 @@ DEFAULTS = {
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
+    "chunk_overlap": 0.3,      # max-cut boundary overlap (s), 0.1-0.85
     "ramp_up": True,           # fresh-start max-cut ramp adapted to maxseg/silence
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
@@ -1912,7 +1913,15 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
-CHUNK_OVERLAP_S = 0.3   # prepend this much of a max-cut chunk to the next chunk to avoid clipped boundary words
+CHUNK_OVERLAP_S = 0.3   # default overlap: prepend this much of a max-cut chunk to the next chunk
+CHUNK_OVERLAP_MIN = 0.1
+CHUNK_OVERLAP_MAX = 0.85
+
+
+def chunk_overlap_seconds(cfg) -> float:
+    """Boundary overlap in seconds, clamped to 0.1-0.85 (default 0.3)."""
+    v = _as_float((cfg or {}).get("chunk_overlap"), CHUNK_OVERLAP_S)
+    return max(CHUNK_OVERLAP_MIN, min(CHUNK_OVERLAP_MAX, v))
 
 
 def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
@@ -2408,8 +2417,9 @@ class DubEngine:
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
-        overlap_n = int(round(CHUNK_OVERLAP_S * 16000))
-        pending_overlap = None      # last CHUNK_OVERLAP_S of a max-cut chunk, prepended to the next chunk
+        overlap_worker_s = chunk_overlap_seconds(cfg)
+        overlap_n = int(round(overlap_worker_s * 16000))
+        pending_overlap = None      # tail of a max-cut chunk (overlap_worker_s), prepended to the next chunk
         prev_chunk_text = ""        # transcript of the previous chunk, for boundary de-duplication
 
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
@@ -3727,6 +3737,11 @@ INFO_TIPS = {
                "Max chunk and Silence gap: about 30% of Max chunk, then ×1.5 steps (at most 3), "
                "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. Pause-ended chunks "
                "are unaffected. Applies on the next dub."),
+    "overlap": ("Overlap (s):",
+                "Audio carried from a max-cut chunk into the next chunk so words split at the "
+                "boundary can complete (0.1–0.85 s, default 0.3). Larger overlap helps clipped "
+                "words but adds more repeated boundary audio/text; pause-ended chunks are not "
+                "overlapped. Applies on the next dub."),
     "vad": ("VAD floor:",
             "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and "
             "background noise. The threshold also rises automatically with louder audio."),
@@ -4355,6 +4370,7 @@ class OpenDubApp(_TkStub):
         cfg["auto_update"] = bool(cfg.get("auto_update", False))
         cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
         cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
+        cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
         cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
         cfg["update_target"] = str(cfg.get("update_target") or "").strip()
         cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
@@ -4415,6 +4431,7 @@ class OpenDubApp(_TkStub):
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
+            "chunk_overlap": self._overlap_seconds(),
             "ramp_up": bool(self.v_ramp_up.get()),
             "volume": int(round(fnum(self.v_volume, 100.0))),
             "background_volume": int(round(max(0.0, min(100.0, fnum(self.v_bgvol, 100.0))))),
@@ -4710,6 +4727,14 @@ class OpenDubApp(_TkStub):
         self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
         ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(2, 0))
+        self._lbl_info(right, "Overlap (s):", *INFO_TIPS["overlap"]).grid(row=1, column=2, sticky="w", padx=(10, 0), pady=(4, 0))
+        self.v_overlap = tk.StringVar(value=f"{chunk_overlap_seconds(self.cfg):g}")
+        self.sp_overlap = ttk.Spinbox(right, from_=0.1, to=0.85, increment=0.05, textvariable=self.v_overlap,
+                                      width=4, command=self._on_overlap_change)
+        self.sp_overlap.grid(row=1, column=3, sticky="w", padx=(4, 0), pady=(2, 0))
+        self.sp_overlap.bind("<FocusOut>", self._on_overlap_change)
+        self.sp_overlap.bind("<Return>", self._on_overlap_change)
+        self._info_btn(right, *INFO_TIPS["overlap"]).grid(row=1, column=4, sticky="w", padx=(1, 0), pady=(2, 0))
         r2 = ttk.Frame(e)
         r2.pack(anchor="w", fill="x", pady=(3, 0))
         self._lbl_info(r2, "Target language:", *INFO_TIPS["target"]).pack(side="left")
@@ -5458,6 +5483,22 @@ class OpenDubApp(_TkStub):
                          if self.cfg["speaker_voices"] else
                          "voice mode: match voice to speaker gender" if self.cfg["gender_match"] else
                          "voice mode: fixed voice")
+        self._save_cfg()
+
+    def _overlap_seconds(self):
+        try:
+            v = float(str(self.v_overlap.get()).strip().replace(",", "."))
+        except Exception:
+            v = chunk_overlap_seconds(self.cfg)
+        return round(max(CHUNK_OVERLAP_MIN, min(CHUNK_OVERLAP_MAX, v)), 2)
+
+    def _on_overlap_change(self, *_):
+        secs = self._overlap_seconds()
+        self.v_overlap.set(f"{secs:g}")
+        if abs(secs - chunk_overlap_seconds(self.cfg)) < 1e-9:
+            return
+        self.cfg["chunk_overlap"] = secs
+        self._ui_log(f"boundary overlap: {secs:g} s (applies on next dub)")
         self._save_cfg()
 
     def _on_ramp_up_toggle(self, *_):

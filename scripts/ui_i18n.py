@@ -1658,3 +1658,24 @@ _RAMPUP_T = {
 }
 for _lang, (_lbl, _body) in _RAMPUP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Ramp up": _lbl, _RAMPUP_EN: _body})
+
+# ---------- Overlap (s) option + info card ----------
+_OVERLAP_EN = (
+    "Audio carried from a max-cut chunk into the next chunk so words split at the boundary "
+    "can complete (0.1–0.85 s, default 0.3). Larger overlap helps clipped words but adds more "
+    "repeated boundary audio/text; pause-ended chunks are not overlapped. Applies on the next dub."
+)
+_OVERLAP_T = {
+    "es": ("Solape (s):", "Audio que se arrastra de un fragmento cortado por máximo al siguiente para que se completen las palabras divididas en el límite (0.1–0.85 s, predeterminado 0.3). Más solape ayuda con palabras cortadas pero añade audio/texto repetido en el límite; los fragmentos terminados por pausa no se solapan. Se aplica en el próximo doblaje."),
+    "fr": ("Chevauchement (s) :", "Audio repris d'un segment coupé au maximum dans le segment suivant pour compléter les mots coupés à la limite (0,1–0,85 s, par défaut 0,3). Un chevauchement plus grand aide les mots coupés mais ajoute de l'audio/texte répété ; les segments terminés par une pause ne sont pas chevauchés. S'applique au prochain doublage."),
+    "de": ("Überlappung (s):", "Audio, das von einem maximal gekürzten Block in den nächsten übernommen wird, damit an der Grenze geteilte Wörter vollständig werden (0,1–0,85 s, Standard 0,3). Mehr Überlappung hilft bei abgeschnittenen Wörtern, fügt aber mehr wiederholtes Audio/Text an der Grenze hinzu; durch Pausen beendete Blöcke werden nicht überlappt. Gilt ab dem nächsten Dub."),
+    "it": ("Sovrapposizione (s):", "Audio trasportato da un blocco tagliato al massimo al successivo per completare le parole divise al confine (0,1–0,85 s, predefinito 0,3). Una sovrapposizione maggiore aiuta le parole tagliate ma aggiunge audio/testo ripetuto; i blocchi chiusi da pausa non vengono sovrapposti. Si applica al prossimo doppiaggio."),
+    "pt": ("Sobreposição (s):", "Áudio levado de um bloco cortado no máximo para o próximo para completar palavras divididas na fronteira (0,1–0,85 s, padrão 0,3). Mais sobreposição ajuda palavras cortadas mas adiciona áudio/texto repetido; blocos encerrados por pausa não têm sobreposição. Aplica-se na próxima dublagem."),
+    "ru": ("Перекрытие (с):", "Аудио, переносимое из фрагмента, обрезанного по максимуму, в следующий, чтобы слова на границе завершились (0,1–0,85 с, по умолчанию 0,3). Большее перекрытие помогает обрезанным словам, но добавляет повторяющееся аудио/текст; фрагменты, завершённые паузой, не перекрываются. Применяется со следующего дубляжа."),
+    "ja": ("オーバーラップ (秒):", "最大で区切られたチャンクから次のチャンクへ音声を引き継ぎ、境界で分断された単語を完成させます（0.1～0.85秒、既定0.3）。大きくすると欠けた単語に役立ちますが、境界の音声・テキストの重複が増えます。無音で終わるチャンクには適用されません。次回のダブから適用。"),
+    "ko": ("겹침 (초):", "최대로 잘린 청크의 오디오를 다음 청크에 이어 붙여 경계에서 나뉜 단어를 완성합니다(0.1–0.85초, 기본 0.3). 크게 하면 잘린 단어에 도움이 되지만 경계의 중복 오디오/텍스트가 늘어납니다. 무음으로 끝난 청크에는 적용되지 않습니다. 다음 더빙부터 적용."),
+    "zh": ("重叠 (秒)：", "将按最大长度切分的片段末尾音频带入下一片段，使边界处被切断的单词得以完整（0.1–0.85 秒，默认 0.3）。较大的重叠有助于补全被切断的单词，但会增加边界重复的音频/文本；由停顿结束的片段不重叠。下次配音生效。"),
+    "ar": ("التداخل (ث):", "صوت يُنقل من المقطع المقطوع عند الحد الأقصى إلى المقطع التالي لإكمال الكلمات المقسومة عند الحد (0.1–0.85 ث، الافتراضي 0.3). التداخل الأكبر يساعد الكلمات المقطوعة لكنه يضيف صوتًا/نصًا مكررًا عند الحد؛ المقاطع المنتهية بوقفة لا تتداخل. يُطبق في الدبلجة التالية."),
+}
+for _lang, (_lbl, _body) in _OVERLAP_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({"Overlap (s):": _lbl, _OVERLAP_EN: _body})
