@@ -3779,8 +3779,9 @@ INFO_WRAP = 320          # px wordwrap width for the click-only info cards
 # (title, body) for the little click-only (i) info cards; English strings are i18n keys (_t).
 INFO_TIPS = {
     "wmodel": ("Whisper model",
-               "Speech recognition model. large-v3 = best quality (~3 GB VRAM), medium = balanced, "
-               "small = fastest / CPU-friendly. Applied on next dub."),
+               "Speech recognition model. large-v3 = best quality (~3 GB VRAM); medium = balanced "
+               "and ~1.5× faster on GPU (~0.2 s saved per 9 s chunk); small = fastest / CPU-friendly. "
+               "Applied on next dub."),
     "srclang": ("Source language:",
                 "Language spoken in the audio. Auto lets Whisper detect any of its 100 languages "
                 "(the dropdown lists 35 common shortcuts); pick one explicitly to skip detection. "
