@@ -43,7 +43,7 @@ Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, an
 ## Documentation
 
 - User-facing behavior/commands belong in `README.md`; updater/release architecture and the release checklist belong in `docs/UPDATER.md`; next-release notes belong in `docs/RELEASE-NOTES-DRAFT.md` (reset it for each release; no H1 in the body).
-- Refinement work and tuning results belong in `docs/REFINEMENT-NOTES-*.md` (dated files): read the latest notes before refining Whisper/VAD/recording behavior, and record new benchmark results, thresholds, per-model validation, and residual issues there for future agents.
+- Refinement work and tuning results belong in `docs/REFINEMENT-NOTES-*.md` (dated files): read the latest notes before refining Whisper/VAD/recording behavior, maintain a baseline registry (ID, date, exact settings, dataset, results, status, commit ref), keep older baseline rows for comparison/switching, and record new benchmark results, per-model validation, and residual issues there for future agents.
 - When a release mistake happens, update the relevant doc **and** this file's checklist in the same fix so it cannot recur.
 
 ## Release notes style

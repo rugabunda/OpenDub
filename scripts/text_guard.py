@@ -12,9 +12,9 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
-# Each Whisper model gets its own profile, tuned independently from its benchmark results
-# (do not assume thresholds generalize between model sizes). Keys: no_speech_cut, logprob_cut,
-# logprob_floor (see accepted_transcript).
+# Baseline B1 (2026-12-27; see docs/REFINEMENT-NOTES-*.md): each Whisper model gets its own
+# profile, tuned independently from its benchmark results (do not assume thresholds generalize
+# between model sizes). Keys: no_speech_cut, logprob_cut, logprob_floor (see accepted_transcript).
 WHISPER_CONFIDENCE_PROFILES = {
     "small": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.35},
     "medium": {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": -1.07},
