@@ -12,34 +12,38 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
-# Common Whisper music/noise hallucinations (normalized, punctuation-insensitive).
-_HALLUCINATION_KEYS = (
-    "thankyouforwatching",
-    "thanksforwatching",
-    "pleasesubscribe",
-    "dontforgettosubscribe",
-    "likeandsubscribe",
-    "subscribeandshare",
-    "sharethisvideo",
-    "seeyouinthenextvideo",
-    "seeyounexttime",
-    "subtitlesby",
-    "amaraorg",
-)
+def accepted_transcript(segments, no_speech_cut: float = 0.65,
+                        logprob_cut: float = -0.9) -> tuple[str, int]:
+    """Join Whisper segments, dropping low-confidence/non-speech ones.
 
-
-def is_boilerplate_hallucination(text: str) -> bool:
-    """True for common English YouTube/outro hallucination phrases."""
-    norm = _alnum_key(text or "")
-    return bool(norm) and any(key in norm for key in _HALLUCINATION_KEYS)
+    A segment is rejected when Whisper itself says it is probably non-speech AND its average
+    log-probability is low (`no_speech_prob >= no_speech_cut` and `avg_logprob <= logprob_cut`).
+    This is language- and stream-independent (no phrase lists) and catches music/noise
+    hallucinations while keeping genuine quiet speech whose log-probability is reasonable.
+    Returns (text, dropped_segment_count).
+    """
+    kept, dropped = [], 0
+    for seg in segments or ():
+        text = str(getattr(seg, "text", "") or "").strip()
+        if not text:
+            continue
+        try:
+            ns = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
+        except Exception:
+            ns = 0.0
+        try:
+            lp = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+        except Exception:
+            lp = 0.0
+        if ns >= no_speech_cut and lp <= logprob_cut:
+            dropped += 1
+            continue
+        kept.append(text)
+    return " ".join(kept).strip(), dropped
 
 
 def retry_transcript_ok(text: str, dur_s: float) -> tuple[bool, str]:
-    """Validate a no-speech-gate retry transcript against duration-scaled evidence.
-
-    Returns (ok, reason). Rejects empty/tiny text and boilerplate outro hallucinations so a
-    forced retry does not dub 'Thank you for watching' on quiet/music chunks.
-    """
+    """Duration-scaled minimum evidence for a no-speech-gate retry transcript."""
     t = (text or "").strip()
     if not t:
         return False, "empty"
@@ -47,8 +51,6 @@ def retry_transcript_ok(text: str, dur_s: float) -> tuple[bool, str]:
     need = max(3, min(16, int(round(float(dur_s or 0.0) * 1.2))))
     if alnum < need:
         return False, "too_short"
-    if is_boilerplate_hallucination(t):
-        return False, "boilerplate_outro"
     return True, ""
 
 

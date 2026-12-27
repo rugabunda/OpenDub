@@ -271,6 +271,8 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 | **Warm up Whisper** | On | While the TTS (and translator) servers start, loads Whisper and runs a short dummy transcription in parallel, hiding model load and cold first-inference cost behind server startup. Off loads Whisper only after the servers are ready. Applies on the next Start. |
 | **Reset to defaults** | — | Bottom-right button in the Engine panel, with a Yes/No confirmation: resets all settings to the installation defaults (`DEFAULTS`) while keeping update wiring (`update_repo`/`update_target`/`update_manifest_url`) and window geometry. Models and custom reference files are not deleted; the running dub keeps its current engine settings until stopped/started. |
 
+Whisper transcription uses VAD filtering (`vad_filter=True`) and drops segments with high no-speech probability plus low average log-probability; no-speech-gate retries require duration-scaled text evidence. This reduces music/noise hallucinations without phrase lists.
+
 ### Output recording
 
 - **Record output** (checkbox beside **Start/Stop**, below the status line): records the dubbed playback voice (mono 48 kHz 16-bit WAV, after **Vol**) to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav`. The recording timeline is continuous realtime (silence gaps included).

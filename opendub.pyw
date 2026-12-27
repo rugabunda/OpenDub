@@ -144,6 +144,7 @@ from config_store import (  # noqa: E402
 )
 from text_guard import (  # noqa: E402
     collapse_repeats, strip_overlap_prefix, retry_transcript_ok, is_near_duplicate,
+    accepted_transcript,
 )
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -2262,8 +2263,10 @@ class DubEngine:
                 use_language = lang_arg
             try:
                 segs, _info = wm.transcribe(audio, task=whisper_task, language=use_language,
-                                            condition_on_previous_text=False)
-                text = " ".join(s.text.strip() for s in segs).strip()
+                                            condition_on_previous_text=False, vad_filter=True)
+                text, dropped = accepted_transcript(segs)
+                if dropped:
+                    self.log(f"whisper low-confidence segment(s) dropped ({dropped})")
                 if lang == "auto" and _info is not None:
                     det = getattr(_info, "language", None)
                     try:
@@ -2281,20 +2284,25 @@ class DubEngine:
                             self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
                 if not text:
                     # faster-whisper pads every chunk to Whisper's 30 s window and skips the whole window
-                    # when no_speech_prob > 0.6 AND avg_logprob < -1.0 — short/dialect chunks with a quiet
-                    # start or a music bed trip that gate and lose real speech. Retry once, greedily, with
-                    # the gate open; only a non-empty transcript is accepted.
+                    # when no_speech_prob > 0.6 AND avg_logprob < -1.0. Retry once with VAD trimming and
+                    # the gate open; accept only duration-scaled text with confident segments.
                     segs2, _info2 = wm.transcribe(audio, task=whisper_task, language=lang_arg,
                                                   condition_on_previous_text=False,
+                                                  vad_filter=True,
                                                   no_speech_threshold=1.0, temperature=0.0)
-                    text = " ".join(s.text.strip() for s in segs2).strip()
+                    segs2_list = list(segs2)
+                    raw2 = " ".join(s.text.strip() for s in segs2_list).strip()
+                    text, dropped2 = accepted_transcript(segs2_list)
+                    if dropped2:
+                        self.log(f"whisper retry low-confidence segment(s) dropped ({dropped2})")
                     ok_retry, why_retry = retry_transcript_ok(text, dur)
                     if ok_retry:
                         self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — recovered on retry")
                     else:
-                        if text:
+                        if raw2:
+                            reason = why_retry if text else ("low_confidence" if dropped2 else why_retry)
                             self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — retry rejected "
-                                     f"({why_retry}) | {text[:80]}")
+                                     f"({reason}) | {raw2[:80]}")
                         text = ""            # stray symbols / quiet music: not speech
             except Exception as e:
                 prev_chunk_text = ""

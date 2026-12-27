@@ -1,10 +1,11 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from text_guard import (  # noqa: E402
-    collapse_repeats, is_boilerplate_hallucination, is_near_duplicate, retry_transcript_ok,
+    accepted_transcript, collapse_repeats, is_near_duplicate, retry_transcript_ok,
     strip_overlap_prefix,
 )
 
@@ -38,16 +39,25 @@ class TextGuardTests(unittest.TestCase):
         self.assertEqual(strip_overlap_prefix("", "hello"), ("hello", ""))
         self.assertEqual(collapse_repeats(""), ("", 0))
 
-    def test_retry_rejects_boilerplate_and_tiny_text(self):
-        self.assertTrue(is_boilerplate_hallucination("Thank you for watching the video, please subscribe!"))
-        ok, why = retry_transcript_ok("Thank you for watching the video. Don't forget to subscribe to my channel.", 9.3)
-        self.assertFalse(ok)
-        self.assertEqual(why, "boilerplate_outro")
+    def test_retry_duration_guard(self):
         ok, why = retry_transcript_ok("Yes", 9.3)
         self.assertFalse(ok)
         self.assertEqual(why, "too_short")
         ok, why = retry_transcript_ok("or hiding that he used force, even if it was not clear, he had transferred the messages", 9.3)
         self.assertTrue(ok, why)
+        self.assertFalse(retry_transcript_ok("", 9.3)[0])
+
+    def test_confidence_filter_drops_non_speech_segments(self):
+        hallucination = SimpleNamespace(text="Thank you for watching", no_speech_prob=0.9, avg_logprob=-0.97)
+        self.assertEqual(accepted_transcript([hallucination]), ("", 1))
+        genuine = SimpleNamespace(text="Saudi Arabia under pressure", no_speech_prob=0.56, avg_logprob=-0.90)
+        self.assertEqual(accepted_transcript([genuine]), ("Saudi Arabia under pressure", 0))
+        borderline_real = SimpleNamespace(text="quiet but real speech", no_speech_prob=0.62, avg_logprob=-1.0)
+        self.assertEqual(accepted_transcript([borderline_real]), ("quiet but real speech", 0))
+        mixed = [genuine, hallucination]
+        self.assertEqual(accepted_transcript(mixed), ("Saudi Arabia under pressure", 1))
+        self.assertEqual(accepted_transcript([SimpleNamespace(text="no metrics")]),
+                         ("no metrics", 0))
 
     def test_near_duplicate_outro_variants(self):
         a = "".join(ch for ch in "Thank you for watching this video. Don't forget to subscribe to my channel and share this video with your friends.".lower() if ch.isalnum())
