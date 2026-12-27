@@ -28,6 +28,42 @@ def effective_overlap_seconds(cfg) -> float:
     return chunk_overlap_seconds(cfg)
 
 
+class OverlapState:
+    """Atomic boundary-overlap pair: tail audio + transcript of the chunk that produced it.
+
+    `take()` consumes and clears; `commit(audio, text)` stores the tail only for accepted speech.
+    Skipped/rejected chunks therefore never leak unanchored tail audio into the next chunk.
+    """
+
+    def __init__(self, max_samples):
+        self.max_samples = max(0, int(max_samples))
+        self._tail = None
+        self._text = ""
+
+    @property
+    def active(self):
+        return self._tail is not None and bool(self._text)
+
+    def clear(self):
+        self._tail = None
+        self._text = ""
+
+    def take(self):
+        tail, text = self._tail, self._text
+        self.clear()
+        if tail is None or not text or self.max_samples <= 0:
+            return None, ""
+        return tail, text
+
+    def commit(self, audio, text):
+        t = (text or "").strip()
+        if self.max_samples <= 0 or not t or audio is None or len(audio) == 0:
+            self.clear()
+            return
+        self._tail = np.array(audio[-self.max_samples:], dtype=np.float32, copy=True)
+        self._text = t
+
+
 def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
     """Fresh-start max-cut limits adapted to Max chunk + Silence gap (then the configured max).
     Starts near 30% of Max chunk (respecting silence + merge thresholds), grows x1.5 per short

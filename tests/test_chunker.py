@@ -7,7 +7,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from chunker import (  # noqa: E402
-    _VadChunker, chunk_overlap_seconds, chunk_ramp_limits, effective_overlap_seconds,
+    OverlapState, _VadChunker, chunk_overlap_seconds, chunk_ramp_limits,
+    effective_overlap_seconds,
 )
 
 SPEECH = np.full(320, 0.2, dtype=np.float32)
@@ -100,6 +101,38 @@ class ChunkerTests(unittest.TestCase):
         self.assertFalse(ch.ramp_restart_pending)
         got = feed_until_emit(ch, emitted)
         self.assertAlmostEqual(got[0], 2.7, delta=0.06)
+
+
+class OverlapStateTests(unittest.TestCase):
+    def test_commit_take_pairs_audio_with_text_and_clears(self):
+        st = OverlapState(4)
+        self.assertEqual(st.take(), (None, ""))
+        a = np.arange(10, dtype=np.float32)
+        st.commit(a, " hello boundary ")
+        self.assertTrue(st.active)
+        tail, text = st.take()
+        self.assertEqual(text, "hello boundary")
+        np.testing.assert_array_equal(tail, a[-4:])
+        self.assertFalse(st.active)
+        self.assertEqual(st.take(), (None, ""))
+        # committed tail is a snapshot; mutating source array must not alter saved copy
+        st.commit(a, "again")
+        a[:] = -1
+        tail2, text2 = st.take()
+        np.testing.assert_array_equal(tail2, np.array([6, 7, 8, 9], dtype=np.float32))
+        self.assertEqual(text2, "again")
+
+    def test_skip_clear_and_empty_commit_never_carry_tail(self):
+        st = OverlapState(3)
+        st.commit(np.ones(5, dtype=np.float32), "")
+        self.assertFalse(st.active)
+        self.assertEqual(st.take(), (None, ""))
+        st.commit(np.ones(5, dtype=np.float32), "ok")
+        st.clear()
+        self.assertEqual(st.take(), (None, ""))
+        st2 = OverlapState(0)
+        st2.commit(np.ones(5, dtype=np.float32), "ok")
+        self.assertEqual(st2.take(), (None, ""))
 
 
 if __name__ == "__main__":

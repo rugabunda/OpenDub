@@ -138,14 +138,13 @@ from ui_i18n import (  # noqa: E402
 from chunker import (  # noqa: E402
     CHUNK_OVERLAP_S, CHUNK_OVERLAP_MIN, CHUNK_OVERLAP_MAX,
     chunk_overlap_seconds, effective_overlap_seconds, chunk_ramp_limits, _VadChunker,
+    OverlapState,
 )
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config,
 )
-from text_guard import (  # noqa: E402
-    collapse_repeats, strip_overlap_prefix, retry_transcript_ok, is_near_duplicate,
-    accepted_transcript, whisper_confidence_limits,
-)
+from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
+from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
     split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
@@ -2027,18 +2026,37 @@ class DubEngine:
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
         switch_candidate = None     # unlocked Auto: first confident chunk proposing a language switch
-        recent = []         # last emitted normalized texts -> duplicate/loop guard
+        recent = []         # last emitted normalized texts (appended on TTS success); cleared on gaps
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
-        conf_limits = whisper_confidence_limits(cfg.get("model"))
+        whisper_policy = get_whisper_policy()
         overlap_worker_s = effective_overlap_seconds(cfg)
         overlap_n = int(round(overlap_worker_s * 16000))
-        pending_overlap = None      # tail of a max-cut chunk (overlap_worker_s), prepended to the next chunk
-        prev_chunk_text = ""        # transcript of the previous chunk, for boundary de-duplication
+        overlap_state = OverlapState(overlap_n)   # tail audio paired with source text for boundary dedupe
+
+        def _update_language_from_info(info, dur_chunk, lock_now_chunk):
+            nonlocal lang_arg
+            if lang != "auto" or info is None:
+                return lang_arg
+            det = getattr(info, "language", None)
+            try:
+                prob = float(getattr(info, "language_probability", 0.0) or 0.0)
+            except Exception:
+                prob = 0.0
+            if lang_arg is None:
+                if det and prob >= 0.80 and dur_chunk >= 1.5:
+                    lang_arg = det
+                    if lock_now_chunk:
+                        self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
+                    else:
+                        self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, unlocked — follows audio)")
+                elif det:
+                    self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
+            return lang_arg
 
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
@@ -2185,8 +2203,8 @@ class DubEngine:
                 break
             if item is _GAP:
                 pending = None           # stale chunks were dropped: never splice non-contiguous audio
-                pending_overlap = None
-                prev_chunk_text = ""
+                overlap_state.clear()    # no overlap audio/text across a gap
+                recent.clear()           # duplicates from before a gap must not suppress new speech
                 continue
             seg_is_max_cut = False
             if isinstance(item, tuple) and len(item) == 2:
@@ -2210,15 +2228,10 @@ class DubEngine:
             audio = pending
             pending = None
             overlap_s = 0.0
-            overlap_prev_text = ""
-            if pending_overlap is not None and len(pending_overlap):
-                overlap_prev_text = prev_chunk_text
-                audio = np.concatenate([pending_overlap, audio])
-                overlap_s = len(pending_overlap) / 16000.0
-                pending_overlap = None
-            # Only a max-length (9 s) cut seeds overlap for the next chunk; pause-ended chunks don't.
-            if seg_is_max_cut and overlap_n > 0:
-                pending_overlap = (audio[-overlap_n:].copy() if len(audio) >= overlap_n else audio.copy())
+            overlap_tail, overlap_prev_text = overlap_state.take()
+            if overlap_tail is not None and len(overlap_tail):
+                audio = np.concatenate([overlap_tail, audio])
+                overlap_s = len(overlap_tail) / 16000.0
             dur = len(audio) / 16000.0
             t1 = time.time()
             with self._target_lock:                 # target may be switched live -> read per chunk
@@ -2262,56 +2275,21 @@ class DubEngine:
                     else:
                         switch_candidate = None
                 use_language = lang_arg
+            offer_info = None
+            if lang == "auto":
+                def offer_info(_info, _dur=dur, _lock=lock_now):
+                    return _update_language_from_info(_info, _dur, _lock)
             try:
-                segs, _info = wm.transcribe(audio, task=whisper_task, language=use_language,
-                                            condition_on_previous_text=False, vad_filter=True)
-                text, dropped = accepted_transcript(segs, **conf_limits)
-                if dropped:
-                    self.log(f"whisper low-confidence segment(s) dropped ({dropped})")
-                if lang == "auto" and _info is not None:
-                    det = getattr(_info, "language", None)
-                    try:
-                        prob = float(getattr(_info, "language_probability", 0.0) or 0.0)
-                    except Exception:
-                        prob = 0.0
-                    if lang_arg is None:
-                        if det and prob >= 0.80 and dur >= 1.5:
-                            lang_arg = det
-                            if lock_now:
-                                self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
-                            else:
-                                self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, unlocked — follows audio)")
-                        elif det:
-                            self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
-                if not text:
-                    # faster-whisper pads every chunk to Whisper's 30 s window and skips the whole window
-                    # when no_speech_prob > 0.6 AND avg_logprob < -1.0. Retry once with VAD trimming and
-                    # the gate open; accept only duration-scaled text with confident segments.
-                    segs2, _info2 = wm.transcribe(audio, task=whisper_task, language=lang_arg,
-                                                  condition_on_previous_text=False,
-                                                  vad_filter=True,
-                                                  no_speech_threshold=1.0, temperature=0.0)
-                    segs2_list = list(segs2)
-                    raw2 = " ".join(s.text.strip() for s in segs2_list).strip()
-                    text, dropped2 = accepted_transcript(segs2_list, **conf_limits)
-                    if dropped2:
-                        self.log(f"whisper retry low-confidence segment(s) dropped ({dropped2})")
-                    ok_retry, why_retry = retry_transcript_ok(text, dur)
-                    if ok_retry:
-                        self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — recovered on retry")
-                    else:
-                        if raw2:
-                            reason = why_retry if text else ("low_confidence" if dropped2 else why_retry)
-                            self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — retry rejected "
-                                     f"({reason}) | {raw2[:80]}")
-                        text = ""            # stray symbols / quiet music: not speech
+                tr = transcribe_with_policy(
+                    wm, audio, task=whisper_task, language=use_language,
+                    model_name=cfg.get("model"), policy=whisper_policy,
+                    log=self.log, on_first_info=offer_info)
+                text = tr.text
             except Exception as e:
-                prev_chunk_text = ""
                 self.log(f"whisper error: {e}")
                 continue
             t2 = time.time()
             if not text:
-                prev_chunk_text = ""
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
             if self.cfg.get("collapse_repeats", True):
@@ -2323,10 +2301,8 @@ class DubEngine:
                 if removed:
                     self.log(f"overlap: removed repeated boundary text | {removed[:80]}")
                 if not text:
-                    prev_chunk_text = ""
                     self.log(f"in {dur:.1f}s → overlap-only speech (skipped)")
                     continue
-            prev_chunk_text = text
             # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.
@@ -2334,6 +2310,10 @@ class DubEngine:
             if norm and any(is_near_duplicate(norm, p) for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
+            # Only max-cut chunks that survived guards seed overlap; the tail is paired with the
+            # accepted source text so the next chunk can strip repeated boundary words safely.
+            if seg_is_max_cut and overlap_n > 0:
+                overlap_state.commit(audio, text)
             spoken = text
             mt_t = 0.0
             if whisper_task == "transcribe":

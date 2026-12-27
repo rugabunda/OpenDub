@@ -48,3 +48,61 @@ B0 = original Whisper call + forced retry; B1 = VAD filter + confidence gate + r
 - Larger/held-out clip set and a different stream/language before calling B1 a sweet spot or promoting B2.
 - CPU path stays `small` int8 only (medium/large CPU not planned); optionally tune small CPU `no_speech_cut` (e.g. 0.89) and re-verify `G07` plus hallucinations.
 - Expand labeled clips from the 5 h capture; run per-model threshold sweeps separately and record any new baseline as B2+ in the registry.
+
+## Master refinement plan (2026-12-27)
+
+### Review findings driving the plan
+- **Retry runs even when VAD finds no speech.** Any empty first result triggers a forced retry with `no_speech_threshold=1.0`, including VAD-empty chunks; logs call both cases "no-speech gate hit". This forces hallucinations on non-speech and relies on post-filters to catch them.
+- **Overlap audio and transcript can desync.** Tail audio is seeded before a chunk is accepted; on skip/error paths the transcript anchor is cleared while tail audio can still be prepended to the next chunk. `prev_chunk_text` is also set before MT/TTS success.
+- **`recent` duplicate state is incomplete across gaps.** `_GAP` clears overlap state but not `recent`; chunk skips/errors interact with update-after-TTS bookkeeping.
+- **Segment scores may be window-level.** Probes showed repeated identical `no_speech_prob`/`avg_logprob` across segments in one decode; per-segment drop semantics must be verified, not assumed.
+- **Current benchmark is approximate and narrow.** Clip cuts came from log clocks (H8 was mislabeled); “genuine kept” scored non-empty rather than correct text; the harness bypassed real chunker/overlap/ramp/dedupe; 22 clips from one 5 h Arabic→English stream are good for sanity checks, not sweet-spot proof.
+- **Variables changed together.** VAD + confidence gate + retry minimum + fuzzy dedupe were adopted in one step; attribution needs ablations.
+
+### Guiding rules
+- Root-cause fixes, no phrase/keyword lists.
+- Independent profiles per model (`small`, `medium`, `large-v3`); CPU path stays `small` `int8` only. Add CPU/quant sub-profiles only if results justify them.
+- Tune on a dev split; confirm once on untouched time-block holdout; never promote on test-set luck.
+- Every baseline = versioned policy + dataset manifest hash + commit + full metrics; never overwrite old rows.
+- No release/tag/asset work; normal `dev` → `main` commits and installed sync only.
+
+### Phase 0 — Single-source policy + state-bug fixes (done 2026-12-27)
+- Added `scripts/transcribe_policy.py`: immutable `WhisperPolicy` baselines `B0` (legacy calls/retry, no VAD/confidence gate) and `B1` (VAD + per-model confidence + duration-scaled retry), one `transcribe_with_policy()` returning structured `TranscribeResult` (raw/filtered text, segments, retry status, drops, info, language callback), plus explicit per-policy `confidence_profiles` override support for future baselines.
+- `opendub.pyw` worker now calls `transcribe_with_policy()`; auto-language update timing is preserved via `on_first_info`; removed duplicate embedded transcription/retry code (`accepted_transcript`, retry logging, etc.).
+- Added atomic `OverlapState` in `scripts/chunker.py`: `(tail_audio, tail_source_text)` pair; only max-cut chunks that survive text guards commit overlap; skipped/no-speech/error chunks cannot leak unanchored tail audio; `_GAP` clears both overlap state and `recent`. Duplicate history remains explicitly tied to TTS-success emission (last emitted source chunks) and now resets on gaps.
+- Validation: 50/50 unit tests pass (`tests/test_transcribe_policy.py` covers B0/B1 call parity, per-model confidence, retry rejections, callback; `tests/test_chunker.py` adds `OverlapState` pairing/clear tests). B1 transcription thresholds unchanged; worker wiring changes require restart/live verification later.
+- Exit gate met for offline/unit scope; live worker/GUI smoke pending with Phase 4 live test.
+
+### Phase 1 — Exact-pipeline replay harness + trustworthy dataset
+- Add universal `scripts/replay_pipeline.py` CLI (`--capture-dir`, `--manifest`, `--policy`, `--model`, `--device`, `--compute-type`, `--out`, `--trace-jsonl`), no workstation paths.
+- Feed captured audio through the real chunker/overlap/ramp and transcription policy + guards; TTS stubbed for fast text-only runs. Extract exact chunk audio so labels cannot be misaligned.
+- Build stratified set from the 5 h capture (~150–200 exact chunks): non-speech/music, clean speech, quiet/dialect/fast speech, noisy speech, overlap boundaries, genuine repeated phrases, and event-flagged windows.
+- Split by contiguous time blocks (≈60% dev, ≈40% untouched holdout); never split overlapping/adjacent chunks across sets.
+- Conservative automatic labels: non-speech from low VAD speech presence; clear speech from high VAD presence + cross-model transcript agreement; disputed clips quarantined in an audit pool (optional local HTML/audio review page, never guess labels).
+- Metrics: non-speech false-dub rate, speech token recall/F1 + WER/CER + missed-chunk rate against reference, hallucinated insertion rate, genuine-repeat false-skip rate, end-to-end duplication/repetition, latency; paired per-clip differences + bootstrap CIs.
+- Store audio/labels/decodes under untracked `recordings/refinement-bench/`; commit only universal harness/tests and aggregate metrics/hashes.
+
+### Phase 2 — Speech-aware VAD/retry + cached per-model sweeps
+- Separate why first pass was empty: VAD found no speech (do not force gate open) vs VAD found speech but Whisper skipped it (retry with VAD + relaxed gate). Scale retry evidence by VAD speech duration, not wall duration; test `min_speech_s` and retry thresholds.
+- Cache raw decode segments per `(model variant, decode config)`; confidence/retry threshold sweeps then run in pure Python in milliseconds without GPU re-transcription.
+- Variants: CUDA `float16` small/medium/large-v3 independently; CPU `int8` small independently. Coarse-to-fine/successive-halving grids for VAD params (`threshold`, `min_silence_duration_ms`, `min_speech_duration_ms`, `speech_pad_ms` — verify installed `VadOptions` names first), confidence cuts, and retry evidence scaling.
+- Per-model sweet-spot selection: satisfy strict speech-retention budget on dev; minimize non-speech false dubs + insertion/hallucination + duplicate errors; choose center of a stable plateau within noise, not an isolated maximum.
+- Evaluate once on holdout; promote per-model B2 only if hallucination metrics improve while speech retention meets budget; otherwise keep B1 and record rejected candidate.
+
+### Phase 3 — Overlap, duplicate, repetition refinements (ablated one at a time)
+- Verify Phase 0 overlap pairing fix; consider tolerant token-edit overlap alignment for 1-word ASR variation while protecting genuine new words.
+- Compare `is_near_duplicate` variants (stricter threshold, token edit similarity, time-bounded history, overlap-aware rules) on both hallucinated repeats and genuine repeated-speech clips.
+- Test `collapse_repeats` against real loop cases, emphasis controls, and non-English scripts; include only components that earn their place in ablation; record combined winner as B3 only if justified.
+
+### Phase 4 — Realtime-paced, language/task, and live verification
+- Realtime-paced replay with real `DubEngine` worker, captured audio on wall clock, fake TTS with realistic measured latency; verify backlog, stale drops, `_GAP`, overlap reset, CPU VAD throughput.
+- Check non-English target path (`task="transcribe"` + MT), `lang="auto"` locked/unlocked, and a non-Arabic source sample.
+- Live run after user restarts OpenDub: 1–2 h session with optional debug capture; compare per-hour event flags and inspect remaining flags; verify Record output WAV + JSON/SRT/VTT.
+
+### Phase 5 — Baseline registry & governance
+- Append (never overwrite) each candidate baseline with ID/status, exact policy JSON + per-model profiles, code commit, dataset manifest version/SHA-256, dev/holdout metrics with CIs, worst-regression clips, latency, verdict and reason.
+- Keep audio/labels/caches local/untracked; tracked docs hold aggregate results and hashes only. Release/tag actions remain behind the ask-first rule.
+
+### Autonomous vs user touchpoints
+- Autonomous: Phase 0–4 offline work (policy/harness/tests/dataset auto-labels/sweeps/ablations/replay).
+- User only: restart OpenDub for live test (do not kill running instance); optional 10–15 min disputed-clip review; optional second-stream capture for external generalization holdout.
