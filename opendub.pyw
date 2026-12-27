@@ -428,6 +428,8 @@ def diarize_models_ok() -> bool:
 
 
 CONFIG_FILE = Path(os.environ.get("OPENDUB_CONFIG") or (ROOT / "opendub-config.json"))
+LOGS_DIR = Path(os.environ.get("OPENDUB_LOGS_DIR") or (ROOT / "logs"))
+LOG_KEEP = 30
 TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
 _CFG_LOCK = threading.RLock()
@@ -923,6 +925,7 @@ DEFAULTS = {
     "ui_lang": "auto",         # app UI language: "auto" (OS UI language) | en + all 10 target languages + ar (scripts/ui_i18n.py)
     "auto_server": True,
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
+    "log_to_file": False,      # write session log to logs/OpenDub-v<version>-<date>-<time>.log
     "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
     "update_target": "",       # optional installed folder override (default: auto-detect)
     "update_manifest_url": "", # portable release manifest URL override (default: GitHub latest.json)
@@ -3726,6 +3729,11 @@ INFO_TIPS = {
     "autostart": ("auto-start server",
                   "Starts the local Qwen3-TTS server automatically at launch and keeps it available for dubbing."),
     "dark": ("Dark mode", "Switches between the dark and light interface theme."),
+    "logfile": ("Log to file",
+                "Writes the session log (everything shown in the log box plus startup/build info) to "
+                "logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log inside the app folder. Keeps the latest "
+                "30 session logs. Off by default; enabling it also saves the current session so far. "
+                "No audio or API keys are written."),
     "updates": ("Updates",
                 "Checks for updates. Source git checkouts follow their current branch (git fetch/pull --ff-only when "
                 "clean, then sync changed app files). Portable installs check the published release manifest, verify "
@@ -3772,6 +3780,10 @@ class OpenDubApp(_TkStub):
         self._setup_thread = None
         self._setup_cancel = None
         self.ui_q = queue.Queue()
+        self._session_log = []
+        self._log_fh = None
+        self._log_path = ""
+        self._log_lock = threading.RLock()
         self.cap_map = {}
         self.out_map = {}
         self.app_map = {}
@@ -4274,6 +4286,7 @@ class OpenDubApp(_TkStub):
         for k in ("threshold", "silence", "maxseg", "minseg"):
             cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
         cfg["auto_update"] = bool(cfg.get("auto_update", False))
+        cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
         cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
         cfg["update_target"] = str(cfg.get("update_target") or "").strip()
         cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
@@ -4339,6 +4352,7 @@ class OpenDubApp(_TkStub):
             "minseg": _as_float(self.cfg.get("minseg"), 0.8),
             "auto_server": bool(self.v_auto.get()),
             "auto_update": bool(self.v_auto_update.get()),
+            "log_to_file": bool(self.v_log_to_file.get()),
             "update_repo": self.cfg.get("update_repo", ""),
             "update_target": self.cfg.get("update_target", ""),
             "update_manifest_url": self.cfg.get("update_manifest_url", ""),
@@ -4694,6 +4708,11 @@ class OpenDubApp(_TkStub):
         ttk.Checkbutton(foot, text=_t("Auto-update"), variable=self.v_auto_update,
                         command=self._on_auto_update_toggle).pack(side="left", padx=(10, 0))
         self._info_btn(foot, *INFO_TIPS["updates"]).pack(side="left", padx=(1, 0))
+        self.v_log_to_file = tk.BooleanVar(value=bool(self.cfg.get("log_to_file", False)))
+        self.chk_log_to_file = ttk.Checkbutton(foot, text=_t("Log to file"), variable=self.v_log_to_file,
+                                               command=self._on_log_to_file_toggle)
+        self.chk_log_to_file.pack(side="left", padx=(10, 0))
+        self._info_btn(foot, *INFO_TIPS["logfile"]).pack(side="left", padx=(1, 0))
         self.grip = ttk.Label(foot, text="◢", style="Hint.TLabel", cursor="size_nw_se" if IS_WIN else "sizing")
         self.grip.pack(side="right")
         self.grip.bind("<ButtonPress-1>", self._resize_start)
@@ -4813,10 +4832,111 @@ class OpenDubApp(_TkStub):
         self.ui_q.put(("log", s))
 
     def _append_log(self, line):
+        stamped = time.strftime("%H:%M:%S ") + str(line)
         self.txt.configure(state="normal")
-        self.txt.insert("end", time.strftime("%H:%M:%S ") + str(line) + "\n")
+        self.txt.insert("end", stamped + "\n")
         self.txt.see("end")
         self.txt.configure(state="disabled")
+        try:
+            with self._log_lock:
+                self._session_log.append(stamped)
+                if len(self._session_log) > 6000:
+                    del self._session_log[:-4000]
+                if self._log_fh is None and bool(self.cfg.get("log_to_file", False)):
+                    self._open_log_file()          # dumps the whole current session, incl. this line
+                elif self._log_fh is not None:
+                    self._log_fh.write(stamped + "\n")
+                    self._log_fh.flush()
+        except Exception:
+            try:
+                if self._log_fh is not None:
+                    self._log_fh.close()
+            except Exception:
+                pass
+            self._log_fh = None
+            self._log_path = ""
+
+    def _open_log_file(self):
+        """Create this session's log file under logs/ and flush the current session log into it."""
+        with self._log_lock:
+            if self._log_fh is not None:
+                return True
+            try:
+                LOGS_DIR.mkdir(parents=True, exist_ok=True)
+                ver = app_version() or "unknown"
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                path = LOGS_DIR / f"OpenDub-v{ver}-{stamp}.log"
+                n = 1
+                while path.exists():
+                    path = LOGS_DIR / f"OpenDub-v{ver}-{stamp}-{n}.log"
+                    n += 1
+                fh = open(path, "a", encoding="utf-8", newline="\n")
+                fh.write(f"OpenDub v{ver} session log\n")
+                fh.write(f"Started: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+                fh.write(f"App folder: {ROOT}\n")
+                fh.write(f"Python: {sys.version.split()[0]} ({sys.platform})\n")
+                build = ROOT / ".opendub-build.json"
+                if build.is_file():
+                    try:
+                        info = json.loads(build.read_text(encoding="utf-8"))
+                        parts = [f"{k}={info[k]}" for k in ("source_repo", "commit", "branch", "dirty", "synced_at")
+                                 if info.get(k) not in (None, "")]
+                        if parts:
+                            fh.write("Build: " + ", ".join(parts) + "\n")
+                    except Exception:
+                        pass
+                fh.write("-" * 60 + "\n")
+                for ln in self._session_log:
+                    fh.write(ln + "\n")
+                fh.flush()
+                self._log_fh = fh
+                self._log_path = str(path)
+                self._prune_logs()
+                return True
+            except Exception as e:
+                self._log_fh = None
+                self._log_path = ""
+                try:
+                    self._ui_log(f"log file error: {_short_err(e)}")
+                except Exception:
+                    pass
+                return False
+
+    def _prune_logs(self):
+        """Keep only the newest LOG_KEEP session logs in logs/."""
+        try:
+            files = sorted(LOGS_DIR.glob("OpenDub-v*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in files[LOG_KEEP:]:
+                try:
+                    old.unlink()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _on_log_to_file_toggle(self, *_):
+        """Log to file checkbox: start/stop session logging immediately and save the preference."""
+        enabled = bool(self.v_log_to_file.get())
+        self.cfg["log_to_file"] = enabled
+        if enabled:
+            if self._open_log_file():
+                self._ui_log(f"log to file: on — {self._log_path}")
+            else:
+                self.v_log_to_file.set(False)
+                self.cfg["log_to_file"] = False
+        else:
+            with self._log_lock:
+                if self._log_fh is not None:
+                    try:
+                        self._log_fh.write(time.strftime("%H:%M:%S ") + "log to file: off\n")
+                        self._log_fh.flush()
+                        self._log_fh.close()
+                    except Exception:
+                        pass
+                    self._log_fh = None
+                    self._log_path = ""
+            self._ui_log("log to file: off")
+        self._save_cfg()
 
     def _pump(self):
         """Drain the UI queue. Every message is dispatched in its own try/except, and the pump always
@@ -6328,6 +6448,16 @@ class OpenDubApp(_TkStub):
         if t.is_alive() and n < 80:
             self.after(150, lambda: self._finish_close(t, n + 1))
             return
+        with self._log_lock:
+            if self._log_fh is not None:
+                try:
+                    self._log_fh.write(time.strftime("%H:%M:%S ") + "session ended\n")
+                    self._log_fh.flush()
+                    self._log_fh.close()
+                except Exception:
+                    pass
+                self._log_fh = None
+                self._log_path = ""
         try:
             self.destroy()
         except Exception:

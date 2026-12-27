@@ -343,6 +343,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `ui_lang` / `dark` | `"auto"` / `true` | UI code (`"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"`, `"ar"`, or `"auto"`) and dark theme |
 | `auto_server` | `true` | Auto-start and watch the local TTS server |
 | `auto_update` | `false` | Automatically install updates found by the periodic checker |
+| `log_to_file` | `false` | Write the session log to `logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log` (latest 30 kept); footer **Log to file** toggle saves the current session when turned on |
 | `update_repo` / `update_target` | `""` / `""` | Optional explicit source git checkout and installed folder for git/sync updates |
 | `update_manifest_url` | `""` | Portable-install release manifest URL override (default: GitHub `latest.json`; non-portable installs use git updates instead) |
 
@@ -385,7 +386,7 @@ If you omit `target`, the script uses `OPENDUB_INSTALL_DIR`; if neither is provi
 
 ### 2. In-app update controls (bottom footer)
 
-The footer shows status, **Check for updates** / **Install update**, **Changelog**, **Auto-update**, and an **(i)** card. The updater chooses one of two paths automatically. **Changelog** opens the release notes from the manifest (`notes_url`), or for git sources a GitHub compare/releases page derived from `origin` (falling back to the upstream releases page).
+The footer shows status, **Check for updates** / **Install update**, **Changelog**, **Auto-update**, **Log to file**, and **(i)** cards. The updater chooses one of two paths automatically. **Changelog** opens the release notes from the manifest (`notes_url`), or for git sources a GitHub compare/releases page derived from `origin` (falling back to the upstream releases page). **Log to file** (off by default on fresh installs) writes the session log plus startup/build info to `logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log` in the app folder, keeps the latest 30 logs, and flushes the current session log when enabled mid-session; no audio or API keys are written. The app version is shown at the right of the footer.
 
 **Automatic checks:** ~3 s after launch and every 4 hours. With **Auto-update off** (default) they only check; with **Auto-update on** they run the install path automatically. Turning Auto-update on also triggers an immediate update pass. **Restart required:** Python code is loaded at process start. After an update applies, OpenDub asks **Restart Now?** (Yes / No); **No** leaves a **Restart now** footer button so you can restart later. Yes closes cleanly (stopping dubbing/servers) and relaunches through the launcher, picking up any new runtime.
 

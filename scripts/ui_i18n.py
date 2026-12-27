@@ -1599,3 +1599,25 @@ for _lang, (_title, _msg, _yes, _no, _btn) in _RESTART_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({
         _RESTART_TITLE: _title, _RESTART_MSG: _msg, "Yes": _yes, "No": _no, "Restart now": _btn,
     })
+
+# ---------- Log to file option + info card ----------
+_LOGFILE_EN = (
+    "Writes the session log (everything shown in the log box plus startup/build info) to "
+    "logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log inside the app folder. Keeps the latest "
+    "30 session logs. Off by default; enabling it also saves the current session so far. "
+    "No audio or API keys are written."
+)
+_LOGFILE_T = {
+    "es": ("Registrar en archivo", "Escribe el registro de la sesión (todo lo mostrado en el cuadro de registro más la información de inicio/compilación) en logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log dentro de la carpeta de la aplicación. Conserva los últimos 30 registros de sesión. Desactivado por defecto; activarlo también guarda la sesión actual hasta el momento. No se escriben audio ni claves de API."),
+    "fr": ("Journaliser dans un fichier", "Écrit le journal de la session (tout ce qui s'affiche dans la zone de journal plus les infos de démarrage/compilation) dans logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log dans le dossier de l'application. Conserve les 30 derniers journaux de session. Désactivé par défaut ; l'activer enregistre aussi la session en cours jusqu'à présent. Aucun audio ni clé d'API n'est écrit."),
+    "de": ("In Datei protokollieren", "Schreibt das Sitzungsprotokoll (alles im Protokollfeld plus Start-/Build-Informationen) in logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log im App-Ordner. Behält die letzten 30 Sitzungsprotokolle. Standardmäßig aus; beim Aktivieren wird auch die bisherige aktuelle Sitzung gespeichert. Keine Audiodaten oder API-Schlüssel werden geschrieben."),
+    "it": ("Registra su file", "Scrive il registro della sessione (tutto ciò che appare nella casella registro più le informazioni di avvio/build) in logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log nella cartella dell'app. Mantiene gli ultimi 30 registri di sessione. Disattivato per impostazione predefinita; attivandolo salva anche la sessione corrente finora. Non vengono scritti audio né chiavi API."),
+    "pt": ("Registrar em arquivo", "Grava o registro da sessão (tudo o que aparece na caixa de registro mais as informações de inicialização/build) em logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log na pasta do aplicativo. Mantém os 30 registros de sessão mais recentes. Desativado por padrão; ativá-lo também salva a sessão atual até agora. Nenhum áudio ou chave de API é gravado."),
+    "ru": ("Записывать в файл", "Записывает журнал сеанса (всё, что отображается в поле журнала, плюс сведения о запуске/сборке) в logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log в папке приложения. Хранит последние 30 журналов сеансов. По умолчанию выключено; при включении сохраняется и текущий сеанс. Аудио и API-ключи не записываются."),
+    "ja": ("ファイルにログを保存", "セッションログ（ログ欄に表示されるすべての内容と起動/ビルド情報）をアプリフォルダー内の logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log に書き込みます。最新 30 セッション分を保持します。既定ではオフ。オンにすると現在のセッションのこれまでのログも保存されます。音声や API キーは書き込みません。"),
+    "ko": ("파일에 로그 저장", "세션 로그(로그 상자에 표시되는 모든 내용과 시작/빌드 정보)를 앱 폴더의 logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log에 기록합니다. 최근 세션 로그 30개를 유지합니다. 기본적으로 꺼져 있으며, 켜면 현재 세션의 지금까지 로그도 저장됩니다. 오디오나 API 키는 기록하지 않습니다."),
+    "zh": ("记录到文件", "将会话日志（日志框中显示的所有内容以及启动/构建信息）写入应用文件夹中的 logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log。保留最近 30 个会话日志。默认关闭；开启时也会保存当前会话到目前为止的日志。不会写入音频或 API 密钥。"),
+    "ar": ("حفظ السجل في ملف", "يكتب سجل الجلسة (كل ما يظهر في مربع السجل بالإضافة إلى معلومات البدء/البناء) في logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log داخل مجلد التطبيق. يحتفظ بآخر 30 سجل جلسة. معطّل افتراضيًا؛ وتفعيله يحفظ أيضًا الجلسة الحالية حتى الآن. لا تُكتب أي تسجيلات صوتية أو مفاتيح API."),
+}
+for _lang, (_lbl, _body) in _LOGFILE_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({"Log to file": _lbl, _LOGFILE_EN: _body})
