@@ -1875,7 +1875,7 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
-CHUNK_OVERLAP_S = 0.5   # prepend this much of a 9 s max-cut chunk to the next chunk to avoid clipped boundary words
+CHUNK_OVERLAP_S = 0.3   # prepend this much of a max-cut chunk to the next chunk to avoid clipped boundary words
 CHUNK_RAMP_S = (2.5, 4.0, 6.0)   # fresh-start max-chunk ramp (then the configured Max chunk, default 9 s)
 
 
@@ -2349,7 +2349,7 @@ class DubEngine:
         HOLD_CAP = 9.0
         maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
         overlap_n = int(round(CHUNK_OVERLAP_S * 16000))
-        pending_overlap = None      # last 0.5 s of a max-cut chunk, prepended to the next chunk
+        pending_overlap = None      # last CHUNK_OVERLAP_S of a max-cut chunk, prepended to the next chunk
         prev_chunk_text = ""        # transcript of the previous chunk, for boundary de-duplication
 
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
