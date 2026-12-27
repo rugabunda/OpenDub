@@ -1,0 +1,77 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from config_store import live_auto_reset_due, live_auto_reset_seconds, normalize_config  # noqa: E402
+
+DEFAULTS = {
+    "threshold": 0.003, "silence": 2.0, "maxseg": 9.0, "minseg": 0.8,
+    "volume": 100, "background_volume": 100, "auto_update": False,
+    "log_to_file": False, "ramp_up": True, "use_overlap": True,
+    "chunk_overlap": 0.3, "warmup_whisper": True, "update_repo": "",
+    "update_target": "", "update_manifest_url": "", "ui_lang": "auto",
+    "lang_lock": True, "capture_mode": "app", "mic_device": "",
+    "mic_bleed_guard": False, "auto_reset_voices": False,
+    "auto_reset_seconds": 240, "auto_reset_graceful": True,
+}
+UI_LANGS = {"es": "Español", "ar": "العربية"}
+
+
+class ConfigStoreTests(unittest.TestCase):
+    def test_empty_and_non_dict_use_defaults(self):
+        cfg = normalize_config({}, DEFAULTS, UI_LANGS)
+        self.assertEqual(cfg["threshold"], 0.003)
+        self.assertEqual(cfg["silence"], 2.0)
+        self.assertEqual(cfg["maxseg"], 9.0)
+        self.assertEqual(cfg["chunk_overlap"], 0.3)
+        self.assertTrue(cfg["ramp_up"])
+        self.assertTrue(cfg["use_overlap"])
+        cfg2 = normalize_config(["not", "a", "dict"], DEFAULTS, UI_LANGS)
+        self.assertEqual(cfg2["silence"], 2.0)
+
+    def test_old_default_migrations_and_custom_preserved(self):
+        cfg = normalize_config({"threshold": 0.012, "maxseg": 8.0, "silence": 0.5},
+                               DEFAULTS, UI_LANGS)
+        self.assertEqual((cfg["threshold"], cfg["maxseg"], cfg["silence"]), (0.003, 9.0, 2.0))
+        cfg2 = normalize_config({"threshold": 0.01, "maxseg": 12.0, "silence": 1.5,
+                                 "minseg": "bad"}, DEFAULTS, UI_LANGS)
+        self.assertEqual(cfg2["threshold"], 0.01)
+        self.assertEqual(cfg2["maxseg"], 12.0)
+        self.assertEqual(cfg2["silence"], 1.5)
+        self.assertEqual(cfg2["minseg"], 0.8)
+
+    def test_clamps_and_coercions(self):
+        cfg = normalize_config({
+            "chunk_overlap": 9.0, "use_overlap": False, "volume": -20,
+            "background_volume": "150", "ui_lang": "ES", "capture_mode": "BOGUS",
+            "mic_device": "  Mic 1  ", "update_repo": "  /repo  ",
+            "auto_reset_voices": 1, "auto_reset_seconds": 99999,
+        }, DEFAULTS, UI_LANGS)
+        self.assertEqual(cfg["chunk_overlap"], 0.85)
+        self.assertFalse(cfg["use_overlap"])
+        self.assertEqual(cfg["volume"], 0)
+        self.assertEqual(cfg["background_volume"], 100)
+        self.assertEqual(cfg["ui_lang"], "es")
+        self.assertEqual(cfg["capture_mode"], "app")
+        self.assertEqual(cfg["mic_device"], "Mic 1")
+        self.assertEqual(cfg["update_repo"], "/repo")
+        self.assertTrue(cfg["auto_reset_voices"])
+        self.assertEqual(cfg["auto_reset_seconds"], 3600)
+        cfg_bad = normalize_config({"ui_lang": "xx", "chunk_overlap": "bad", "auto_reset_seconds": 0},
+                                   DEFAULTS, UI_LANGS)
+        self.assertEqual(cfg_bad["ui_lang"], "auto")
+        self.assertEqual(cfg_bad["chunk_overlap"], 0.3)
+        self.assertEqual(cfg_bad["auto_reset_seconds"], 1)
+
+    def test_live_auto_reset_timing(self):
+        self.assertEqual(live_auto_reset_seconds({}), 240)
+        self.assertEqual(live_auto_reset_seconds({"auto_reset_seconds": 0}), 1)
+        cfg = {"auto_reset_voices": True, "auto_reset_seconds": 240}
+        self.assertTrue(live_auto_reset_due(cfg, 10.0, 250.0))
+        self.assertFalse(live_auto_reset_due(cfg, 10.0, 249.0))
+        self.assertFalse(live_auto_reset_due({**cfg, "auto_reset_voices": False}, 0.0, 999.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

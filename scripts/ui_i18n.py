@@ -1472,8 +1472,10 @@ _TIPS_APPEND = {
         },
     ),
 }
+_TIPS_FULL_EN = {}
 for _key, (_base_en, _suffix_en, _tr) in _TIPS_APPEND.items():
     _full_en = _base_en + " " + _suffix_en
+    _TIPS_FULL_EN[_key] = _full_en
     for _lang, _suffix in _tr.items():
         _base = UI_STRINGS.get(_lang, {}).get(_base_en) or _base_en
         UI_STRINGS.setdefault(_lang, {})[_full_en] = _base + " " + _suffix
@@ -1723,3 +1725,40 @@ _WARMUP_T = {
 }
 for _lang, (_lbl, _body) in _WARMUP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Warm up Whisper": _lbl, _WARMUP_EN: _body})
+
+# ---------- canonical click-only (i) info-card text ----------
+# Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
+INFO_TIPS = {
+    "wmodel": (_INFO_EN[0], _INFO_EN[3]),
+    "srclang": ("Source language:", _INFO_EN[4]),
+    "lock": (_INFO_EN[1], _INFO_EN[5]),
+    "maxseg": ("Max chunk (s):", _INFO_EN[6]),
+    "rampup": ("Ramp up", _RAMPUP_EN),
+    "overlap": ("Overlap (s):", _OVERLAP_EN),
+    "vad": ("VAD floor:", _INFO_EN[7]),
+    "silence": ("Silence gap (s):", _INFO_EN[8]),
+    "target": ("Target language:", _INFO_EN[9]),
+    "warmup": ("Warm up Whisper", _WARMUP_EN),
+    "collapse": ("Collapse repeated text (Whisper loop guard)", _INFO_EN[10]),
+    "capture": ("Capture mode:", _INFO_EN[41]),
+    "micdev": (_INFO_EN[37], _INFO_EN[38]),
+    "micguard": (_INFO_EN[39], _INFO_EN[40]),
+    "loopdev": ("Loopback device:", _INFO_EN[12]),
+    "appcap": ("App to capture:", _INFO_EN[13]),
+    "dubout": ("Play dub to:", _INFO_EN[14]),
+    "bg": ("Keep background music/noise (voices removed — App mode)", _INFO_EN[15]),
+    "voice": ("Voice:", _TIPS_FULL_EN["voice"]),
+    "gender": ("Match voice to speaker gender", _TIPS_FULL_EN["gender"]),
+    "diar": ("Different voice per speaker (diarization)", _TIPS_FULL_EN["diar"]),
+    "clearvoices": ("Clear voices", _CLEAR_VOICES_EN),
+    "autoreset": ("Auto-reset voices every", _AUTO_RESET_EN),
+    "autoresetgraceful": ("Graceful reset", _GRACEFUL_RESET_EN),
+    "customref": (_INFO_EN[2], _INFO_EN[19]),
+    "vol": ("Vol", _INFO_EN[20]),
+    "bgvol": ("Bg", _INFO_EN[21]),
+    "uilang": ("UI:", _INFO_EN[22]),
+    "autostart": ("auto-start server", _INFO_EN[23]),
+    "dark": ("Dark mode", _INFO_EN[24]),
+    "logfile": ("Log to file", _LOGFILE_EN),
+    "updates": (_INFO_EN[25], _UPDATES_TIP_EN),
+}

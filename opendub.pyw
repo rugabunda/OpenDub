@@ -133,8 +133,21 @@ VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, t
 # Tables + selector labels live in scripts/ui_i18n.py (UI_LANGS, UI_STRINGS, _t, set_ui_lang, …).
 from ui_i18n import (  # noqa: E402
     UI_LANGS, UI_LANG_LABEL_BY_CODE, UI_LANG_CODE_BY_LABEL, set_ui_lang, _t, current_ui_lang,
-    ui_target_label as _i18n_target_label,
+    ui_target_label as _i18n_target_label, INFO_TIPS,
 )
+from chunker import (  # noqa: E402
+    CHUNK_OVERLAP_S, CHUNK_OVERLAP_MIN, CHUNK_OVERLAP_MAX,
+    chunk_overlap_seconds, effective_overlap_seconds, chunk_ramp_limits, _VadChunker,
+)
+from config_store import (  # noqa: E402
+    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config,
+)
+from text_guard import collapse_repeats, strip_overlap_prefix  # noqa: E402
+from voice_book import (  # noqa: E402
+    LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
+    split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
+)
+from log_util import log_swallowed_once  # noqa: E402
 
 
 def _ui_target_label(lbl: str) -> str:
@@ -249,180 +262,6 @@ def bank_voice_labels(gender=None) -> list:
     return [lbl for lbl, f in files.items() if f.stem.lower().startswith(gender)]
 
 
-LIVE_VOICE_MAX_S = 8.0        # freeze the live reference once this much speech is gathered
-LIVE_VOICE_HARD_MAX_S = 10.0  # never grow a reference beyond this (whole utterances only)
-LIVE_VOICE_MIN_S = 0.6        # shorter -> reuse the previous live reference (or configured fallback)
-LIVE_VOICE_GAP_MS = 60        # silence inserted between joined reference pieces
-LIVE_VOICE_FADE_MS = 8        # edge fade to avoid clicks at piece boundaries
-
-
-def split_active_speech(audio, sr=16000, frame_ms=20, floor=0.003, rel=0.22,
-                        pad_ms=60, merge_gap_ms=120):
-    """Split mono float audio into speech-active regions (drops leading/trailing VAD and chunker
-    silence and long pauses; short pauses are merged). Silent input returns []."""
-    x = np.asarray(audio, dtype=np.float32).reshape(-1)
-    if x.size == 0:
-        return []
-    n = max(1, int(round(sr * frame_ms / 1000.0)))
-    k = x.size // n
-    if k == 0:
-        return [x] if float(np.sqrt(np.mean(x * x))) > floor else []
-    frames = x[: k * n].reshape(k, n)
-    rms = np.sqrt(np.mean(frames * frames, axis=1))
-    level = float(np.percentile(rms, 90)) if k >= 4 else float(rms.max())
-    if level <= floor:
-        return []
-    thr = max(float(floor), level * float(rel))
-    active = np.flatnonzero(rms > thr)
-    if active.size == 0:
-        return []
-    pad = max(0, int(round(pad_ms / float(frame_ms))))
-    gap = max(0, int(round(merge_gap_ms / float(frame_ms))))
-    groups = []
-    s = max(0, int(active[0]) - pad)
-    e = min(k, int(active[0]) + 1 + pad)
-    for i in active[1:]:
-        ii = int(i)
-        ns = max(0, ii - pad)
-        ne = min(k, ii + 1 + pad)
-        if ns <= e + gap:
-            e = max(e, ne)
-        else:
-            groups.append((s, e))
-            s, e = ns, ne
-    groups.append((s, e))
-    return [x[a * n: min(x.size, b * n)].astype(np.float32, copy=True) for a, b in groups]
-
-
-def normalize_voice_ref(audio, target_rms=0.10, peak=0.89):
-    """Level-normalize a float mono reference clip (comparable to the bundled normalized clips)."""
-    x = np.asarray(audio, dtype=np.float32).reshape(-1)
-    if x.size == 0:
-        return x
-    x = x - float(np.mean(x))
-    rms = float(np.sqrt(np.mean(x * x)))
-    if rms < 1e-5:
-        return x
-    gain = min(target_rms / rms, peak / max(float(np.max(np.abs(x))), 1e-9))
-    return (x * gain).astype(np.float32)
-
-
-def _fade_piece(piece, sr=16000, fade_ms=LIVE_VOICE_FADE_MS):
-    x = np.asarray(piece, dtype=np.float32).reshape(-1).copy()
-    f = min(int(sr * fade_ms / 1000.0), x.size // 2)
-    if f > 0:
-        ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
-        x[:f] *= ramp
-        x[-f:] *= ramp[::-1]
-    return x
-
-
-def join_voice_pieces(pieces, sr=16000, gap_ms=LIVE_VOICE_GAP_MS):
-    """Join reference pieces with edge fades and short silence gaps (no hard waveform cuts)."""
-    gap = np.zeros(max(0, int(round(sr * gap_ms / 1000.0))), dtype=np.float32)
-    parts = []
-    for p in pieces:
-        pp = _fade_piece(p, sr)
-        if pp.size == 0:
-            continue
-        if parts and gap.size:
-            parts.append(gap)
-        parts.append(pp)
-    return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-
-
-def wav16_b64(audio, sr=16000):
-    """Encode float mono audio as 16-bit PCM WAV bytes, base64 ASCII (Qwen3-TTS speaker_ref_b64)."""
-    x = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(int(sr))
-        w.writeframes((x * 32767.0).astype("<i2").tobytes())
-    return base64.b64encode(buf.getvalue()).decode("ascii")
-
-
-class LiveVoiceBook:
-    """Per-session 'Realtime clone (1 live speaker)' / per-chunk voice references.
-
-    `key` is caller-chosen (e.g. ('spk', sid) with diarization, ('one', 0) without) so profiles from
-    different voice modes never collide. Each profile keeps whole speech-active pieces (silence
-    trimmed via split_active_speech) up to max_s, never exceeding hard_max_s; once max_s is reached
-    it freezes (pieces are not cut mid-word). Pieces are joined with fades + short silence gaps and
-    level-normalized into the WAV/base64 reference for Qwen3-TTS. Callers reuse the previous live
-    reference (or their configured fallback) when add() returns None."""
-
-    def __init__(self, max_s=LIVE_VOICE_MAX_S, min_s=LIVE_VOICE_MIN_S,
-                 hard_max_s=LIVE_VOICE_HARD_MAX_S, sr=16000, on_lock=None):
-        self.max_n = int(max_s * sr)
-        self.min_n = int(min_s * sr)
-        self.hard_n = int(max(hard_max_s, max_s) * sr)
-        self.sr = int(sr)
-        self.on_lock = on_lock
-        self.profiles = {}          # key -> {"pieces": [np.ndarray], "n": int, "b64": str|None}
-
-    def _encode(self, prof):
-        joined = join_voice_pieces(prof["pieces"], self.sr)
-        return wav16_b64(normalize_voice_ref(joined), self.sr)
-
-    def _lock(self, key, prof):
-        prof["b64"] = self._encode(prof)
-        if self.on_lock is not None:
-            try:
-                self.on_lock(key, prof["n"] / float(self.sr))
-            except Exception:
-                pass
-
-    def add(self, key, audio):
-        """Add speech for `key`; returns base64 WAV once >= min_s speech is available, else None."""
-        prof = self.profiles.get(key)
-        if prof is None:
-            prof = {"pieces": [], "n": 0, "b64": None}
-            self.profiles[key] = prof
-        if prof["b64"] is not None:
-            return prof["b64"]
-        for piece in split_active_speech(audio, self.sr):
-            if prof["n"] + piece.size <= self.hard_n:
-                prof["pieces"].append(piece)
-                prof["n"] += piece.size
-            elif prof["n"] == 0:
-                prof["pieces"].append(piece[: self.hard_n])
-                prof["n"] += prof["pieces"][-1].size
-            elif prof["n"] >= self.min_n:
-                self._lock(key, prof)       # next whole piece would exceed the hard cap: freeze now
-                return prof["b64"]
-            else:
-                continue                    # too little speech and an oversized piece: wait for next chunk
-            if prof["n"] >= self.max_n:
-                self._lock(key, prof)
-                return prof["b64"]
-        if prof["n"] >= self.min_n:
-            return self._encode(prof)
-        return None
-
-    def seconds(self, key):
-        prof = self.profiles.get(key)
-        return 0.0 if prof is None else prof["n"] / float(self.sr)
-
-    def one_shot(self, audio):
-        """Build a throwaway live reference from this chunk's speech-active audio.
-        Returns (b64_wav, seconds) or (None, seconds) when the chunk has too little speech."""
-        pieces = []
-        n = 0
-        for piece in split_active_speech(audio, self.sr):
-            if n + piece.size <= self.hard_n:
-                pieces.append(piece)
-                n += piece.size
-            elif n == 0:
-                pieces.append(piece[: self.hard_n])
-                n += pieces[-1].size
-        if n < self.min_n or not pieces:
-            return None, n / float(self.sr)
-        joined = join_voice_pieces(pieces, self.sr)
-        return wav16_b64(normalize_voice_ref(joined), self.sr), n / float(self.sr)
-
-
 def diarize_models_ok() -> bool:
     try:
         return all((POLYVOICE_DIR / f).is_file() for f in POLYVOICE_FILES)
@@ -457,23 +296,6 @@ def _atomic_write_text(path: Path, text: str):
                 tmp.unlink()
         except Exception:
             pass
-
-
-def _as_float(v, default: float) -> float:
-    try:
-        return float(v)
-    except Exception:
-        return default
-
-
-def live_auto_reset_seconds(cfg) -> float:
-    """Auto-reset interval (seconds) for Realtime clone, clamped to 1-3600 s."""
-    return max(1.0, min(3600.0, _as_float(cfg.get("auto_reset_seconds"), 240.0)))
-
-
-def live_auto_reset_due(cfg, last_t: float, now: float) -> bool:
-    """True when auto-reset is enabled and the interval has elapsed since last_t."""
-    return bool(cfg.get("auto_reset_voices")) and (now - last_t) >= live_auto_reset_seconds(cfg)
 
 
 def engine_cfg_for_live_mode(cfg):
@@ -1145,159 +967,6 @@ def _short_err(e) -> str:
     return s[:180] if s else e.__class__.__name__
 
 
-_SENT_SPLIT_RE = re.compile(r"(?<=[.!?…؟۔。！？])\s+")
-_SENT_END = ".!?…؟۔。！？"
-
-
-def _alnum_key(s: str) -> str:
-    return "".join(ch for ch in s.lower() if ch.isalnum())
-
-
-def collapse_repeats(text: str):
-    """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
-    model loops the same sentence 13x). Returns (cleaned_text, removed_count).
-      - periodic sentence loop: 'A. B. A. B.' / 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 2x)
-      - consecutive identical sentences: 'A. A.' / 'A. A. A.' -> 'A.'
-      - word-level loop without punctuation: 'thank you thank you' -> 'thank you'
-        (repeated >= 2x; a single word needs >= 4x so emphasis like 'no no' survives)
-    """
-    t = (text or "").strip()
-    if not t:
-        return t, 0
-    removed = 0
-    # word-level loop: the whole text is a short unit repeated >= 2x (single word >= 4x)
-    words = t.split()
-    n = len(words)
-    if n >= 2:
-        for u in range(1, min(9, n // 2 + 1)):
-            if n % u:
-                continue
-            k = n // u
-            if k < (4 if u == 1 else 2):
-                continue
-            unit = [_alnum_key(w) for w in words[:u]]
-            if any(unit) and all(_alnum_key(words[i]) == unit[i % u] for i in range(n)):
-                t = " ".join(words[:u])
-                removed += k - 1
-                break
-    # sentence-level loops
-    parts = [p.strip() for p in _SENT_SPLIT_RE.split(t) if p.strip()]
-    if not parts:
-        return t, removed
-    keys = [_alnum_key(p) for p in parts]
-    if len(parts) >= 2:
-        for u in range(1, len(parts) // 2 + 1):
-            if (len(parts) % u == 0 and len(parts) // u >= 2
-                    and keys == keys[:u] * (len(parts) // u) and any(keys[:u])):
-                removed += len(parts) - u
-                parts = parts[:u]
-                keys = keys[:u]
-                break
-    # repeated consecutive block after an intro (e.g. Whisper loops one sentence containing an
-    # abbreviation/decimal like "Super Mario Bros. 3D." that the sentence splitter breaks into
-    # several parts, so neither the whole-text periodic check nor single-sentence dedupe matches)
-    i = 0
-    while i < len(parts) - 1:
-        found = False
-        max_u = min(12, (len(parts) - i) // 2)
-        for u in range(1, max_u + 1):
-            block = keys[i:i + u]
-            if not any(block):
-                continue
-            end = i + u
-            reps = 1
-            while end + u <= len(parts) and keys[end:end + u] == block:
-                end += u
-                reps += 1
-            if reps >= 2:
-                removed += (reps - 1) * u
-                parts = parts[:i + u] + parts[i + u * reps:]
-                keys = keys[:i + u] + keys[i + u * reps:]
-                found = True
-                break
-        if not found:
-            i += 1
-    out = []
-    prev = None
-    for p in parts:
-        key = _alnum_key(p)
-        if key and key == prev:
-            removed += 1
-            if p[-1] in _SENT_END and out and out[-1][-1] not in _SENT_END:
-                out[-1] = p
-            continue
-        out.append(p)
-        prev = key
-    out_text = " ".join(out).strip()
-    out_text, n_phrase = _collapse_phrase_loops(out_text)
-    return out_text, removed + n_phrase
-
-
-def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):
-    """Collapse consecutive repeated multi-word blocks anywhere (including comma-separated
-    phrases with no sentence punctuation), and a trailing partial repeat of the block.
-    Returns (cleaned_text, removed_repeat_count)."""
-    words = (text or "").split()
-    removed = 0
-    changed = True
-    while changed and len(words) >= 2 * min_words:
-        changed = False
-        keys = [_alnum_key(w) for w in words]
-        n = len(keys)
-        for u in range(min_words, min(max_block, n // 2) + 1):
-            for i in range(0, n - 2 * u + 1):
-                block = keys[i:i + u]
-                if not all(block) or keys[i + u:i + 2 * u] != block:
-                    continue
-                reps, end = 2, i + 2 * u
-                while end + u <= n and keys[end:end + u] == block:
-                    end += u
-                    reps += 1
-                tail = keys[end:]
-                prefix = 0
-                while prefix < min(len(tail), u) and tail[prefix] == block[prefix]:
-                    prefix += 1
-                drop_prefix = prefix if prefix >= max(2, u // 2) else 0
-                words = words[:i + u] + words[end + drop_prefix:]
-                removed += (reps - 1) + (1 if drop_prefix else 0)
-                changed = True
-                break
-            if changed:
-                break
-    return " ".join(words).strip(), removed
-
-
-def strip_overlap_prefix(prev_text: str, cur_text: str, max_words: int = 6):
-    """Drop words at the start of cur_text already spoken at the end of prev_text (repeated because
-    overlapping audio was prepended to the chunk). Returns (remaining_text, removed_text)."""
-    prev = (prev_text or "").strip()
-    cur = (cur_text or "").strip()
-    if not prev or not cur:
-        return cur, ""
-    pw, cw = prev.split(), cur.split()
-    if pw and cw:
-        pn = [_alnum_key(w) for w in pw]
-        cn = [_alnum_key(w) for w in cw]
-        for m in range(min(max_words, len(pn), len(cn)), 0, -1):
-            if any(cn[:m]) and pn[-m:] == cn[:m]:
-                return " ".join(cw[m:]).strip(), " ".join(cw[:m])
-    # scripts without word spaces (e.g. Chinese/Japanese): character-level overlap
-    if not any(ch.isspace() for ch in prev) and not any(ch.isspace() for ch in cur):
-        pn, cn = _alnum_key(prev), _alnum_key(cur)
-        for k in range(min(len(pn), len(cn), 24), 1, -1):
-            if pn.endswith(cn[:k]):
-                count = cut = 0
-                for i, ch in enumerate(cur):
-                    if ch.isalnum():
-                        count += 1
-                        if count >= k:
-                            cut = i + 1
-                            break
-                if cut:
-                    return cur[cut:].lstrip(" \t\r\n,.;:!?，。、；：！？"), cur[:cut]
-    return cur, ""
-
-
 def _with_retries(what: str, fn, log, attempts: int = 4, delay: float = 3.0, cancel=None):
     """Run fn() and retry with backoff on failure; logs every failed attempt visibly."""
     last = None
@@ -1918,130 +1587,6 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
-CHUNK_OVERLAP_S = 0.3   # default overlap: prepend this much of a max-cut chunk to the next chunk
-CHUNK_OVERLAP_MIN = 0.1
-CHUNK_OVERLAP_MAX = 0.85
-
-
-def chunk_overlap_seconds(cfg) -> float:
-    """Boundary overlap in seconds, clamped to 0.1-0.85 (default 0.3)."""
-    v = _as_float((cfg or {}).get("chunk_overlap"), CHUNK_OVERLAP_S)
-    return max(CHUNK_OVERLAP_MIN, min(CHUNK_OVERLAP_MAX, v))
-
-
-def effective_overlap_seconds(cfg) -> float:
-    """Overlap actually applied by the worker: 0 when the Overlap checkbox is off."""
-    if not bool((cfg or {}).get("use_overlap", True)):
-        return 0.0
-    return chunk_overlap_seconds(cfg)
-
-
-def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
-    """Fresh-start max-cut limits adapted to Max chunk + Silence gap (then the configured max).
-    Starts near 30% of Max chunk (respecting silence + merge thresholds), grows x1.5 per short
-    chunk, with at most 3 ramp steps. E.g. 9 s / 2 s -> (2.7, 4.1, 6.1) then 9 s."""
-    try:
-        m = float(maxseg)
-        sil = float(silence)
-    except Exception:
-        m, sil = 9.0, 2.0
-    if m <= 3.2:
-        return ()
-    gate = min(max(sil + 0.5, 2.5), m * 0.5)
-    first = min(max(2.5, min(m * 0.30, 4.0), gate), max(2.5, m * 0.6))
-    if first >= m - 0.5:
-        return ()
-    limits, v = [], first
-    while v < m * 0.88 and len(limits) < 3:
-        r = int(v * 10.0 + 0.5) / 10.0
-        if not limits or r - limits[-1] >= 0.4:
-            limits.append(r)
-        v *= 1.5
-    return tuple(x for x in limits if x < m - 0.2)
-
-
-class _VadChunker:
-    """20 ms-block voice-activity chunker with an adaptive threshold.
-
-    The effective threshold is max(floor, 0.22 * recent speech level); the level envelope
-    attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
-    register while loud sources don't trigger on their background."""
-
-    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=(), ramp_reset_ev=None):
-        self.threshold = float(threshold)
-        self.silence = float(silence)
-        self.maxseg = float(maxseg)
-        self.minseg = float(minseg)
-        self.on_rms = on_rms
-        self.emit = emit
-        self.log = log
-        self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
-        self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
-        self.ramp_reset_ev = ramp_reset_ev
-        self.reset()
-
-    def reset(self):
-        self.speech = []
-        self.pre = []
-        self.silent_blocks = 0
-        self.run = 0
-        self.in_speech = False
-        self.lvl = 0.0
-        self.ramp_idx = 0
-        self.ramp_restart_pending = False
-
-    def push(self, x16):
-        ev = getattr(self, "ramp_reset_ev", None)
-        if ev is not None and ev.is_set():
-            ev.clear()
-            if self.in_speech:
-                self.ramp_restart_pending = True
-            else:
-                self.ramp_idx = 0
-        rms = float(np.sqrt(np.mean(x16 ** 2)))
-        lvl = self.lvl
-        lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
-        self.lvl = lvl
-        thr = max(self.threshold, lvl * 0.22)
-        if self.on_rms:
-            self.on_rms(min(1.0, rms / 0.25))
-        if not self.in_speech:
-            self.pre.append(x16)
-            if len(self.pre) > 10:
-                self.pre.pop(0)
-            if rms > thr:
-                self.run += 1
-                if self.run >= 3:
-                    self.in_speech = True
-                    self.speech = list(self.pre)
-                    self.silent_blocks = 0
-            else:
-                self.run = 0
-        else:
-            self.speech.append(x16)
-            self.silent_blocks = self.silent_blocks + 1 if rms < thr else 0
-            dur = sum(len(s) for s in self.speech) / 16000.0
-            limit = (self.ramp_limits[min(self.ramp_idx, len(self.ramp_limits) - 1)]
-                     if self.ramp_limits else self.maxseg)
-            cut_silence = self.silent_blocks * 0.02 >= self.silence
-            cut_max = (not cut_silence) and dur >= limit
-            if cut_silence or cut_max:
-                seg = np.concatenate(self.speech).astype(np.float32)
-                self.speech, self.in_speech, self.silent_blocks, self.run, self.pre = [], False, 0, 0, []
-                if dur >= 0.12:      # emit short interjections too; the worker merges fragments < MERGE_MIN
-                    note = ""
-                    if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
-                        note = f" (ramp {self.ramp_idx + 1}/{len(self.ramp_limits)})"
-                    self.emit(seg, cut_max)
-                    if self.log:
-                        self.log(f"chunk {dur:.1f}s{note}")
-                    if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
-                        self.ramp_idx += 1
-                    if self.ramp_restart_pending:
-                        self.ramp_restart_pending = False
-                        self.ramp_idx = 0
-
-
 def _preload_cuda_libs() -> int:
     """Linux: CTranslate2 dlopens libcublas/libcudnn by soname; preload the pip nvidia wheels
     with RTLD_GLOBAL so GPU whisper works without a system CUDA toolkit / LD_LIBRARY_PATH."""
@@ -3776,119 +3321,7 @@ UI_FAMILY = "Segoe UI" if IS_WIN else "DejaVu Sans"
 MONO_FAMILY = "Consolas" if IS_WIN else "DejaVu Sans Mono"
 INFO_WRAP = 320          # px wordwrap width for the click-only info cards
 
-# (title, body) for the little click-only (i) info cards; English strings are i18n keys (_t).
-INFO_TIPS = {
-    "wmodel": ("Whisper model",
-               "Speech recognition model. large-v3 = best quality (~3 GB VRAM); medium = balanced "
-               "and ~1.5× faster on GPU (~0.2 s saved per 9 s chunk); small = fastest / CPU-friendly. "
-               "Applied on next dub."),
-    "srclang": ("Source language:",
-                "Language spoken in the audio. Auto lets Whisper detect any of its 100 languages "
-                "(the dropdown lists 35 common shortcuts); pick one explicitly to skip detection. "
-                "Applied on next dub."),
-    "lock": ("Lock",
-             "On: Auto detects the source language once and keeps it for the whole session (fast, stable). "
-             "Off: follows the audio and re-detects on every chunk — handles streams that switch languages, "
-             "costs ~0.1 s extra per chunk on GPU (much more on CPU). Applies only when Source language is Auto."),
-    "maxseg": ("Max chunk (s):",
-               "Longest audio sent to Whisper at once. Larger = more context but more latency; "
-               "smaller = faster replies, choppier phrases. Default 9 s."),
-    "rampup": ("Ramp up",
-               "Fresh dubs begin with shorter max-cut chunks for faster first sound, adapted to "
-               "Max chunk and Silence gap: about 30% of Max chunk, then ×1.5 steps (at most 3), "
-               "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. The ramp restarts "
-               "after Clear voices and auto-resets. Pause-ended chunks are unaffected. Applies on "
-               "the next dub."),
-    "overlap": ("Overlap (s):",
-                "Audio carried from a max-cut chunk into the next chunk so words split at the "
-                "boundary can complete (0.1–0.85 s, default 0.3). Uncheck to disable overlap. "
-                "Larger overlap helps clipped words but adds more repeated boundary audio/text; "
-                "pause-ended chunks are not overlapped. Applies on the next dub."),
-    "vad": ("VAD floor:",
-            "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and "
-            "background noise. The threshold also rises automatically with louder audio."),
-    "silence": ("Silence gap (s):",
-                "Quiet time that ends a chunk and sends it to transcription. Smaller = lower latency, "
-                "more fragments; larger = fuller phrases."),
-    "target": ("Target language:",
-               "Language you hear in the dub. Auto = your PC's language (English if not voiced). "
-               "English uses Whisper translate directly; other targets use whisper transcribe → Hy-MT3 → "
-               "Qwen3-TTS. Switches live."),
-    "warmup": ("Warm up Whisper",
-               "On: while the TTS and translator servers start, load Whisper and run a short dummy "
-               "transcription so model load and cold first-inference cost are hidden behind server "
-               "startup. Off: load Whisper only after the servers are ready. Applies on the next Start."),
-    "collapse": ("Collapse repeated text (Whisper loop guard)",
-                 "Collapses Whisper repetition loops (e.g. 'X. X. X.' → 'X.') before translation and TTS. "
-                 "Keep on to avoid repeated dubbing on music or noise."),
-    "capture": ("Capture mode:",
-                "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) "
-                "captures only the chosen app and silences the original — you hear only the dub. Microphone captures "
-                "an input device and dubs your speech live."),
-    "micdev": ("Microphone:",
-               "Audio input device OpenDub listens to in Microphone mode (a microphone, headset, or virtual input). "
-               "Refresh rescans input devices. Use headphones or a virtual output for the dub to avoid acoustic feedback."),
-    "micguard": ("Mute mic while dub plays",
-                 "When on, microphone capture pauses while the dub plays so speakers cannot feed the dub back into the mic. "
-                 "Turn off when using headphones or a virtual output if you want to keep speaking during playback."),
-    "loopdev": ("Loopback device:",
-                "Audio input device OpenDub listens to (a system loopback or monitor source). "
-                "Refresh rescans devices."),
-    "appcap": ("App to capture:",
-               "The running app whose audio is captured (and muted in App mode), e.g. your browser or player."),
-    "dubout": ("Play dub to:",
-               "Output device for the dubbed speech. Pick a separate device or headphones if you don't "
-               "want the original to leak."),
-    "bg": ("Keep background music/noise (voices removed — App mode)",
-           "App mode only: removes voices with HT-Demucs and plays the music/noise bed under the dub. "
-           "First bed appears after ~9–15 s. Runs on the CPU by default; GPU mode is optional and needs "
-           "~8 GB of free graphics-card memory (set in opendub-config.json)."),
-    "voice": ("Voice:",
-              "Presets and cloned reference clips work with every target language — the spoken language "
-              "follows Target language. Realtime clone clones the live speaker: (unlimited live speakers) "
-              "builds a fresh clone from every chunk; (up to 8 live speakers) locks one ~8 s profile per "
-              "tracked speaker and turns diarization on; uncheck diarization for (1 live speaker), one "
-              "shared ~8 s profile."),
-    "gender": ("Match voice to speaker gender",
-               "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
-               "speaker; keeps your chosen voice if its gender fits. Ignored with Realtime clone."),
-    "diar": ("Different voice per speaker (diarization)",
-             "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
-             "gender-matched on first detection. With Realtime clone (up to 8 live speakers), each tracked "
-             "speaker gets a locked live voice; uncertain chunks reuse the last voice. Disabled in unlimited mode."),
-    "clearvoices": ("Clear voices",
-                    "Realtime clone only: discards the current live voice profiles (and diarization "
-                    "speaker IDs) so the next chunks rebuild voices from fresh speech. Use when a wrong "
-                    "voice gets locked."),
-    "autoreset": ("Auto-reset voices every",
-                  "Realtime clone (1 live speaker / up to 8 live speakers) only: automatically resets live voice "
-                  "profiles and diarization speaker IDs every set number of seconds while dubbing, so the next "
-                  "chunks rebuild voices from fresh speech instead of keeping a locked voice. Same effect as Clear voices."),
-    "autoresetgraceful": ("Graceful reset",
-                          "With diarization: when the auto-reset interval expires, waits for the tracked speaker "
-                          "to change before resetting voices, so the current speaker is not cut mid-turn. Without "
-                          "diarization (no speaker-change detection), falls back to the timed reset."),
-    "customref": ("Custom reference clip",
-                  "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
-                  "Used when 'Custom reference clip…' is selected; a matching transcript improves results."),
-    "vol": ("Vol", "Dub playback volume (0–100%). Applies live while dubbing."),
-    "bgvol": ("Bg", "Background music/noise bed volume (0–100%) when Keep background is on. Applies live."),
-    "uilang": ("UI:", "Interface language. Rebuilds the window live; does not change the dubbing language."),
-    "autostart": ("auto-start server",
-                  "Starts the local Qwen3-TTS server automatically at launch and keeps it available for dubbing."),
-    "dark": ("Dark mode", "Switches between the dark and light interface theme."),
-    "logfile": ("Log to file",
-                "Writes the session log (everything shown in the log box plus startup/build info) to "
-                "logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log inside the app folder. Keeps the latest "
-                "30 session logs. Off by default; enabling it also saves the current session so far. "
-                "No audio or API keys are written."),
-    "updates": ("Updates",
-                "Checks for updates. Source git checkouts follow their current branch (git fetch/pull --ff-only when "
-                "clean, then sync changed app files). Portable installs check the published release manifest, verify "
-                "SHA-256, and stage app/runtime updates; models, config and outputs stay untouched. Auto-update does "
-                "this at startup and every 4 hours; restart OpenDub to apply new code. Config: update_repo, "
-                "update_manifest_url."),
-}
+# Click-only (i) info-card text lives in scripts/ui_i18n.py (INFO_TIPS); English strings are i18n keys.
 
 
 if tk is None:
@@ -4419,43 +3852,13 @@ class OpenDubApp(_TkStub):
 
     # ---------- config ----------
     def _load_cfg(self):
-        cfg = dict(DEFAULTS)
+        raw = {}
         try:
             if CONFIG_FILE.exists():
-                cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
+                raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception:
-            pass
-        if abs(_as_float(cfg.get("threshold"), 0.003) - 0.012) < 1e-9:
-            cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
-        if abs(_as_float(cfg.get("maxseg"), 9.0) - 5.0) < 1e-9 or abs(_as_float(cfg.get("maxseg"), 9.0) - 8.0) < 1e-9:
-            cfg["maxseg"] = 9.0        # migrate old max-chunk defaults (5 s / 8 s) to the new 9 s default
-        if abs(_as_float(cfg.get("silence"), DEFAULTS["silence"]) - 0.5) < 1e-9 or abs(_as_float(cfg.get("silence"), DEFAULTS["silence"]) - 0.6) < 1e-9:
-            cfg["silence"] = 2.0       # migrate old silence-gap defaults (0.5 s / 0.6 s) to the new 2 s default
-        for k in ("threshold", "silence", "maxseg", "minseg"):
-            cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
-        cfg["auto_update"] = bool(cfg.get("auto_update", False))
-        cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
-        cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
-        cfg["use_overlap"] = bool(cfg.get("use_overlap", True))
-        cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
-        cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
-        cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
-        cfg["update_target"] = str(cfg.get("update_target") or "").strip()
-        cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
-        cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
-        cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
-        ul = str(cfg.get("ui_lang") or "auto").strip().lower()
-        cfg["ui_lang"] = ul if (ul == "auto" or ul in UI_LANG_LABEL_BY_CODE) else "auto"
-        cfg["lang_lock"] = bool(cfg.get("lang_lock", True))
-        cfg["capture_mode"] = str(cfg.get("capture_mode") or "app").strip().lower()
-        if cfg["capture_mode"] not in ("app", "loopback", "mic"):
-            cfg["capture_mode"] = "app"
-        cfg["mic_device"] = str(cfg.get("mic_device") or "").strip()
-        cfg["mic_bleed_guard"] = bool(cfg.get("mic_bleed_guard", False))
-        cfg["auto_reset_voices"] = bool(cfg.get("auto_reset_voices", False))
-        cfg["auto_reset_seconds"] = int(round(live_auto_reset_seconds(cfg)))
-        cfg["auto_reset_graceful"] = bool(cfg.get("auto_reset_graceful", True))
-        return cfg
+            raw = {}
+        return normalize_config(raw, DEFAULTS, UI_LANG_LABEL_BY_CODE)
 
     def _collect_cfg(self):
         def fnum(var, default):
@@ -4533,8 +3936,8 @@ class OpenDubApp(_TkStub):
                 data["last_out_id"] = data.get("last_out_id") or new.get("last_out_id") or ""
                 _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
                 self.cfg = dict(data)
-        except Exception:
-            pass
+        except Exception as e:
+            self._log_swallowed("save config", e)
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -5017,6 +4420,13 @@ class OpenDubApp(_TkStub):
     def _ui_log(self, s):
         self.ui_q.put(("log", s))
 
+    def _log_swallowed(self, where, exc):
+        seen = getattr(self, "_swallowed_seen", None)
+        if seen is None:
+            seen = set()
+            self._swallowed_seen = seen
+        log_swallowed_once(seen, self._ui_log, where, exc)
+
     def _append_log(self, line):
         stamped = time.strftime("%H:%M:%S ") + str(line)
         self.txt.configure(state="normal")
@@ -5097,8 +4507,8 @@ class OpenDubApp(_TkStub):
                     old.unlink()
                 except Exception:
                     pass
-        except Exception:
-            pass
+        except Exception as e:
+            self._log_swallowed("prune log files", e)
 
     def _on_log_to_file_toggle(self, *_):
         """Log to file checkbox: start/stop session logging immediately and save the preference."""
@@ -5978,8 +5388,8 @@ class OpenDubApp(_TkStub):
                 data["ui_lang"] = self._ui_lang
                 _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
                 self.cfg = dict(data)
-        except Exception:
-            pass
+        except Exception as e:
+            self._log_swallowed("persist UI language", e)
         try:
             self._info_hide()
             self._app_label_snap = self.v_app.get()
@@ -6023,8 +5433,8 @@ class OpenDubApp(_TkStub):
         try:
             if self.v_auto.get() and not tts_healthy():
                 threading.Thread(target=self._autostart_worker, daemon=True).start()
-        except Exception:
-            pass
+        except Exception as e:
+            self._log_swallowed("auto-start server", e)
 
     def _autostart_worker(self):
         # fresh install: runtime/models not downloaded yet -> do nothing (Setup / first-run dialog handles it)
@@ -6033,8 +5443,8 @@ class OpenDubApp(_TkStub):
             try:
                 if resolve_target_code(self.cfg.get("target_lang")) != "en" and mt_model_ok():
                     self._ensure_mt_server()
-            except Exception:
-                pass
+            except Exception as e:
+                self._log_swallowed("auto-start translator", e)
 
     def _auto_toggled(self):
         try:

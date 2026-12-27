@@ -1,0 +1,156 @@
+"""Whisper transcript cleanup helpers: repetition-loop collapse and overlap dedupe."""
+from __future__ import annotations
+
+import re
+
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?…؟۔。！？])\s+")
+_SENT_END = ".!?…؟۔。！？"
+
+
+def _alnum_key(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+def collapse_repeats(text: str):
+    """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
+    model loops the same sentence 13x). Returns (cleaned_text, removed_count).
+      - periodic sentence loop: 'A. B. A. B.' / 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 2x)
+      - consecutive identical sentences: 'A. A.' / 'A. A. A.' -> 'A.'
+      - word-level loop without punctuation: 'thank you thank you' -> 'thank you'
+        (repeated >= 2x; a single word needs >= 4x so emphasis like 'no no' survives)
+    """
+    t = (text or "").strip()
+    if not t:
+        return t, 0
+    removed = 0
+    # word-level loop: the whole text is a short unit repeated >= 2x (single word >= 4x)
+    words = t.split()
+    n = len(words)
+    if n >= 2:
+        for u in range(1, min(9, n // 2 + 1)):
+            if n % u:
+                continue
+            k = n // u
+            if k < (4 if u == 1 else 2):
+                continue
+            unit = [_alnum_key(w) for w in words[:u]]
+            if any(unit) and all(_alnum_key(words[i]) == unit[i % u] for i in range(n)):
+                t = " ".join(words[:u])
+                removed += k - 1
+                break
+    # sentence-level loops
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(t) if p.strip()]
+    if not parts:
+        return t, removed
+    keys = [_alnum_key(p) for p in parts]
+    if len(parts) >= 2:
+        for u in range(1, len(parts) // 2 + 1):
+            if (len(parts) % u == 0 and len(parts) // u >= 2
+                    and keys == keys[:u] * (len(parts) // u) and any(keys[:u])):
+                removed += len(parts) - u
+                parts = parts[:u]
+                keys = keys[:u]
+                break
+    # repeated consecutive block after an intro (e.g. Whisper loops one sentence containing an
+    # abbreviation/decimal like "Super Mario Bros. 3D." that the sentence splitter breaks into
+    # several parts, so neither the whole-text periodic check nor single-sentence dedupe matches)
+    i = 0
+    while i < len(parts) - 1:
+        found = False
+        max_u = min(12, (len(parts) - i) // 2)
+        for u in range(1, max_u + 1):
+            block = keys[i:i + u]
+            if not any(block):
+                continue
+            end = i + u
+            reps = 1
+            while end + u <= len(parts) and keys[end:end + u] == block:
+                end += u
+                reps += 1
+            if reps >= 2:
+                removed += (reps - 1) * u
+                parts = parts[:i + u] + parts[i + u * reps:]
+                keys = keys[:i + u] + keys[i + u * reps:]
+                found = True
+                break
+        if not found:
+            i += 1
+    out = []
+    prev = None
+    for p in parts:
+        key = _alnum_key(p)
+        if key and key == prev:
+            removed += 1
+            if p[-1] in _SENT_END and out and out[-1][-1] not in _SENT_END:
+                out[-1] = p
+            continue
+        out.append(p)
+        prev = key
+    out_text = " ".join(out).strip()
+    out_text, n_phrase = _collapse_phrase_loops(out_text)
+    return out_text, removed + n_phrase
+
+
+def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):
+    """Collapse consecutive repeated multi-word blocks anywhere (including comma-separated
+    phrases with no sentence punctuation), and a trailing partial repeat of the block.
+    Returns (cleaned_text, removed_repeat_count)."""
+    words = (text or "").split()
+    removed = 0
+    changed = True
+    while changed and len(words) >= 2 * min_words:
+        changed = False
+        keys = [_alnum_key(w) for w in words]
+        n = len(keys)
+        for u in range(min_words, min(max_block, n // 2) + 1):
+            for i in range(0, n - 2 * u + 1):
+                block = keys[i:i + u]
+                if not all(block) or keys[i + u:i + 2 * u] != block:
+                    continue
+                reps, end = 2, i + 2 * u
+                while end + u <= n and keys[end:end + u] == block:
+                    end += u
+                    reps += 1
+                tail = keys[end:]
+                prefix = 0
+                while prefix < min(len(tail), u) and tail[prefix] == block[prefix]:
+                    prefix += 1
+                drop_prefix = prefix if prefix >= max(2, u // 2) else 0
+                words = words[:i + u] + words[end + drop_prefix:]
+                removed += (reps - 1) + (1 if drop_prefix else 0)
+                changed = True
+                break
+            if changed:
+                break
+    return " ".join(words).strip(), removed
+
+
+def strip_overlap_prefix(prev_text: str, cur_text: str, max_words: int = 6):
+    """Drop words at the start of cur_text already spoken at the end of prev_text (repeated because
+    overlapping audio was prepended to the chunk). Returns (remaining_text, removed_text)."""
+    prev = (prev_text or "").strip()
+    cur = (cur_text or "").strip()
+    if not prev or not cur:
+        return cur, ""
+    pw, cw = prev.split(), cur.split()
+    if pw and cw:
+        pn = [_alnum_key(w) for w in pw]
+        cn = [_alnum_key(w) for w in cw]
+        for m in range(min(max_words, len(pn), len(cn)), 0, -1):
+            if any(cn[:m]) and pn[-m:] == cn[:m]:
+                return " ".join(cw[m:]).strip(), " ".join(cw[:m])
+    # scripts without word spaces (e.g. Chinese/Japanese): character-level overlap
+    if not any(ch.isspace() for ch in prev) and not any(ch.isspace() for ch in cur):
+        pn, cn = _alnum_key(prev), _alnum_key(cur)
+        for k in range(min(len(pn), len(cn), 24), 1, -1):
+            if pn.endswith(cn[:k]):
+                count = cut = 0
+                for i, ch in enumerate(cur):
+                    if ch.isalnum():
+                        count += 1
+                        if count >= k:
+                            cut = i + 1
+                            break
+                if cut:
+                    return cur[cut:].lstrip(" \t\r\n,.;:!?，。、；：！？"), cur[:cut]
+    return cur, ""

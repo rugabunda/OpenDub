@@ -402,7 +402,7 @@ Used when a git source checkout is found.
 
 - **Source checkout resolution:** `update_repo` in config → `OPENDUB_UPDATE_REPO` → the app's own folder if it is a git checkout → `source_repo` from `.opendub-build.json`.
 - **Target resolution:** `update_target` / `OPENDUB_INSTALL_DIR` (when it points at a valid separate install) → the running folder when the app runs from a plain install (not its source checkout) → otherwise no target (a source checkout updates itself; set `update_target` or `OPENDUB_INSTALL_DIR` to also sync to a separate install).
-- **What a check does:** dry-runs a file sync to count local source files that differ from the installed copy; if the source checkout has an `origin` remote and an attached branch, runs `git fetch --quiet --no-tags origin <branch>` and counts commits behind/ahead. Without an `origin` remote it checks local file differences only.
+- **What a check does:** dry-runs a file sync to count local source files that differ from the installed copy; if the source checkout has an `origin` remote and an attached branch, runs `git fetch --quiet --no-tags origin <branch>` and counts commits behind/ahead. Without an `origin` remote it checks local file differences only. Changes limited to docs, notes, and dev-only helper scripts (`.gitignore`, `README.md`, `docs/`, test/helper scripts) are synced with an app update but do not trigger **Update available** by themselves.
 - **What Install does:** if behind on `origin/<branch>`, runs `git pull --ff-only --no-edit` **only if tracked source files are clean and HEAD is not detached**; then syncs changed app files into the target folder (if resolved), leaving models, runtimes, and config untouched. Source updates are incremental git deltas, so they are smaller/faster than the portable archive path.
 - Any local edits to tracked app files in the installed target can be overwritten by a sync — make code changes in the source checkout instead.
 
@@ -527,13 +527,26 @@ python opendub.pyw --selftest
 | `scripts/speaker_gender.py` | Offline ONNX gender classifier with a pure NumPy/SciPy 40-MFCC front end |
 | `scripts/speaker_diarize.py` | Session speaker tracker built on polyvoice embeddings/clustering |
 | `scripts/background_sep.py` | HT-Demucs vocals ONNX wrapper and streaming overlap-add `BedStreamer` |
-| `scripts/ui_i18n.py` | `UI_LANGS` (11 languages), localized string tables, target-language labels, `_t()` / `set_ui_lang()` |
+| `scripts/ui_i18n.py` | `UI_LANGS` (11 languages), localized string tables, canonical `INFO_TIPS` cards, target-language labels, `_t()` / `set_ui_lang()` |
+| `scripts/text_guard.py` | Whisper repetition-loop collapse and overlap-prefix dedupe helpers |
+| `scripts/chunker.py` | VAD chunker, overlap settings, adaptive Ramp up limits |
+| `scripts/voice_book.py` | Live speech trimming, reference assembly, WAV encoding, `LiveVoiceBook` |
+| `scripts/config_store.py` | Config normalization/migrations and live auto-reset timing helpers |
+| `scripts/log_util.py` | One-time swallowed-exception logging helper |
 | `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
 | `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified patch-only/assets-only/runtime-only payloads, versioned runtime install) |
 | `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the patch-only and optional assets-only/runtime-only payloads |
 | `assets/` | Bundled default reference clip and transcript, 20 preset voice clips (`voices/`), splash GIF, demo video (`opendub-demo.mp4`) |
 | `models/`, `llama-cpp/`, `llama-cpp-linux/` | Downloaded model weights and runtimes (git-ignored; Whisper weights live in the Hugging Face cache) |
 | `tmp/`, `outputs/`, `_clips/` | Local temp/runtime locks and key, outputs, and recording scratch space (git-ignored) |
+
+### Tests
+
+The unittest suite covers the extracted helpers, config migrations, updater runtime-file filtering, and info-card translation coverage (no extra test runner needed):
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ### Developer scripts (standalone helpers, not imported by the GUI)
 
