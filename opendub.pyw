@@ -469,6 +469,18 @@ def live_auto_reset_due(cfg, last_t: float, now: float) -> bool:
     return bool(cfg.get("auto_reset_voices")) and (now - last_t) >= live_auto_reset_seconds(cfg)
 
 
+def engine_cfg_for_live_mode(cfg):
+    """Effective engine config: unlimited live speakers disables diarization and auto-reset/graceful,
+    while the saved config keeps those preferences for Realtime clone (1 live speaker)."""
+    if (cfg.get("voice_label") or "") == REALTIME_CLONE_LABEL:
+        out = dict(cfg)
+        out["speaker_voices"] = False
+        out["auto_reset_voices"] = False
+        out["auto_reset_graceful"] = False
+        return out
+    return cfg
+
+
 def live_graceful_reset_trigger(pending: bool, res, last_sid):
     """Return (trigger, current_sid) for a diarization result. trigger is True when a graceful
     auto-reset is pending and the known speaker differs from last_sid."""
@@ -2393,7 +2405,7 @@ class DubEngine:
                 do_clear = True
                 auto_reset_pending = False
                 t_last_clear = time.monotonic()
-            if live_clone and self.cfg.get("auto_reset_voices"):
+            if self._base_label == REALTIME_CLONE_SINGLE_LABEL and self.cfg.get("auto_reset_voices"):
                 auto_secs = live_auto_reset_seconds(self.cfg)
                 graceful = bool(self.cfg.get("auto_reset_graceful", True)) and bool(self.cfg.get("speaker_voices"))
                 if auto_reset_pending and not graceful:
@@ -4352,8 +4364,9 @@ class OpenDubApp(_TkStub):
         self._info_btn(v_gender_box, *INFO_TIPS["gender"]).pack(side="left", padx=(1, 0))
         v_diar_box = ttk.Frame(vmf)
         v_diar_box.pack(side="left", anchor="n", padx=(16, 0))
-        ttk.Checkbutton(v_diar_box, text=_t("Different voice per speaker (diarization)"), variable=self.v_diar,
-                        command=self._on_voice_mode_change).pack(side="left")
+        self.chk_diar = ttk.Checkbutton(v_diar_box, text=_t("Different voice per speaker (diarization)"),
+                                        variable=self.v_diar, command=self._on_voice_mode_change)
+        self.chk_diar.pack(side="left")
         self._info_btn(v_diar_box, *INFO_TIPS["diar"]).pack(side="left", padx=(1, 0))
         v_auto_stack = ttk.Frame(vmf)
         v_auto_stack.pack(side="left", anchor="n", padx=(10, 0))
@@ -4986,17 +4999,29 @@ class OpenDubApp(_TkStub):
     def _sync_voice_choice_ui(self):
         """Realtime clone follows the actual speaker, so gender matching does not apply."""
         try:
-            if self.v_voice.get() in REALTIME_CLONE_LABELS:
+            voice = self.v_voice.get()
+            if voice in REALTIME_CLONE_LABELS:
                 self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
                 self.btn_clear_voices.state(["!disabled"])
+            else:
+                self.chk_gender.state(["!disabled"])
+                self.btn_clear_voices.state(["disabled"])
+            if voice == REALTIME_CLONE_LABEL:
+                # Unlimited per-chunk clone: no speaker tracking, no auto-reset. Keep the saved
+                # checkbox values intact so Realtime clone (1 live speaker) restores them.
+                self.chk_diar.state(["disabled"])
+                self.chk_auto_reset.state(["disabled"])
+                self.sp_auto_reset.state(["disabled"])
+                self.chk_auto_reset_graceful.state(["disabled"])
+            elif voice == REALTIME_CLONE_SINGLE_LABEL:
+                self.chk_diar.state(["!disabled"])
                 self.chk_auto_reset.state(["!disabled"])
                 self.sp_auto_reset.state(["!disabled"])
                 self.chk_auto_reset_graceful.state(
                     ["!disabled"] if bool(self.v_auto_reset.get()) else ["disabled"])
             else:
-                self.chk_gender.state(["!disabled"])
-                self.btn_clear_voices.state(["disabled"])
+                self.chk_diar.state(["!disabled"])
                 self.chk_auto_reset.state(["disabled"])
                 self.sp_auto_reset.state(["disabled"])
                 self.chk_auto_reset_graceful.state(["disabled"])
@@ -5993,7 +6018,7 @@ class OpenDubApp(_TkStub):
         self.engine_busy = True
         self.btn_toggle.config(text=_t("■  Stop"))
         self.lbl_state.config(text=_t("starting…"))
-        threading.Thread(target=self._start_engine, args=(cfg,), daemon=True).start()
+        threading.Thread(target=self._start_engine, args=(engine_cfg_for_live_mode(cfg),), daemon=True).start()
 
     def _start_engine(self, cfg):
         try:
