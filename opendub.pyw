@@ -1873,6 +1873,7 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
 CHUNK_OVERLAP_S = 0.5   # prepend this much of a 9 s max-cut chunk to the next chunk to avoid clipped boundary words
+CHUNK_RAMP_S = (2.5, 4.0, 6.0)   # fresh-start max-chunk ramp (then the configured Max chunk, default 9 s)
 
 
 class _VadChunker:
@@ -1882,7 +1883,7 @@ class _VadChunker:
     attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
     register while loud sources don't trigger on their background."""
 
-    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None):
+    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=()):
         self.threshold = float(threshold)
         self.silence = float(silence)
         self.maxseg = float(maxseg)
@@ -1890,6 +1891,8 @@ class _VadChunker:
         self.on_rms = on_rms
         self.emit = emit
         self.log = log
+        self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
+        self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
         self.reset()
 
     def reset(self):
@@ -1899,6 +1902,7 @@ class _VadChunker:
         self.run = 0
         self.in_speech = False
         self.lvl = 0.0
+        self.ramp_idx = 0
 
     def push(self, x16):
         rms = float(np.sqrt(np.mean(x16 ** 2)))
@@ -1924,13 +1928,22 @@ class _VadChunker:
             self.speech.append(x16)
             self.silent_blocks = self.silent_blocks + 1 if rms < thr else 0
             dur = sum(len(s) for s in self.speech) / 16000.0
-            if self.silent_blocks * 0.02 >= self.silence or dur >= self.maxseg:
+            limit = (self.ramp_limits[min(self.ramp_idx, len(self.ramp_limits) - 1)]
+                     if self.ramp_limits else self.maxseg)
+            cut_silence = self.silent_blocks * 0.02 >= self.silence
+            cut_max = (not cut_silence) and dur >= limit
+            if cut_silence or cut_max:
                 seg = np.concatenate(self.speech).astype(np.float32)
                 self.speech, self.in_speech, self.silent_blocks, self.run, self.pre = [], False, 0, 0, []
                 if dur >= 0.12:      # emit short interjections too; the worker merges fragments < MERGE_MIN
-                    self.emit(seg)
+                    note = ""
+                    if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
+                        note = f" (ramp {self.ramp_idx + 1}/{len(self.ramp_limits)})"
+                    self.emit(seg, cut_max)
                     if self.log:
-                        self.log(f"chunk {dur:.1f}s")
+                        self.log(f"chunk {dur:.1f}s{note}")
+                    if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
+                        self.ramp_idx += 1
 
 
 def _preload_cuda_libs() -> int:
@@ -2466,24 +2479,28 @@ class DubEngine:
             if do_clear and live_clone:
                 _reset_live_voices(clear_note)
             try:
-                seg = self.chunks_q.get(timeout=0.25)
+                item = self.chunks_q.get(timeout=0.25)
                 is_idle = False
             except queue.Empty:
-                seg = None
+                item = None
                 is_idle = True
             if is_idle and pending is None:
                 continue
-            if (not is_idle) and seg is None:
+            if (not is_idle) and item is None:
                 break
-            if seg is _GAP:
+            if item is _GAP:
                 pending = None           # stale chunks were dropped: never splice non-contiguous audio
                 pending_overlap = None
                 prev_chunk_text = ""
                 continue
             seg_is_max_cut = False
+            if isinstance(item, tuple) and len(item) == 2:
+                seg, seg_is_max_cut = item
+            else:
+                seg = item
             if not is_idle:
                 try:
-                    seg_is_max_cut = (len(seg) / 16000.0) >= (maxseg_worker - 0.001)
+                    seg_is_max_cut = bool(seg_is_max_cut) or (len(seg) / 16000.0) >= (maxseg_worker - 0.001)
                 except Exception:
                     seg_is_max_cut = False
             now = time.time()
@@ -3252,9 +3269,9 @@ class DubEngine:
         cfg = self.cfg
         return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                            float(cfg.get("minseg", 0.8)), self.on_rms,
-                           emit=self._enqueue_chunk, log=self.log)
+                           emit=self._enqueue_chunk, log=self.log, ramp=CHUNK_RAMP_S)
 
-    def _enqueue_chunk(self, seg):
+    def _enqueue_chunk(self, seg, max_cut=False):
         # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
         # oldest waiting chunks so the dub keeps following the live audio instead of lagging minutes behind.
         try:
@@ -3268,7 +3285,7 @@ class DubEngine:
         except Exception:
             pass
         try:
-            self.chunks_q.put(seg)
+            self.chunks_q.put((seg, bool(max_cut)))
         except Exception:
             pass
 
