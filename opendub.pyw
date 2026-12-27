@@ -4213,17 +4213,24 @@ class OpenDubApp(_TkStub):
             except Exception:
                 return default
 
+        voice = self.v_voice.get()
+        is_unlimited = voice == REALTIME_CLONE_LABEL
+        is_single = voice == REALTIME_CLONE_SINGLE_LABEL
+        prefs = getattr(self, "_live_prefs", {})
         return {
-            "voice_mode": ("custom" if self.v_voice.get() == CUSTOM_VOICE_LABEL
-                           else "live" if self.v_voice.get() in REALTIME_CLONE_LABELS else "preset"),
-            "voice_label": self.v_voice.get(),
+            "voice_mode": ("custom" if voice == CUSTOM_VOICE_LABEL
+                           else "live" if voice in REALTIME_CLONE_LABELS else "preset"),
+            "voice_label": voice,
             "ref_path": self.v_ref.get().strip(),
             "ref_text": self.v_reftext.get().strip(),
             "gender_match": bool(self.v_gender.get()),
-            "speaker_voices": bool(self.v_diar.get()),
-            "auto_reset_voices": bool(self.v_auto_reset.get()),
+            "speaker_voices": (bool(prefs.get("speaker_voices", self.cfg.get("speaker_voices", False)))
+                               if is_unlimited else bool(self.v_diar.get())),
+            "auto_reset_voices": (bool(self.v_auto_reset.get()) if is_single
+                                  else bool(prefs.get("auto_reset_voices", self.cfg.get("auto_reset_voices", False)))),
             "auto_reset_seconds": self._auto_reset_secs(),
-            "auto_reset_graceful": bool(self.v_auto_reset_graceful.get()),
+            "auto_reset_graceful": (bool(self.v_auto_reset_graceful.get()) if is_single
+                                    else bool(prefs.get("auto_reset_graceful", self.cfg.get("auto_reset_graceful", True)))),
             "keep_background": bool(self.v_bg.get()),
             "keep_background_device": self.cfg.get("keep_background_device", "cpu"),
             "collapse_repeats": bool(self.v_collapse.get()),
@@ -4354,6 +4361,13 @@ class OpenDubApp(_TkStub):
         self.v_auto_reset = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_voices", False)))
         self.v_auto_reset_s = tk.StringVar(value=str(int(round(live_auto_reset_seconds(self.cfg)))))
         self.v_auto_reset_graceful = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_graceful", True)))
+        # Remember diarization/auto-reset/graceful for Realtime clone (1 live speaker); display-only
+        # checkboxes are unchecked+disabled while those controls do not apply.
+        self._live_prefs = {
+            "speaker_voices": bool(self.cfg.get("speaker_voices", False)),
+            "auto_reset_voices": bool(self.cfg.get("auto_reset_voices", False)),
+            "auto_reset_graceful": bool(self.cfg.get("auto_reset_graceful", True)),
+        }
         vmf = ttk.Frame(v)
         vmf.grid(row=2, column=0, columnspan=3, sticky="w", pady=(3, 0))
         v_gender_box = ttk.Frame(vmf)
@@ -5000,6 +5014,8 @@ class OpenDubApp(_TkStub):
         """Realtime clone follows the actual speaker, so gender matching does not apply."""
         try:
             voice = self.v_voice.get()
+            is_unlimited = voice == REALTIME_CLONE_LABEL
+            is_single = voice == REALTIME_CLONE_SINGLE_LABEL
             if voice in REALTIME_CLONE_LABELS:
                 self.v_gender.set(False)      # don't show a checked-but-disabled box
                 self.chk_gender.state(["disabled"])
@@ -5007,21 +5023,23 @@ class OpenDubApp(_TkStub):
             else:
                 self.chk_gender.state(["!disabled"])
                 self.btn_clear_voices.state(["disabled"])
-            if voice == REALTIME_CLONE_LABEL:
-                # Unlimited per-chunk clone: no speaker tracking, no auto-reset. Keep the saved
-                # checkbox values intact so Realtime clone (1 live speaker) restores them.
+            if is_unlimited:
+                # Disabled and visually off; remembered settings come back in 1-live-speaker mode.
                 self.chk_diar.state(["disabled"])
-                self.chk_auto_reset.state(["disabled"])
-                self.sp_auto_reset.state(["disabled"])
-                self.chk_auto_reset_graceful.state(["disabled"])
-            elif voice == REALTIME_CLONE_SINGLE_LABEL:
+                self.v_diar.set(False)
+            else:
                 self.chk_diar.state(["!disabled"])
+                self.v_diar.set(bool(self._live_prefs.get("speaker_voices", False)))
+            if is_single:
+                self.v_auto_reset.set(bool(self._live_prefs.get("auto_reset_voices", False)))
+                self.v_auto_reset_graceful.set(bool(self._live_prefs.get("auto_reset_graceful", True)))
                 self.chk_auto_reset.state(["!disabled"])
                 self.sp_auto_reset.state(["!disabled"])
                 self.chk_auto_reset_graceful.state(
                     ["!disabled"] if bool(self.v_auto_reset.get()) else ["disabled"])
             else:
-                self.chk_diar.state(["!disabled"])
+                self.v_auto_reset.set(False)
+                self.v_auto_reset_graceful.set(False)
                 self.chk_auto_reset.state(["disabled"])
                 self.sp_auto_reset.state(["disabled"])
                 self.chk_auto_reset_graceful.state(["disabled"])
@@ -5065,6 +5083,10 @@ class OpenDubApp(_TkStub):
                 secs = self.engine.set_auto_reset(enabled, secs, graceful=graceful)
             except Exception:
                 pass
+        try:
+            self._live_prefs["auto_reset_voices"] = enabled
+        except Exception:
+            pass
         self.cfg["auto_reset_voices"] = enabled
         self.cfg["auto_reset_seconds"] = secs
         self.cfg["auto_reset_graceful"] = graceful
@@ -5080,6 +5102,10 @@ class OpenDubApp(_TkStub):
     def _on_auto_reset_graceful_change(self, *_):
         """Graceful auto-reset toggled: save and apply live to a running engine."""
         graceful = bool(self.v_auto_reset_graceful.get())
+        try:
+            self._live_prefs["auto_reset_graceful"] = graceful
+        except Exception:
+            pass
         old = bool(self.cfg.get("auto_reset_graceful", True))
         if graceful == old:
             return
@@ -5098,6 +5124,10 @@ class OpenDubApp(_TkStub):
         """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""
         self.cfg["gender_match"] = bool(self.v_gender.get())
         self.cfg["speaker_voices"] = bool(self.v_diar.get())
+        try:
+            self._live_prefs["speaker_voices"] = self.cfg["speaker_voices"]
+        except Exception:
+            pass
         if self.engine is not None:
             try:
                 self.engine.cfg["gender_match"] = self.cfg["gender_match"]
