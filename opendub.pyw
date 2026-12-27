@@ -1967,7 +1967,7 @@ class _VadChunker:
     attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
     register while loud sources don't trigger on their background."""
 
-    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=()):
+    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=(), ramp_reset_ev=None):
         self.threshold = float(threshold)
         self.silence = float(silence)
         self.maxseg = float(maxseg)
@@ -1977,6 +1977,7 @@ class _VadChunker:
         self.log = log
         self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
         self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
+        self.ramp_reset_ev = ramp_reset_ev
         self.reset()
 
     def reset(self):
@@ -1987,8 +1988,16 @@ class _VadChunker:
         self.in_speech = False
         self.lvl = 0.0
         self.ramp_idx = 0
+        self.ramp_restart_pending = False
 
     def push(self, x16):
+        ev = getattr(self, "ramp_reset_ev", None)
+        if ev is not None and ev.is_set():
+            ev.clear()
+            if self.in_speech:
+                self.ramp_restart_pending = True
+            else:
+                self.ramp_idx = 0
         rms = float(np.sqrt(np.mean(x16 ** 2)))
         lvl = self.lvl
         lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
@@ -2028,6 +2037,9 @@ class _VadChunker:
                         self.log(f"chunk {dur:.1f}s{note}")
                     if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
                         self.ramp_idx += 1
+                    if self.ramp_restart_pending:
+                        self.ramp_restart_pending = False
+                        self.ramp_idx = 0
 
 
 def _preload_cuda_libs() -> int:
@@ -2110,6 +2122,7 @@ class DubEngine:
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
         self._clear_voices_ev = threading.Event()
+        self._ramp_reset_ev = threading.Event()
         self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"),
                                          cfg.get("mic_device", ""))
         self._win_out = None          # active PortAudio output stream (aborted on stop)
@@ -2554,6 +2567,10 @@ class DubEngine:
                     tr.reset()
                 except Exception:
                     pass
+            try:
+                self._ramp_reset_ev.set()
+            except Exception:
+                pass
             if note:
                 self.log(f"realtime clone: voices reset{note} — rebuilding live profiles")
             else:
@@ -3386,7 +3403,8 @@ class DubEngine:
                 if cfg.get("ramp_up", True) else ())
         return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                            float(cfg.get("minseg", 0.8)), self.on_rms,
-                           emit=self._enqueue_chunk, log=self.log, ramp=ramp)
+                           emit=self._enqueue_chunk, log=self.log, ramp=ramp,
+                           ramp_reset_ev=self._ramp_reset_ev)
 
     def _enqueue_chunk(self, seg, max_cut=False):
         # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
@@ -3777,8 +3795,9 @@ INFO_TIPS = {
     "rampup": ("Ramp up",
                "Fresh dubs begin with shorter max-cut chunks for faster first sound, adapted to "
                "Max chunk and Silence gap: about 30% of Max chunk, then ×1.5 steps (at most 3), "
-               "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. Pause-ended chunks "
-               "are unaffected. Applies on the next dub."),
+               "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. The ramp restarts "
+               "after Clear voices and auto-resets. Pause-ended chunks are unaffected. Applies on "
+               "the next dub."),
     "overlap": ("Overlap (s):",
                 "Audio carried from a max-cut chunk into the next chunk so words split at the "
                 "boundary can complete (0.1–0.85 s, default 0.3). Uncheck to disable overlap. "
