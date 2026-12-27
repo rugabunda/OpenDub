@@ -50,10 +50,14 @@ class TextGuardTests(unittest.TestCase):
     def test_confidence_filter_drops_non_speech_segments(self):
         hallucination = SimpleNamespace(text="Thank you for watching", no_speech_prob=0.9, avg_logprob=-0.97)
         self.assertEqual(accepted_transcript([hallucination]), ("", 1))
+        very_low = SimpleNamespace(text="Thank you very much.", no_speech_prob=0.78, avg_logprob=-1.10)
+        self.assertEqual(accepted_transcript([very_low]), ("", 1))
         genuine = SimpleNamespace(text="Saudi Arabia under pressure", no_speech_prob=0.56, avg_logprob=-0.90)
         self.assertEqual(accepted_transcript([genuine]), ("Saudi Arabia under pressure", 0))
         borderline_real = SimpleNamespace(text="quiet but real speech", no_speech_prob=0.62, avg_logprob=-1.0)
         self.assertEqual(accepted_transcript([borderline_real]), ("quiet but real speech", 0))
+        quiet_real = SimpleNamespace(text="and you will be a stupid Israel", no_speech_prob=0.72, avg_logprob=-0.936)
+        self.assertEqual(accepted_transcript([quiet_real]), ("and you will be a stupid Israel", 0))
         mixed = [genuine, hallucination]
         self.assertEqual(accepted_transcript(mixed), ("Saudi Arabia under pressure", 1))
         self.assertEqual(accepted_transcript([SimpleNamespace(text="no metrics")]),

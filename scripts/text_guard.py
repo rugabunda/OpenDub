@@ -12,14 +12,14 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
-def accepted_transcript(segments, no_speech_cut: float = 0.65,
-                        logprob_cut: float = -0.9) -> tuple[str, int]:
-    """Join Whisper segments, dropping low-confidence/non-speech ones.
+def accepted_transcript(segments, no_speech_cut: float = 0.85, logprob_cut: float = -0.9,
+                        logprob_floor: float = -1.07) -> tuple[str, int]:
+    """Join Whisper segments, dropping clear non-speech/low-confidence ones.
 
-    A segment is rejected when Whisper itself says it is probably non-speech AND its average
-    log-probability is low (`no_speech_prob >= no_speech_cut` and `avg_logprob <= logprob_cut`).
-    This is language- and stream-independent (no phrase lists) and catches music/noise
-    hallucinations while keeping genuine quiet speech whose log-probability is reasonable.
+    Rejects a segment when either its average log-probability is very low (`<= logprob_floor`)
+    or Whisper says it is probably non-speech with low confidence (`no_speech_prob >= no_speech_cut`
+    and `avg_logprob <= logprob_cut`). Genuine quiet speech around no_speech 0.6-0.75 and
+    logprob -0.9 to -1.05 is preserved. Language/stream independent (no phrase lists).
     Returns (text, dropped_segment_count).
     """
     kept, dropped = [], 0
@@ -35,7 +35,7 @@ def accepted_transcript(segments, no_speech_cut: float = 0.65,
             lp = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
         except Exception:
             lp = 0.0
-        if ns >= no_speech_cut and lp <= logprob_cut:
+        if lp <= logprob_floor or (ns >= no_speech_cut and lp <= logprob_cut):
             dropped += 1
             continue
         kept.append(text)
