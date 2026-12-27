@@ -17,3 +17,4 @@ __pycache__/
 /.venv/
 *.log
 /docs/WHATSNEW-v0.1.28.md
+/recordings/

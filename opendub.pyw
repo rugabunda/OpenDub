@@ -148,6 +148,7 @@ from voice_book import (  # noqa: E402
     split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
 )
 from log_util import log_swallowed_once  # noqa: E402
+from output_recorder import OutputRecorder  # noqa: E402
 
 
 def _ui_target_label(lbl: str) -> str:
@@ -271,6 +272,7 @@ def diarize_models_ok() -> bool:
 
 CONFIG_FILE = Path(os.environ.get("OPENDUB_CONFIG") or (ROOT / "opendub-config.json"))
 LOGS_DIR = Path(os.environ.get("OPENDUB_LOGS_DIR") or (ROOT / "logs"))
+RECORDINGS_DIR = Path(os.environ.get("OPENDUB_RECORDINGS_DIR") or (ROOT / "recordings"))
 LOG_KEEP = 30
 TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
@@ -755,6 +757,7 @@ DEFAULTS = {
     "auto_server": True,
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
     "log_to_file": False,      # write session log to logs/OpenDub-v<version>-<date>-<time>.log
+    "record_output": False,    # record the dub output to recordings/ with subtitle/JSON sidecars
     "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
     "update_target": "",       # optional installed folder override (default: auto-detect)
     "update_manifest_url": "", # portable release manifest URL override (default: GitHub latest.json)
@@ -1656,13 +1659,14 @@ def warm_whisper_model(wm):
 class DubEngine:
     """capture loopback -> VAD chunks -> whisper translate -> /tts -> playback"""
 
-    def __init__(self, cfg, ref_b64, log, on_rms=None, ref_text="", preloaded_whisper=None):
+    def __init__(self, cfg, ref_b64, log, on_rms=None, ref_text="", preloaded_whisper=None, recorder=None):
         self.cfg = cfg
         self.ref_b64 = ref_b64
         self.ref_text = ref_text
         self.log = log
         self.on_rms = on_rms
         self._preloaded_whisper = preloaded_whisper   # (wm, dev, elapsed, model_name)
+        self.recorder = recorder
         self.stop_ev = threading.Event()
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
@@ -1771,6 +1775,11 @@ class DubEngine:
         self._mt_ready.set()
 
     def start(self):
+        if self.recorder is not None:
+            try:
+                self.recorder.reset()
+            except Exception:
+                pass
         self._app_sink_state = None
         if IS_WIN:
             self._pa = pa.PyAudio()
@@ -1785,6 +1794,11 @@ class DubEngine:
             self._threads.append(t)
 
     def stop(self, join_timeout: float = 4.0):
+        if self.recorder is not None:
+            try:
+                self.recorder.stop("dubbing stopped")
+            except Exception:
+                pass
         self.stop_ev.set()
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
         self.chunks_q.put(None)
@@ -2478,7 +2492,7 @@ class DubEngine:
                 continue
             if self.stop_ev.is_set():
                 break                    # stopped while TTS was generating: never enqueue after Stop
-            self.audio_q.put(au)
+            self.audio_q.put((au, spoken))
             recent.append(norm)
             del recent[:-3]
             mt_part = f" → mt {mt_t:.1f}s" if whisper_task == "transcribe" else ""
@@ -2792,12 +2806,20 @@ class DubEngine:
             self._win_out = out
             while not self.stop_ev.is_set():
                 try:
-                    au = self.audio_q.get(timeout=0.2)
+                    item = self.audio_q.get(timeout=0.04)
                 except queue.Empty:
+                    if self.recorder is not None:
+                        self.recorder.tick()
                     continue
-                if au is None:
+                if item is None:
                     break
+                if isinstance(item, tuple) and len(item) == 2:
+                    au, text = item
+                else:
+                    au, text = item, ""
                 self.playing.set()
+                if self.recorder is not None:
+                    self.recorder.cue_begin(text)
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
@@ -2806,8 +2828,12 @@ class DubEngine:
                         vol = self.volume
                         if vol < 0.999:
                             blk = blk * vol
+                        if self.recorder is not None:
+                            self.recorder.feed(blk[:, 0], self.out_sr)
                         out.write(blk.tobytes())
                         pos += 2048
+                    if self.recorder is not None:
+                        self.recorder.cue_end()
                     if not self.stop_ev.is_set():
                         # keep the loopback self-capture guard on until PortAudio's buffer has drained
                         try:
@@ -2816,8 +2842,12 @@ class DubEngine:
                             lat = 0.0
                         t_end = time.time() + min(1.5, max(0.08, lat + 0.15))
                         while time.time() < t_end and not self.stop_ev.is_set():
+                            if self.recorder is not None:
+                                self.recorder.tick()
                             time.sleep(0.02)
                 finally:
+                    if self.recorder is not None:
+                        self.recorder.cue_end()
                     self.playing.clear()
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -2855,12 +2885,20 @@ class DubEngine:
             self._linux_player_proc = proc
             while not self.stop_ev.is_set():
                 try:
-                    au = self.audio_q.get(timeout=0.2)
+                    item = self.audio_q.get(timeout=0.04)
                 except queue.Empty:
+                    if self.recorder is not None:
+                        self.recorder.tick()
                     continue
-                if au is None:
+                if item is None:
                     break
+                if isinstance(item, tuple) and len(item) == 2:
+                    au, text = item
+                else:
+                    au, text = item, ""
                 self.playing.set()
+                if self.recorder is not None:
+                    self.recorder.cue_begin(text)
                 try:
                     step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
                     t_next = time.time()
@@ -2869,20 +2907,31 @@ class DubEngine:
                             break
                         blk = au[k:k + step]
                         vol = self.volume
-                        pcm = (np.clip(blk * vol, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                        if vol < 0.999:
+                            blk = blk * vol
+                        if self.recorder is not None:
+                            self.recorder.feed(blk, self.out_sr)
+                        pcm = (np.clip(blk, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
                         proc.stdin.write(pcm)                # blocks only while pacat's pipe is full
                         proc.stdin.flush()
                         t_next += len(blk) / float(self.out_sr)
                         delay = t_next - time.time()
-                        if delay > 0:
-                            time.sleep(min(delay, 0.25))
-                        elif delay < -0.5:
+                        while delay > 0 and not self.stop_ev.is_set():
+                            if self.recorder is not None:
+                                self.recorder.tick()
+                            time.sleep(min(delay, 0.05))
+                            delay = t_next - time.time()
+                        if delay < -0.5:
                             t_next = time.time()             # stalled (server hiccup): resync, don't burst
+                    if self.recorder is not None:
+                        self.recorder.cue_end()
                 except Exception as e:
                     if not self.stop_ev.is_set():
                         self.log(f"playback error: {e}")
                     break
                 finally:
+                    if self.recorder is not None:
+                        self.recorder.cue_end()
                     self.playing.clear()
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -3361,6 +3410,7 @@ class OpenDubApp(_TkStub):
         self._setup_thread = None
         self._setup_cancel = None
         self.ui_q = queue.Queue()
+        self._output_recorder = OutputRecorder(RECORDINGS_DIR, preroll_seconds=15.0, log=self._ui_log)
         self._session_log = []
         self._log_fh = None
         self._log_path = ""
@@ -3912,6 +3962,7 @@ class OpenDubApp(_TkStub):
             "auto_server": bool(self.v_auto.get()),
             "auto_update": bool(self.v_auto_update.get()),
             "log_to_file": bool(self.v_log_to_file.get()),
+            "record_output": bool(self.v_record_output.get()),
             "update_repo": self.cfg.get("update_repo", ""),
             "update_target": self.cfg.get("update_target", ""),
             "update_manifest_url": self.cfg.get("update_manifest_url", ""),
@@ -4246,13 +4297,21 @@ class OpenDubApp(_TkStub):
         self._update_fit()
         self._update_lang_lock_state()
 
-        # controls
+        # controls: status line above the Start/Stop + Record output row
         bar = ttk.Frame(frm)
         bar.pack(fill="x", pady=(4, 2))
-        self.btn_toggle = ttk.Button(bar, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
+        leftbar = ttk.Frame(bar)
+        leftbar.pack(side="left", anchor="n")
+        self.lbl_state = ttk.Label(leftbar, text=_t("idle"))
+        self.lbl_state.grid(row=0, column=0, sticky="w")
+        ctrl = ttk.Frame(leftbar)
+        ctrl.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self.btn_toggle = ttk.Button(ctrl, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
         self.btn_toggle.pack(side="left")
-        self.lbl_state = ttk.Label(bar, text=_t("idle"))
-        self.lbl_state.pack(side="left", padx=12)
+        self.v_record_output = tk.BooleanVar(value=bool(self.cfg.get("record_output", False)))
+        self.chk_record_output = ttk.Checkbutton(ctrl, text=_t("Record output"), variable=self.v_record_output,
+                                                 command=self._on_record_output_toggle)
+        self.chk_record_output.pack(side="left", padx=(10, 0))
         # voice level meter with the volume slider directly beneath it: meter and slider share the same
         # grid column (identical left/right edges, 230 px); "Vol 100%" sits to the left, outside the meter
         right = ttk.Frame(bar)
@@ -4532,6 +4591,43 @@ class OpenDubApp(_TkStub):
                     self._log_fh = None
                     self._log_path = ""
             self._ui_log("log to file: off")
+        self._save_cfg()
+
+    def _recording_meta(self, cfg=None):
+        c = cfg or self.cfg
+        return {
+            "app": "OpenDub",
+            "version": app_version(),
+            "model": c.get("model", ""),
+            "source_lang": c.get("lang", ""),
+            "target_lang": c.get("target_lang", ""),
+            "voice_label": c.get("voice_label", ""),
+            "capture_mode": c.get("capture_mode", ""),
+            "capture": c.get("capture", ""),
+            "app_pid": int(c.get("app_pid") or 0),
+            "output": c.get("output", ""),
+            "volume": int(c.get("volume", 100) or 0),
+            "keep_background": bool(c.get("keep_background", False)),
+        }
+
+    def _on_record_output_toggle(self, *_):
+        """Record output checkbox: start now (with 15 s pre-roll) or arm for the next dubbing start."""
+        on = bool(self.v_record_output.get())
+        self.cfg["record_output"] = on
+        if on:
+            if self.engine is not None and not self.engine_busy:
+                try:
+                    res = self._output_recorder.start(meta=self._recording_meta(self.cfg), include_preroll=True)
+                    if res.get("pending"):
+                        self._ui_log("record output: on — starts when the first dub audio plays")
+                except Exception as e:
+                    self._ui_log(f"record output failed to start: {_short_err(e)}")
+                    self.v_record_output.set(False)
+                    self.cfg["record_output"] = False
+            else:
+                self._ui_log("record output: on — starts with dubbing")
+        else:
+            self._output_recorder.stop("record output off")
         self._save_cfg()
 
     def _pump(self):
@@ -5024,6 +5120,10 @@ class OpenDubApp(_TkStub):
                 "Models and custom reference files are not deleted.",
                 yesno=True, ok_text="Yes", cancel_text="No"):
             return
+        try:
+            self._output_recorder.stop("reset defaults")
+        except Exception:
+            pass
         keep_keys = ("update_repo", "update_target", "update_manifest_url", "win_geom")
         keep = {k: self.cfg.get(k, DEFAULTS.get(k)) for k in keep_keys}
         new_cfg = dict(DEFAULTS)
@@ -5999,6 +6099,10 @@ class OpenDubApp(_TkStub):
             self.engine = None
             self.btn_toggle.config(text=_t("▶  Start dubbing"))
             self.lbl_state.config(text=_t("idle"))
+            try:
+                self._output_recorder.stop("dubbing stopped")
+            except Exception:
+                pass
             self._save_cfg()
             t = threading.Thread(target=eng.stop, daemon=True)
             t.start()
@@ -6128,9 +6232,17 @@ class OpenDubApp(_TkStub):
             eng = DubEngine(cfg, ref_b64,
                             log=lambda s: self.ui_q.put(("log", s)),
                             on_rms=lambda v: self.ui_q.put(("rms", v)),
-                            ref_text=ref_text, preloaded_whisper=preloaded)
+                            ref_text=ref_text, preloaded_whisper=preloaded,
+                            recorder=self._output_recorder)
             self.engine = eng
             eng.start()
+            if cfg.get("record_output"):
+                try:
+                    res = self._output_recorder.start(meta=self._recording_meta(cfg), include_preroll=False)
+                    if res.get("pending"):
+                        self.ui_q.put(("log", "record output: on — starts on first dub audio"))
+                except Exception as e:
+                    self.ui_q.put(("log", f"record output failed to start: {_short_err(e)}"))
             self.ui_q.put(("state", "listening — dubbing live"))
         except Exception as e:
             self._ui_log(f"start failed: {e}")
@@ -6153,6 +6265,10 @@ class OpenDubApp(_TkStub):
         if getattr(self, "_closing", False):
             return
         self._closing = True
+        try:
+            self._output_recorder.stop("app closing")
+        except Exception:
+            pass
         try:
             self._info_hide()
         except Exception:

@@ -271,6 +271,13 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 | **Warm up Whisper** | On | While the TTS (and translator) servers start, loads Whisper and runs a short dummy transcription in parallel, hiding model load and cold first-inference cost behind server startup. Off loads Whisper only after the servers are ready. Applies on the next Start. |
 | **Reset to defaults** | — | Bottom-right button in the Engine panel, with a Yes/No confirmation: resets all settings to the installation defaults (`DEFAULTS`) while keeping update wiring (`update_repo`/`update_target`/`update_manifest_url`) and window geometry. Models and custom reference files are not deleted; the running dub keeps its current engine settings until stopped/started. |
 
+### Output recording
+
+- **Record output** (checkbox beside **Start/Stop**, below the status line): records the dubbed playback voice (mono 48 kHz 16-bit WAV, after **Vol**) to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav`. The recording timeline is continuous realtime (silence gaps included).
+- Toggling it on during a dub includes up to **15 s of pre-roll** already played; toggling off or stopping dubbing finalizes the file and logs its path.
+- Sidecars share the recording name: `.json` (settings metadata + cue timestamps), `.srt`, and `.vtt` with chunk-level transcript timing aligned to the WAV timeline.
+- The checkbox state persists via `record_output` (default off). The background music/noise bed is not mixed into the recording.
+
 ### Window, theme, and server options
 
 - **UI selector (title bar):** switches among 11 languages immediately, preserving the log and any running dub. Target-language names in the dropdown are localized too.
@@ -350,6 +357,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `auto_server` | `true` | Auto-start and watch the local TTS server |
 | `auto_update` | `false` | Automatically install updates found by the periodic checker |
 | `log_to_file` | `false` | Write the session log to `logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log` (latest 30 kept); footer **Log to file** toggle saves the current session when turned on |
+| `record_output` | `false` | **Record output** checkbox beside Start/Stop: record the dub voice output to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav` with 15 s pre-roll and `.json`/`.srt`/`.vtt` sidecars |
 | `update_repo` / `update_target` | `""` / `""` | Optional explicit source git checkout and installed folder for git/sync updates |
 | `update_manifest_url` | `""` | Portable-install release manifest URL override (default: GitHub `latest.json`; non-portable installs use git updates instead) |
 
@@ -533,6 +541,8 @@ python opendub.pyw --selftest
 | `scripts/voice_book.py` | Live speech trimming, reference assembly, WAV encoding, `LiveVoiceBook` |
 | `scripts/config_store.py` | Config normalization/migrations and live auto-reset timing helpers |
 | `scripts/log_util.py` | One-time swallowed-exception logging helper |
+| `scripts/output_recorder.py` | Dub output recorder: realtime timeline, 15 s pre-roll, WAV + JSON/SRT/VTT cue sidecars |
+| `scripts/capture_stream.py` | Debug source-stream capture: rotating 16 kHz WAV segments, session/status metadata, OpenDub log event flags |
 | `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
 | `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified patch-only/assets-only/runtime-only payloads, versioned runtime install) |
 | `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the patch-only and optional assets-only/runtime-only payloads |

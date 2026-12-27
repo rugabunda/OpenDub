@@ -36,6 +36,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
         cfg[k] = _as_float(cfg.get(k), defaults[k])        # bad values in the JSON never crash startup
     cfg["auto_update"] = bool(cfg.get("auto_update", False))
     cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
+    cfg["record_output"] = bool(cfg.get("record_output", False))
     cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
     cfg["use_overlap"] = bool(cfg.get("use_overlap", True))
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)

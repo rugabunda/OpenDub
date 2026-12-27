@@ -19,6 +19,10 @@ class InfoTipsTests(unittest.TestCase):
                         missing.append((lang, key, field))
         self.assertEqual(missing, [])
 
+    def test_record_output_label_translated(self):
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Record output"), lang)
+
     def test_shared_info_tips_and_single_source(self):
         self.assertGreaterEqual(len(ui_i18n.INFO_TIPS), 30)
         for key in ("wmodel", "overlap", "rampup", "warmup", "logfile", "updates", "voice"):

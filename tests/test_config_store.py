@@ -63,6 +63,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(cfg_bad["ui_lang"], "auto")
         self.assertEqual(cfg_bad["chunk_overlap"], 0.3)
         self.assertEqual(cfg_bad["auto_reset_seconds"], 1)
+        self.assertFalse(cfg_bad["record_output"])
+        self.assertTrue(normalize_config({"record_output": 1}, DEFAULTS, UI_LANGS)["record_output"])
 
     def test_live_auto_reset_timing(self):
         self.assertEqual(live_auto_reset_seconds({}), 240)

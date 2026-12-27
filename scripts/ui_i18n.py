@@ -1726,6 +1726,22 @@ _WARMUP_T = {
 for _lang, (_lbl, _body) in _WARMUP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Warm up Whisper": _lbl, _WARMUP_EN: _body})
 
+# ---------- Record output checkbox ----------
+_RECORD_OUTPUT_T = {
+    "es": "Grabar salida",
+    "fr": "Enregistrer la sortie",
+    "de": "Ausgabe aufnehmen",
+    "it": "Registra uscita",
+    "pt": "Gravar saída",
+    "ru": "Записать выход",
+    "ja": "出力を録音",
+    "ko": "출력 녹음",
+    "zh": "录制输出",
+    "ar": "تسجيل الخرج",
+}
+for _lang, _txt in _RECORD_OUTPUT_T.items():
+    UI_STRINGS.setdefault(_lang, {})["Record output"] = _txt
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
