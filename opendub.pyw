@@ -196,7 +196,7 @@ def _voice_label_aliases() -> dict:
 
 def list_voice_choices():
     """[(label, ref_path)] — realtime clone (default), bundled voice, assets/voices/*.wav, custom."""
-    out = [(REALTIME_CLONE_LABEL, "live"), (REALTIME_CLONE_SINGLE_LABEL, "live"),
+    out = [(REALTIME_CLONE_LABEL, "live"), (REALTIME_CLONE_SINGLE_DIAR_LABEL, "live"),
            (DEFAULT_VOICE_LABEL, None)]
     try:
         if VOICES_DIR.is_dir():
@@ -4466,8 +4466,7 @@ class OpenDubApp(_TkStub):
         self.v_diar = tk.BooleanVar(value=bool(self.cfg.get("speaker_voices", False)))
         self.voice_choices = list_voice_choices()
         self._voice_map = {lbl: p for lbl, p in self.voice_choices if p and p not in ("custom", "live")}
-        labels = [self._live_single_label() if lbl == REALTIME_CLONE_SINGLE_LABEL else lbl
-                  for lbl, _ in self.voice_choices]
+        labels = [lbl for lbl, _ in self.voice_choices]
         self.v_voice = tk.StringVar()
         self._lbl_info(v, "Voice:", *INFO_TIPS["voice"]).grid(row=0, column=0, sticky="w")
         self.cb_voice = ttk.Combobox(v, textvariable=self.v_voice, values=labels, state="readonly", width=44)
@@ -4483,7 +4482,7 @@ class OpenDubApp(_TkStub):
         sel = _voice_label_aliases().get(sel, sel)
         if sel in REALTIME_CLONE_SINGLE_LABELS:
             sel = self._live_single_label()          # label follows current diarization state
-        if sel not in labels:
+        if sel not in labels and sel != REALTIME_CLONE_SINGLE_LABEL:
             mode = self.cfg.get("voice_mode")
             if mode in ("clone", "custom"):
                 sel = CUSTOM_VOICE_LABEL
@@ -4492,6 +4491,7 @@ class OpenDubApp(_TkStub):
             else:                      # live / default / unknown -> realtime clone
                 sel = REALTIME_CLONE_LABEL
         self.v_voice.set(sel)
+        self._refresh_voice_dropdown()
         ttk.Label(v, text=_t(VOICE_HINT), style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.v_gender = tk.BooleanVar(value=bool(self.cfg.get("gender_match", False)))
         self.v_auto_reset = tk.BooleanVar(value=bool(self.cfg.get("auto_reset_voices", False)))
@@ -5258,16 +5258,31 @@ class OpenDubApp(_TkStub):
                 else REALTIME_CLONE_SINGLE_LABEL)
 
     def _refresh_voice_dropdown(self):
-        """Keep the single-profile clone entry's label in sync with diarization."""
-        label = self._live_single_label()
-        labels = [label if lbl == REALTIME_CLONE_SINGLE_LABEL else lbl for lbl, _ in self.voice_choices]
+        """Always list up to 8 live speakers; also list 1 live speaker while that fallback is active."""
+        labels = []
+        for lbl, _ in self.voice_choices:
+            if lbl == REALTIME_CLONE_SINGLE_DIAR_LABEL:
+                if self.v_voice.get() == REALTIME_CLONE_SINGLE_LABEL:
+                    labels.append(REALTIME_CLONE_SINGLE_LABEL)
+                labels.append(REALTIME_CLONE_SINGLE_DIAR_LABEL)
+            else:
+                labels.append(lbl)
         try:
             self.cb_voice.configure(values=labels)
         except Exception:
             pass
 
     def _on_voice_choice_change(self, *_):
-        """Voice dropdown picked: update the gender checkbox state and save (applies on next dub)."""
+        """Voice dropdown picked: auto-enable diarization for Up to 8 live speakers; save (next dub)."""
+        if self.v_voice.get() == REALTIME_CLONE_SINGLE_DIAR_LABEL and not bool(self.v_diar.get()):
+            self.v_diar.set(True)
+            try:
+                self._live_prefs["speaker_voices"] = True
+            except Exception:
+                pass
+            self.cfg["speaker_voices"] = True
+            self._ui_log("realtime clone: diarization enabled — up to 8 live speakers")
+        self._refresh_voice_dropdown()
         self._sync_voice_choice_ui()
         self._save_cfg()
 
