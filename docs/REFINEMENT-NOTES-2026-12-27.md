@@ -11,8 +11,23 @@
 - Generic fuzzy duplicate matching within the last 3 emitted chunks.
 - Offline replay on captured clips: known outro hallucinations became empty; genuine quiet clips were preserved after threshold tuning; 40 unit tests pass.
 
-## TODO — validate per Whisper variant
-- Repeat the same captured-clip replay for `small`, `medium`, and `large-v3` (CUDA `float16`), plus CPU `int8` if practical.
-- Compare per model: hallucination suppression, false drops of quiet genuine speech, latency/VAD overhead, and `no_speech_prob`/`avg_logprob` distributions.
-- Tune thresholds only if model-specific behavior differs; verify on a different stream/language before release.
-- Live-test after restarting OpenDub with the new guards and Record output button.
+## Cross-model benchmark (22 fixed captured clips: 8 flagged hallucination windows + 14 genuine speech windows)
+
+Old path = original Whisper call + forced retry. New path = VAD filter + confidence gate + retry check. CUDA = `float16`.
+
+| Model / device | Hallucination windows empty (old → new) | Genuine kept (old → new) | Avg old → new per clip |
+|---|---|---|---|
+| small / CUDA | 0/8 → **6/8** | 14/14 → **14/14** | 0.67 → **0.41 s** |
+| medium / CUDA | 0/8 → **7/8** | 14/14 → **14/14** | 0.30 → **0.39 s** |
+| large-v3 / CUDA | 0/8 → **6/8** | 14/14 → **14/14** | 0.77 → **0.39 s** |
+| small / CPU `int8` | 0/8 → **6/8** | 14/14 → **13/14** | 3.62 → **3.09 s** |
+
+- **Per-model thresholds:** small uses `logprob_floor=-1.35`; medium/large-v3 use `-1.07` (same `no_speech_cut=0.85`, `logprob_cut=-0.9`).
+- **Residuals:**
+  - `H8` is likely mislabeled: all models return coherent speech about an airport, so the extracted window includes real speech. Excluding it, new path suppresses **6/7** for small/large (H1 leaves short “No”) and **7/7** for medium.
+  - small CPU `int8` dropped one genuine clip (`G07`: `no_speech_prob=0.885`, `avg_logprob=-0.965`, rejected by the `0.85/-0.9` rule). Possible follow-up: slightly relax `no_speech_cut` for small CPU (e.g. 0.89) and re-verify.
+
+## Still to verify
+- Live test after restarting OpenDub with the new guards and Record output button.
+- Different stream/language for generalization.
+- CPU `int8` for medium/large-v3 if needed (not benchmarked; much slower).

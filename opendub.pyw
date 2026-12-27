@@ -144,7 +144,7 @@ from config_store import (  # noqa: E402
 )
 from text_guard import (  # noqa: E402
     collapse_repeats, strip_overlap_prefix, retry_transcript_ok, is_near_duplicate,
-    accepted_transcript,
+    accepted_transcript, whisper_confidence_limits,
 )
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -2034,6 +2034,7 @@ class DubEngine:
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
+        conf_limits = whisper_confidence_limits(cfg.get("model"))
         overlap_worker_s = effective_overlap_seconds(cfg)
         overlap_n = int(round(overlap_worker_s * 16000))
         pending_overlap = None      # tail of a max-cut chunk (overlap_worker_s), prepended to the next chunk
@@ -2264,7 +2265,7 @@ class DubEngine:
             try:
                 segs, _info = wm.transcribe(audio, task=whisper_task, language=use_language,
                                             condition_on_previous_text=False, vad_filter=True)
-                text, dropped = accepted_transcript(segs)
+                text, dropped = accepted_transcript(segs, **conf_limits)
                 if dropped:
                     self.log(f"whisper low-confidence segment(s) dropped ({dropped})")
                 if lang == "auto" and _info is not None:
@@ -2292,7 +2293,7 @@ class DubEngine:
                                                   no_speech_threshold=1.0, temperature=0.0)
                     segs2_list = list(segs2)
                     raw2 = " ".join(s.text.strip() for s in segs2_list).strip()
-                    text, dropped2 = accepted_transcript(segs2_list)
+                    text, dropped2 = accepted_transcript(segs2_list, **conf_limits)
                     if dropped2:
                         self.log(f"whisper retry low-confidence segment(s) dropped ({dropped2})")
                     ok_retry, why_retry = retry_transcript_ok(text, dur)

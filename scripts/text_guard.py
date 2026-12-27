@@ -12,6 +12,13 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
+def whisper_confidence_limits(model_name: str) -> dict:
+    """Per-model confidence thresholds; smaller Whisper models have lower typical log-probabilities."""
+    name = str(model_name or "").strip().lower()
+    floor = -1.35 if name.startswith(("small", "tiny", "base")) else -1.07
+    return {"no_speech_cut": 0.85, "logprob_cut": -0.9, "logprob_floor": floor}
+
+
 def accepted_transcript(segments, no_speech_cut: float = 0.85, logprob_cut: float = -0.9,
                         logprob_floor: float = -1.07) -> tuple[str, int]:
     """Join Whisper segments, dropping clear non-speech/low-confidence ones.

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from text_guard import (  # noqa: E402
     accepted_transcript, collapse_repeats, is_near_duplicate, retry_transcript_ok,
-    strip_overlap_prefix,
+    strip_overlap_prefix, whisper_confidence_limits,
 )
 
 
@@ -62,6 +62,17 @@ class TextGuardTests(unittest.TestCase):
         self.assertEqual(accepted_transcript(mixed), ("Saudi Arabia under pressure", 1))
         self.assertEqual(accepted_transcript([SimpleNamespace(text="no metrics")]),
                          ("no metrics", 0))
+
+    def test_per_model_confidence_limits(self):
+        self.assertEqual(whisper_confidence_limits("small")["logprob_floor"], -1.35)
+        self.assertEqual(whisper_confidence_limits("large-v3")["logprob_floor"], -1.07)
+        self.assertEqual(whisper_confidence_limits("medium")["logprob_floor"], -1.07)
+        small_genuine = SimpleNamespace(text="small quiet genuine speech", no_speech_prob=0.42, avg_logprob=-1.246)
+        self.assertEqual(accepted_transcript([small_genuine]), ("", 1))
+        limits = whisper_confidence_limits("small")
+        self.assertEqual(accepted_transcript([small_genuine], **limits), ("small quiet genuine speech", 0))
+        small_halluc = SimpleNamespace(text="example situation", no_speech_prob=0.506, avg_logprob=-1.558)
+        self.assertEqual(accepted_transcript([small_halluc], **limits), ("", 1))
 
     def test_near_duplicate_outro_variants(self):
         a = "".join(ch for ch in "Thank you for watching this video. Don't forget to subscribe to my channel and share this video with your friends.".lower() if ch.isalnum())
