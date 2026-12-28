@@ -4481,11 +4481,31 @@ class OpenDubApp(_TkStub):
             self._swallowed_seen = seen
         log_swallowed_once(seen, self._ui_log, where, exc)
 
+    def _log_at_bottom(self):
+        """True when the log view is already at (or effectively at) the bottom."""
+        try:
+            return float(self.txt.yview()[1]) >= 0.999
+        except Exception:
+            return True
+
     def _append_log(self, line):
         stamped = time.strftime("%H:%M:%S ") + str(line)
+        at_bottom = self._log_at_bottom()
+        top_index = None
+        if not at_bottom:
+            try:
+                top_index = self.txt.index("@0,0")
+            except Exception:
+                top_index = None
         self.txt.configure(state="normal")
         self.txt.insert("end", stamped + "\n")
-        self.txt.see("end")
+        if at_bottom:
+            self.txt.see("end")
+        elif top_index is not None:
+            try:
+                self.txt.yview(top_index)      # keep user's scrolled-up position while new lines arrive
+            except Exception:
+                pass
         self.txt.configure(state="disabled")
         try:
             with self._log_lock:
