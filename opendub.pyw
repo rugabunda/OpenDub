@@ -4294,7 +4294,7 @@ class OpenDubApp(_TkStub):
         self.cb_target.pack(side="left", padx=4)
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
         self.v_english_mt = tk.BooleanVar(value=bool(self.cfg.get("english_via_mt", True)))
-        self.chk_english_mt = ttk.Checkbutton(r2, text=_t("Use Hy-MT3 for English"),
+        self.chk_english_mt = ttk.Checkbutton(r2, text=_t("Hy-MT3 for English"),
                                               variable=self.v_english_mt, command=self._on_english_mt_toggle)
         self.chk_english_mt.pack(side="left", padx=(6, 0))
         self._info_btn(r2, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
@@ -6076,7 +6076,7 @@ class OpenDubApp(_TkStub):
                        "preserving the source transcript before translation.\n\n"
                        "Download it into models\\ now? Dubbing restarts in the new route automatically when "
                        "the download finishes.\n\nTo use faster direct Whisper translate instead, uncheck "
-                       "'Use Hy-MT3 for English'.")
+                       "'Hy-MT3 for English'.")
             else:
                 msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
                        "runs in the same llama.cpp runtime).\n\n"
@@ -6285,7 +6285,7 @@ class OpenDubApp(_TkStub):
                        "runs in the same llama.cpp runtime) by default, preserving the source transcript "
                        "before translation.\n\n"
                        "Download it into models\\ now? When it finishes, press Start dubbing again.\n\n"
-                       "To use faster direct Whisper translate instead, uncheck 'Use Hy-MT3 for English'.")
+                       "To use faster direct Whisper translate instead, uncheck 'Hy-MT3 for English'.")
             else:
                 msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
                        "runs in the same llama.cpp runtime).\n\n"

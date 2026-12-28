@@ -26,7 +26,7 @@ class InfoTipsTests(unittest.TestCase):
     def test_english_mt_label_and_target_hint_translated(self):
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             table = ui_i18n.UI_STRINGS.get(lang, {})
-            self.assertTrue(table.get("Use Hy-MT3 for English"), lang)
+            self.assertTrue(table.get("Hy-MT3 for English"), lang)
             self.assertTrue(table.get(ui_i18n.TARGET_HINT_EN), lang)
         self.assertIn("englishmt", ui_i18n.INFO_TIPS)
 
