@@ -3759,6 +3759,39 @@ class OpenDubApp(_TkStub):
             y = max(top, min(y, top + ah - h))
         self.geometry(f"{w}x{h}+{x}+{y}")
 
+    def _apply_ui_min_size(self, fit: bool = False):
+        """Keep the minimum window size at least the full layout requirement so the log/controls/footer
+        can never be collapsed out of view; optionally grow a too-small saved/current geometry."""
+        try:
+            self.update_idletasks()
+            left, top, aw, ah = self._work_area()
+            margin = 8
+            avail_w, avail_h = max(300, aw - margin), max(280, ah - margin)
+            req_w = max(780, int(self.winfo_reqwidth()))
+            req_h = max(620, int(self.winfo_reqheight()))
+            min_w, min_h = min(req_w, avail_w), min(req_h, avail_h)
+            self.minsize(min_w, min_h)
+            if not fit or getattr(self, "_maximized", False):
+                return
+            geom = self.wm_geometry() if self.winfo_exists() else ""
+            m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(geom).strip())
+            if not m:
+                m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$",
+                             str(self.cfg.get("win_geom") or "").strip())
+            if m:
+                w, h, x, y = (int(v) for v in m.groups())
+            else:
+                w, h = self.winfo_width(), self.winfo_height()
+                x, y = self.winfo_x(), self.winfo_y()
+            new_w, new_h = max(w, min_w), max(h, min_h)
+            new_w, new_h = min(new_w, avail_w), min(new_h, avail_h)
+            x = max(left, min(x, left + aw - new_w))
+            y = max(top, min(y, top + ah - new_h))
+            if (new_w, new_h) != (w, h):
+                self.geometry(f"{new_w}x{new_h}+{x}+{y}")
+        except Exception:
+            pass
+
     def _win_geom_now(self):
         """Current normal (non-maximized) geometry as 'WxH+X+Y' for the config."""
         try:
@@ -3914,8 +3947,12 @@ class OpenDubApp(_TkStub):
         if getattr(self, "_maximized", False) or not hasattr(self, "_rs"):
             return
         x0, y0, w0, h0 = self._rs
-        w = max(780, w0 + e.x_root - x0)
-        h = max(620, h0 + e.y_root - y0)
+        try:
+            min_w, min_h = self.minsize()
+        except Exception:
+            min_w, min_h = 780, 620
+        w = max(int(min_w or 780), w0 + e.x_root - x0)
+        h = max(int(min_h or 620), h0 + e.y_root - y0)
         self.geometry(f"{w}x{h}")
 
     # ---------- config ----------
@@ -4398,6 +4435,7 @@ class OpenDubApp(_TkStub):
         self.txt.configure(yscrollcommand=sb.set)
         self.txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+        self._apply_ui_min_size(fit=True)
 
     def _update_capture_mode_ui(self, *_):
         """Show only the input-device row and mode options relevant to the selected capture mode."""
