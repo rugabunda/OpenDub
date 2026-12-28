@@ -2015,8 +2015,16 @@ class DubEngine:
             self._chunk_cfg_version += 1
         return v
 
+    def set_silence(self, silence) -> float:
+        """Apply a new Silence gap live to the running engine's capture chunkers."""
+        v = max(0.2, min(2.0, round(float(silence), 2)))
+        with self._chunk_cfg_lock:
+            self.cfg["silence"] = v
+            self._chunk_cfg_version += 1
+        return v
+
     def _sync_chunker_cfg(self, chunker):
-        """Update a capture loop's chunker when Max chunk changed since the last block."""
+        """Update a capture loop's chunker when Max chunk / Silence gap changed."""
         with self._chunk_cfg_lock:
             ver = self._chunk_cfg_version
             if ver == self._chunk_seen_version:
@@ -2026,7 +2034,7 @@ class DubEngine:
             ramp_up = bool(self.cfg.get("ramp_up", True))
             self._chunk_seen_version = ver
         ramp = chunk_ramp_limits(maxseg, silence) if ramp_up else ()
-        chunker.update_config(maxseg=maxseg, ramp=ramp)
+        chunker.update_config(maxseg=maxseg, ramp=ramp, silence=silence)
 
     def voice_payload(self, label=None):
         """(ref_b64, ref_text) for a voice label; None / the engine's start-up label -> its payload."""
@@ -4463,7 +4471,7 @@ class OpenDubApp(_TkStub):
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "tts_quant": self._tts_quant_key(),
             "threshold": round(float(self.v_thr.get()), 4),
-            "silence": fnum(self.v_silence, 2.0),
+            "silence": max(0.2, min(2.0, fnum(self.v_silence, 2.0))),
             "maxseg": max(2.0, min(15.0, fnum(self.v_maxseg, 9.0))),
             "use_overlap": bool(self.v_overlap_on.get()),
             "chunk_overlap": self._overlap_seconds(),
@@ -4771,7 +4779,11 @@ class OpenDubApp(_TkStub):
         self._info_btn(right, *INFO_TIPS["rampup"]).grid(row=0, column=3, sticky="w", padx=(1, 0))
         self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
-        ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence, width=4).grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(2, 0))
+        self.sp_silence = ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence,
+                                      width=4, command=self._on_silence_change)
+        self.sp_silence.grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(2, 0))
+        self.sp_silence.bind("<FocusOut>", self._on_silence_change)
+        self.sp_silence.bind("<Return>", self._on_silence_change)
         self.v_overlap_on = tk.BooleanVar(value=bool(self.cfg.get("use_overlap", True)))
         self.chk_overlap = ttk.Checkbutton(right, text=_t("Overlap (s):"), variable=self.v_overlap_on,
                                            command=self._on_overlap_toggle)
@@ -5883,6 +5895,30 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         self._ui_log(f"max chunk: {v:g} s (applies on next dub)")
+
+    def _on_silence_change(self, *_):
+        """Silence gap spinbox changed: save and apply live from the next block."""
+        cur = _as_float(self.cfg.get("silence"), 2.0)
+        try:
+            v = float(str(self.v_silence.get()).strip().replace(",", "."))
+        except Exception:
+            self.v_silence.set(f"{cur:g}")
+            self._ui_log(f"silence gap: invalid value — keeping {cur:g} s")
+            return
+        v = max(0.2, min(2.0, round(v, 2)))
+        self.v_silence.set(f"{v:g}")
+        if abs(v - cur) < 1e-9:
+            return
+        self.cfg["silence"] = v
+        self._save_cfg()
+        if self.engine is not None:
+            try:
+                self.engine.set_silence(v)
+                self._ui_log(f"silence gap: {v:g} s — applies live from the next block")
+                return
+            except Exception:
+                pass
+        self._ui_log(f"silence gap: {v:g} s (applies on next dub)")
 
     def _on_ramp_up_toggle(self, *_):
         """Ramp up checkbox toggled: save (applies on next dub)."""

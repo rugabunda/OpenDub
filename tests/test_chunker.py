@@ -129,6 +129,19 @@ class ChunkerTests(unittest.TestCase):
         self.assertEqual(ch.ramp_limits[-1], 12.0)
         self.assertLess(ch.ramp_idx, len(ch.ramp_limits))
 
+    def test_live_silence_update_ends_chunk_sooner(self):
+        ch, emitted, logs = make_chunker(silence=2.0)
+        for _ in range(20):
+            ch.push(SPEECH)
+        for _ in range(15):
+            ch.push(SILENCE)
+        self.assertEqual(emitted, [])
+        ch.update_config(silence=0.2)
+        ch.push(SILENCE)
+        self.assertEqual(len(emitted), 1)
+        self.assertFalse(ch.in_speech)
+        self.assertEqual(ch.silence, 0.2)
+
 
 class OverlapStateTests(unittest.TestCase):
     def test_commit_take_pairs_audio_with_text_and_clears(self):
