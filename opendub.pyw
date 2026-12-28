@@ -1970,6 +1970,9 @@ class DubEngine:
         self._chunk_cfg_lock = threading.Lock()
         self._chunk_cfg_version = 0
         self._chunk_seen_version = 0
+        self._overlap_cfg_lock = threading.Lock()
+        self._overlap_cfg_version = 0
+        self._overlap_seen_version = 0
         self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"),
                                          cfg.get("mic_device", ""))
         self._win_out = None          # active PortAudio output stream (aborted on stop)
@@ -2023,18 +2026,37 @@ class DubEngine:
             self._chunk_cfg_version += 1
         return v
 
+    def set_threshold(self, threshold) -> float:
+        """Apply a new VAD floor live to the running engine's capture chunkers."""
+        v = max(0.0005, min(0.1, round(float(threshold), 4)))
+        with self._chunk_cfg_lock:
+            self.cfg["threshold"] = v
+            self._chunk_cfg_version += 1
+        return v
+
+    def set_overlap(self, use_overlap, seconds) -> tuple[bool, float]:
+        """Apply Overlap checkbox + seconds live; clears any pending overlap tail."""
+        on = bool(use_overlap)
+        sec = chunk_overlap_seconds({"chunk_overlap": seconds})
+        with self._overlap_cfg_lock:
+            self.cfg["use_overlap"] = on
+            self.cfg["chunk_overlap"] = sec
+            self._overlap_cfg_version += 1
+        return on, sec
+
     def _sync_chunker_cfg(self, chunker):
-        """Update a capture loop's chunker when Max chunk / Silence gap changed."""
+        """Update a capture loop's chunker when Max chunk / Silence gap / VAD floor changed."""
         with self._chunk_cfg_lock:
             ver = self._chunk_cfg_version
             if ver == self._chunk_seen_version:
                 return
             maxseg = float(self.cfg.get("maxseg", 9.0) or 9.0)
             silence = float(self.cfg.get("silence", 2.0) or 2.0)
+            threshold = float(self.cfg.get("threshold", 0.003) or 0.003)
             ramp_up = bool(self.cfg.get("ramp_up", True))
             self._chunk_seen_version = ver
         ramp = chunk_ramp_limits(maxseg, silence) if ramp_up else ()
-        chunker.update_config(maxseg=maxseg, ramp=ramp, silence=silence)
+        chunker.update_config(maxseg=maxseg, ramp=ramp, silence=silence, threshold=threshold)
 
     def voice_payload(self, label=None):
         """(ref_b64, ref_text) for a voice label; None / the engine's start-up label -> its payload."""
@@ -2389,9 +2411,10 @@ class DubEngine:
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         whisper_policy = get_whisper_policy()
-        overlap_worker_s = effective_overlap_seconds(cfg)
-        overlap_n = int(round(overlap_worker_s * 16000))
-        overlap_state = OverlapState(overlap_n)   # tail audio paired with source text for boundary dedupe
+        overlap_state = OverlapState(int(round(effective_overlap_seconds(cfg) * 16000)))
+        with self._overlap_cfg_lock:
+            overlap_cfg_version = self._overlap_cfg_version
+        # tail audio paired with source text for boundary dedupe
 
         def _update_language_from_info(info, dur_chunk, lock_now_chunk):
             nonlocal lang_arg
@@ -2586,6 +2609,11 @@ class DubEngine:
             audio = pending
             pending = None
             base_audio = audio
+            with self._overlap_cfg_lock:
+                ov_ver = self._overlap_cfg_version
+                if ov_ver != overlap_cfg_version:
+                    overlap_cfg_version = ov_ver
+                    overlap_state.resize(int(round(effective_overlap_seconds(self.cfg) * 16000)))
             overlap_s = 0.0
             overlap_tail, overlap_prev_text = overlap_state.take()
             if overlap_tail is not None and len(overlap_tail):
@@ -2672,7 +2700,7 @@ class DubEngine:
                 continue
             # Only max-cut chunks that survived guards seed overlap; the tail is paired with the
             # accepted source text so the next chunk can strip repeated boundary words safely.
-            if seg_is_max_cut and overlap_n > 0:
+            if seg_is_max_cut:
                 overlap_state.commit(audio, text)
             spoken = text
             mt_t = 0.0
@@ -4762,6 +4790,7 @@ class OpenDubApp(_TkStub):
         self.lbl_thr = ttk.Label(lr1, text="")
         self.lbl_thr.pack(side="left")
         self._thr_label()
+        self._thr_logged = float(self.cfg.get("threshold", 0.003))
         # right column: Max chunk on top, Silence gap directly beneath (spinboxes aligned)
         right = ttk.Frame(top)
         right.pack(side="left", anchor="n", padx=(14, 0))
@@ -5023,11 +5052,41 @@ class OpenDubApp(_TkStub):
         self._ui_log(f"playback speed: {val:.3f}× (pitch preserved; applies from the next chunk)")
         self._save_cfg()
 
-    def _thr_label(self):
+    def _thr_label(self, *_):
+        """VAD floor slider: update label and live engine immediately; save/log after settling."""
         try:
-            self.lbl_thr.config(text=f"{self.v_thr.get():.3f}")
+            v = round(max(0.001, min(0.03, float(self.v_thr.get()))), 4)
+        except Exception:
+            return
+        try:
+            self.lbl_thr.config(text=f"{v:.3f}")
         except Exception:
             pass
+        self.cfg["threshold"] = v
+        if self.engine is not None:
+            try:
+                self.engine.set_threshold(v)
+            except Exception:
+                pass
+        try:
+            if getattr(self, "_thr_save_job", None):
+                self.after_cancel(self._thr_save_job)
+            self._thr_save_job = self.after(350, self._commit_threshold)
+        except Exception:
+            self._commit_threshold()
+
+    def _commit_threshold(self):
+        self._thr_save_job = None
+        try:
+            v = round(max(0.001, min(0.03, float(self.v_thr.get()))), 4)
+        except Exception:
+            return
+        if abs(v - float(getattr(self, "_thr_logged", self.cfg.get("threshold", v)))) < 1e-9:
+            return
+        self._thr_logged = v
+        self._ui_log(f"VAD floor: {v:.4f} — applies live from the next block"
+                     if self.engine is not None else f"VAD floor: {v:.4f} (applies on next dub)")
+        self._save_cfg()
 
     def _update_fit(self, *a):
         try:
@@ -5790,12 +5849,29 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
 
+    def _apply_overlap_live(self) -> bool:
+        if self.engine is None:
+            return False
+        try:
+            self.engine.set_overlap(bool(self.cfg.get("use_overlap", True)),
+                                    self._overlap_seconds())
+            return True
+        except Exception:
+            return False
+
     def _on_overlap_toggle(self, *_):
         on = bool(self.v_overlap_on.get())
+        secs = self._overlap_seconds()
         self._sync_overlap_ui()
         self.cfg["use_overlap"] = on
-        self._ui_log(f"boundary overlap: on — {self._overlap_seconds():g} s (applies on next dub)" if on
-                     else "boundary overlap: off (applies on next dub)")
+        self.cfg["chunk_overlap"] = secs
+        live = self._apply_overlap_live()
+        if on:
+            self._ui_log(f"boundary overlap: on — {secs:g} s " +
+                         ("— applies live from the next boundary" if live else "(applies on next dub)"))
+        else:
+            self._ui_log("boundary overlap: off " +
+                         ("— applies live from the next boundary" if live else "(applies on next dub)"))
         self._save_cfg()
 
     def _on_overlap_change(self, *_):
@@ -5804,8 +5880,10 @@ class OpenDubApp(_TkStub):
         if abs(secs - chunk_overlap_seconds(self.cfg)) < 1e-9:
             return
         self.cfg["chunk_overlap"] = secs
+        live = self._apply_overlap_live()
         if bool(self.v_overlap_on.get()):
-            self._ui_log(f"boundary overlap: {secs:g} s (applies on next dub)")
+            self._ui_log(f"boundary overlap: {secs:g} s " +
+                         ("— applies live from the next boundary" if live else "(applies on next dub)"))
         self._save_cfg()
 
     def _on_reset_defaults(self, *_):

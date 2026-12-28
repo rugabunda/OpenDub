@@ -142,6 +142,26 @@ class ChunkerTests(unittest.TestCase):
         self.assertFalse(ch.in_speech)
         self.assertEqual(ch.silence, 0.2)
 
+    def test_live_vad_floor_update(self):
+        ch, emitted, logs = make_chunker()
+        ch.update_config(threshold=0.02)
+        self.assertEqual(ch.threshold, 0.02)
+
+    def test_overlap_state_resize_clears_tail(self):
+        st = OverlapState(3)
+        st.commit(np.ones(5, dtype=np.float32), "hello")
+        self.assertTrue(st.active)
+        st.resize(3)
+        self.assertTrue(st.active)
+        st.resize(4)
+        self.assertEqual(st.max_samples, 4)
+        self.assertFalse(st.active)
+        self.assertEqual(st.take(), (None, ""))
+        st.commit(np.ones(6, dtype=np.float32), "ok")
+        st.resize(0)
+        self.assertEqual(st.max_samples, 0)
+        self.assertFalse(st.active)
+
 
 class OverlapStateTests(unittest.TestCase):
     def test_commit_take_pairs_audio_with_text_and_clears(self):
