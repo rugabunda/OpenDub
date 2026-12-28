@@ -6227,6 +6227,15 @@ class OpenDubApp(_TkStub):
                 "diarize": "Speaker diarization models (polyvoice, ~8.5 MB)",
                 "background": "Background voice remover (demucs, ~158 MB)",
             }
+            if st.get("llama"):
+                try:
+                    ldir = find_llama_dir()
+                    if ldir is not None:
+                        total = sum(p.stat().st_size for p in ldir.rglob("*") if p.is_file())
+                        if total > 0:
+                            labels["llama"] = f"llama.cpp runtime ({format_mt_size(total)})"
+                except Exception:
+                    pass
 
             def make_row():
                 row = tk.Frame(outer, bg=P["field"], highlightbackground=P["bord"], highlightthickness=1)
