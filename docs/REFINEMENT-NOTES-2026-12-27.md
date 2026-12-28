@@ -1,5 +1,14 @@
 # Whisper refinement notes — 2026-12-27
 
+## Key finding — Whisper direct `translate` vs `transcribe` (2026-12-27, capture-4 18:46 boundary)
+
+- `task="translate"` (what live and replay used) goes straight to English; **both medium and large-v3 mistranslated `مسيّرات` as “cars/vehicles”**.
+- `task="transcribe"` (both medium and large-v3) returned Arabic text `…لهجوم بمسيرات…`, **preserving the actual word `مسيّرات` = drones**.
+- The English meaning (“attacked by drones…”) was our translation of that Arabic transcript, **not Whisper’s English output**.
+- **Conclusion:** `transcribe` is far superior for maintaining actual context — it preserves the source wording instead of letting Whisper’s one-pass translation silently alter meaning.
+- **Caveat:** two-stage `transcribe` → Hy-MT3-1.8B on the unvocalized transcript gave “attacked by **missiles**” (still wrong; `مسيرات` is ambiguous without context/glossary such as `طائرات مسيرة`). Source-fidelity is preserved by `transcribe`, but downstream MT still needs context/glossary or a better translator for accurate English.
+- **Architectural implication:** English targets currently use direct `task=translate` for speed/no MT server; strongly consider moving English to `transcribe` → Hy-MT3 (or another context-preserving MT) in a future baseline/feature, and keep direct translate only as a lightweight fallback.
+
 ## Status snapshot (2026-12-27 ~19:05; historical sections below are preserved verbatim)
 
 - **Active baseline: B4.** `ACTIVE_BASELINE = "B4"`; B0 original/legacy, B1/B2/B3 frozen snapshots in `scripts/transcribe_policy.py`; C1 rejected. B4 = B3 VAD filter + base-audio Silero VAD precheck (`min_speech_s=1.0`) + duration-scaled retry + last-3 duplicate guard + looser per-model confidence floors (`small -1.65`, `medium -1.40`, `large-v3 -1.35`; `no_speech_cut=0.90`, `logprob_cut -0.9` small / `-1.0` medium+large).
