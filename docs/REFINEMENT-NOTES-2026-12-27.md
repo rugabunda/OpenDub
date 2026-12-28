@@ -17,6 +17,8 @@ Sequential autonomous slots for blueprint items 1–8, each with continuation lo
 
 Each timer prompt includes: dev-only push; permission to launch/stop/restart OpenDub, llama-server, capture, and test processes as needed for testing (check whether live dubbing is active first, clean up test processes, record process actions); CPU preferred if live GPU busy; review clips saved; baseline registry preserved; record findings/commit/sync; finish unfinished earlier items before moving on; and schedule a 30-min continuation if incomplete/blocked.
 
+**Chained timing rule (user, 2026-12-28):** do not wait for the fixed table times between slots. When a slot completes, it immediately reschedules the next remaining slot to fire within 30 seconds via `tools.automation.update` (creating one if none exists). Slot 3 was rescheduled to fire immediately after slot 2; later slots chain the same way until slot 8/completion.
+
 ## Blueprint slot 1 result — `is_near_duplicate` ablation / B5 (2026-12-28 ~04:45–05:05)
 
 - **Scope:** tested thresholds (0.82/0.86/0.90), history windows (last-3, last-5, last-8, time-bounded 120/300/600 s), and substring behavior on 10 existing sequence replays (B4 medium live1/2/3/4/5/6 + first40m + 02:42 window + B3 live1/8100 duplicate references; ~2,500+ candidate chunks) plus live-log duplicate contexts (41 historical `skipped duplicate` events, overwhelmingly hallucinated “Thank you for watching…” / “Subscribe to the channel” variants — all look like correct suppression).
