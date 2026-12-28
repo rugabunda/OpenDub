@@ -46,6 +46,14 @@ def recommend_models(vram_mb=None, ram_mb=None, compute_cap=None) -> dict:
     }
 
 
+def default_lang_lock(vram_mb=None) -> bool:
+    """Default for Auto source-language Lock: off on GPU, on for CPU-only."""
+    try:
+        return not (vram_mb is not None and float(vram_mb) > 0)
+    except Exception:
+        return True
+
+
 def describe_recommendation(rec: dict) -> str:
     """One-line user-facing recommendation summary."""
     s = (f"Whisper {rec['whisper']}, Qwen3-TTS {rec['tts_quant']}, Hy-MT3 {rec['mt_model']}")

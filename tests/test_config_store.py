@@ -80,6 +80,14 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertTrue(target_uses_mt("es", {"english_via_mt": False}))
         self.assertTrue(target_uses_mt("zh", {"english_via_mt": False}))
 
+    def test_lang_lock_hardware_default_preserves_explicit_choice(self):
+        d_gpu = dict(DEFAULTS, lang_lock=False)
+        d_cpu = dict(DEFAULTS, lang_lock=True)
+        self.assertFalse(normalize_config({}, d_gpu, UI_LANGS)["lang_lock"])
+        self.assertTrue(normalize_config({}, d_cpu, UI_LANGS)["lang_lock"])
+        self.assertTrue(normalize_config({"lang_lock": True}, d_gpu, UI_LANGS)["lang_lock"])
+        self.assertFalse(normalize_config({"lang_lock": False}, d_cpu, UI_LANGS)["lang_lock"])
+
     def test_live_auto_reset_timing(self):
         self.assertEqual(live_auto_reset_seconds({}), 240)
         self.assertEqual(live_auto_reset_seconds({"auto_reset_seconds": 0}), 1)

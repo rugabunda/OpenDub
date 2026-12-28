@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from model_recommend import describe_recommendation, recommend_models  # noqa: E402
+from model_recommend import default_lang_lock, describe_recommendation, recommend_models  # noqa: E402
 
 
 class ModelRecommendTests(unittest.TestCase):
@@ -40,6 +40,12 @@ class ModelRecommendTests(unittest.TestCase):
         self.assertEqual(rec["whisper"], "large-v3")
         self.assertEqual(rec["tts_quant"], "Q8_0")
         self.assertEqual(rec["mt_model"], "Q8_0")
+
+    def test_default_lang_lock_gpu_off_cpu_on(self):
+        self.assertFalse(default_lang_lock(12288))
+        self.assertFalse(default_lang_lock(8192))
+        self.assertTrue(default_lang_lock(None))
+        self.assertTrue(default_lang_lock(0))
 
 
 if __name__ == "__main__":

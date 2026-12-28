@@ -151,7 +151,7 @@ from tts_models import (  # noqa: E402
     TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
     tts_quant_key, tts_model_meta, is_blackwell,
 )
-from model_recommend import recommend_models, describe_recommendation  # noqa: E402
+from model_recommend import recommend_models, describe_recommendation, default_lang_lock  # noqa: E402
 from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from voice_book import (  # noqa: E402
@@ -787,7 +787,7 @@ DEFAULTS = {
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
-    "lang_lock": True,         # source Auto: detect once and lock for the session; False = re-detect per chunk (GPU-friendly)
+    "lang_lock": True,         # source Auto lock; default is False on NVIDIA GPU, True on CPU (see _load_cfg/reset)
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_model": "Q8_0",        # Hy-MT3 translator quant key (Q8_0 default | Q4_K_M); selectable in Setup / Models
@@ -3719,6 +3719,8 @@ class OpenDubApp(_TkStub):
         super().__init__()
         self.withdraw()
         self._had_config = CONFIG_FILE.exists()
+        self.hw = detect_hardware()
+        self.gpu_cc = detect_gpu_compute_cap()
         self.cfg = self._load_cfg()
         self._ui_lang = set_ui_lang(self.cfg.get("ui_lang", "auto"))
         self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
@@ -3755,8 +3757,6 @@ class OpenDubApp(_TkStub):
         self.out_map = {}
         self.app_map = {}
         self.mic_map = {}
-        self.hw = detect_hardware()
-        self.gpu_cc = detect_gpu_compute_cap()
         self._fresh_recommendation = None
         self._cpu_auto_small = False
         if not self._had_config:
@@ -4383,7 +4383,10 @@ class OpenDubApp(_TkStub):
                 raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception:
             raw = {}
-        return normalize_config(raw, DEFAULTS, UI_LANG_LABEL_BY_CODE)
+        defaults = dict(DEFAULTS)
+        hw = getattr(self, "hw", None) or detect_hardware()
+        defaults["lang_lock"] = default_lang_lock(hw[0] if hw else None)
+        return normalize_config(raw, defaults, UI_LANG_LABEL_BY_CODE)
 
     def _collect_cfg(self):
         def fnum(var, default):
@@ -5773,6 +5776,8 @@ class OpenDubApp(_TkStub):
         keep_keys = ("update_repo", "update_target", "update_manifest_url", "win_geom")
         keep = {k: self.cfg.get(k, DEFAULTS.get(k)) for k in keep_keys}
         new_cfg = dict(DEFAULTS)
+        hw = getattr(self, "hw", None) or (None, None)
+        new_cfg["lang_lock"] = default_lang_lock(hw[0] if hw else None)
         new_cfg.update(keep)
         try:
             with _CFG_LOCK:

@@ -173,7 +173,7 @@ You can reopen Setup / Models any time. Click **Setup / Models…** to open a co
 
 1. **Audio → Capture mode:** choose **App (Mute and Dub Over)** and pick the browser/player that is currently producing audio, or choose **System loopback**. For voice input, choose **Microphone** and pick your input device — use headphones or a virtual output in **Play dub to** to avoid feedback.
 2. **Play dub to:** explicitly select your real headphones or speakers. Do **not** select the silent virtual cable here.
-3. **Engine → Target language:** pick a target (or leave **Auto** for your PC's language). Leave **Source language = Auto** with **Lock** on unless you know the source language or expect frequent language switches.
+3. **Engine → Target language:** pick a target (or leave **Auto** for your PC's language). Leave **Source language = Auto**; **Lock** defaults **off on NVIDIA GPU** (re-detects every chunk) and **on for CPU** (keeps the first detection). Turn it on/off as needed.
 4. Click **▶ Start dubbing**. Press **■ Stop** or close the window cleanly to restore routing and release devices.
 
 ## Capture modes
@@ -278,7 +278,7 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 |---|---|---|
 | **Whisper** | `large-v3` | `large-v3` (best quality), `medium` (balanced), or `small` (fastest, CPU-friendly). OpenDub tries CUDA `float16` first and falls back to CPU `int8` if CUDA initialization fails. Changing size applies on the next dub. |
 | **Source language** | `Auto` | Auto uses Whisper's full 100-language capability; the dropdown also lists 34 explicit language presets. Picking an explicit language avoids per-chunk detection and passes that language directly to Whisper. |
-| **Lock** | On (Auto only) | **On:** once Auto gets a confident detection (`p ≥ 0.80`, chunk ≥ 1.5 s), it keeps that language for the session and skips further language-detection passes. **Off:** runs `detect_language` before every chunk and switches only on strong evidence (`p ≥ 0.95` and ≥ 2.5 s) or two consecutive agreeing chunks (`p ≥ 0.90` and ≥ 2.0 s). Switching is only possible at chunk boundaries. Disabled when Source is an explicit language. |
+| **Lock** | Off on NVIDIA GPU; On for CPU (Auto only) | **On:** once Auto gets a confident detection (`p ≥ 0.80`, chunk ≥ 1.5 s), it keeps that language for the session and skips further language-detection passes. **Off:** runs `detect_language` before every chunk and switches only on strong evidence (`p ≥ 0.95` and ≥ 2.5 s) or two consecutive agreeing chunks (`p ≥ 0.90` and ≥ 2.0 s). Switching is only possible at chunk boundaries. Logs only the first detection and actual language switches — same-language re-detection runs silently every chunk. Disabled when Source is an explicit language. |
 | **Target language** | `Auto` | Auto resolves to the PC's UI language when it is one of the 10 targets, otherwise English. All targets default to Whisper transcribe → Hy-MT3-1.8B → Qwen3-TTS; English direct `translate` is the optional faster/lower-VRAM fallback (uncheck **Hy-MT3 for English**). |
 | **Hy-MT3 for English** | On | English uses transcribe → Hy-MT3 → Qwen3-TTS (source-preserving). Uncheck for direct Whisper `translate` (no Hy-MT3 server; lower latency/VRAM, but moderately less accurate; only recommended on low-VRAM/RAM setups). Switches live when Hy-MT3 is running/available. |
 | **VAD floor** | `0.003` (UI 0.001–0.03) | Minimum RMS voice-activity threshold. Lower catches quieter speech; higher rejects more music and background noise. The threshold automatically rises with louder recent speech, so there is no separate "Auto" mode. |
@@ -335,9 +335,9 @@ CTranslate2 supports `bfloat16` at the same weight size as `float16` and `float3
 
 | Hardware situation | Whisper setting | Practical advice |
 |---|---|---|
-| **NVIDIA GPU ≥ 8 GB VRAM** (12 GB ideal) | `large-v3` (`float16` on CUDA) | Keep source **Lock ON**. All targets (including English) add Hy-MT3 (~2 GB plus KV cache/context) by default; close other GPU-heavy apps if you hit OOM. For English on tight cards, uncheck **Hy-MT3 for English** to use direct Whisper translate without Hy-MT3. |
+| **NVIDIA GPU ≥ 8 GB VRAM** (12 GB ideal) | `large-v3` (`float16` on CUDA) | Source **Lock** defaults off on GPU; turn it on if the stream stays in one language. All targets (including English) add Hy-MT3 (~2 GB plus KV cache/context) by default; close other GPU-heavy apps if you hit OOM. For English on tight cards, uncheck **Hy-MT3 for English** to use direct Whisper translate without Hy-MT3. |
 | **NVIDIA GPU 4–6 GB VRAM** | `medium`, else `small` (`float16`) | On tight cards prefer **English with Hy-MT3 for English unchecked** (direct translate, no Hy-MT3) or `small`; otherwise the default transcribe→Hy-MT3 route needs about 2 GB extra VRAM. Consider `cpu` or `vulkan` llama.cpp build only if you understand the latency trade-off; faster-whisper still prefers CUDA when it can initialize. |
-| **CPU-only machine** | `small` (`int8`) | Keep **Lock ON**, prefer **English with Hy-MT3 for English unchecked** (direct translate skips Hy-MT3 CPU overhead) or accept slower two-stage translation, and consider lowering Silence gap for more responsive but shorter segments. `large-v3` on CPU is slower than live speech. |
+| **CPU-only machine** | `small` (`int8`) | Source **Lock** defaults on for CPU; prefer **English with Hy-MT3 for English unchecked** (direct translate skips Hy-MT3 CPU overhead) or accept slower two-stage translation, and consider lowering Silence gap for more responsive but shorter segments. `large-v3` on CPU is slower than live speech. |
 | **AMD GPU (untested here)** | Try `small` / `medium`, source locked | llama.cpp TTS/MT can use **Vulkan** even when Whisper falls back to CPU. Whisper GPU offload requires a ROCm-capable CTranslate2 build (`device="cuda"`); timings are unverified. |
 
 **Keeping TTS memory bounded:** OpenDub launches `llama-server` with one parallel slot (`-np 1`) and context `-c 4096` (2048 for the CPU build), rather than llama.cpp's multi-slot default that can multiply KV-cache memory and starve Whisper.
@@ -362,7 +362,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `english_via_mt` | `true` | English route: `true` = Whisper transcribe → Hy-MT3 → Qwen3-TTS (source-preserving default); `false` = direct Whisper translate fallback (faster, no Hy-MT3 server, ~2 GB less VRAM, moderately less accurate; only recommended on low-VRAM/RAM setups) |
 | `mt_model` | `"Q8_0"` | Translator quant to use: `"Q8_0"` (default, ~1.9 GB) or `"Q4_K_M"` (~1.3 GB; near-Q8 quality, faster/less VRAM). Choose/download/delete from **Setup / Models… → Translator models**; applies on next Start |
 | `tts_quant` | `"Q8_0"` | Qwen3-TTS quant: `"Q8_0"` (default ~1.72 GB), `"IQ4_XS"` (~886 MiB low-VRAM pick; not recommended on Blackwell sm_120), `"Q4_K_M"` (~988 MiB safe fallback). Choose/download/delete in Setup / Models; applies on next Start |
-| `lang` / `lang_lock` | `"AUTO"` / `true` | Source language code (uppercase, e.g. `"AR"`, `"EN"`) or Auto; whether Auto locks after detection |
+| `lang` / `lang_lock` | `"AUTO"` / `false` on NVIDIA GPU, `true` on CPU | Source language code (uppercase, e.g. `"AR"`, `"EN"`) or Auto; whether Auto locks after first detection (saved choice is preserved) |
 | `model` | `"large-v3"` | `"large-v3"`, `"medium"`, or `"small"` |
 | `capture_mode` / `mic_device` / `mic_bleed_guard` | `"app"` / `""` / `false` | Capture source (`"app"`, `"loopback"`, `"mic"`), selected input device for Microphone mode, and pause mic capture while the dub plays |
 | `threshold` / `silence` / `maxseg` | `0.003` / `2.0` / `9.0` | VAD floor, silence gap (s), and maximum chunk length (s) |
