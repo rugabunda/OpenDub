@@ -1098,6 +1098,148 @@ def download_whisper_model(model: str, log, cancel=None) -> bool:
     return ok
 
 
+def download_component(key: str, model: str, log, cancel=None) -> bool:
+    """Download one missing Setup / Models component (per-row Download button)."""
+    def cancelled():
+        return cancel is not None and cancel.is_set()
+
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "15")
+    os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "15")
+    if cancelled():
+        return False
+    if key == "llama":
+        if find_llama_dir() is not None:
+            return True
+        build = detect_llama_build()
+        if IS_WIN:
+            import zipfile
+            log(f"setup: detected llama.cpp build: {build} — {LLAMA_BUILDS.get(build, '')}")
+            zip_path = TMP / f"llama-{LLAMA_RELEASE_TAG}-win-{build}-{ARCH}.zip"
+            try:
+                _with_retries("llama.cpp download",
+                              lambda: _download_file(llama_zip_url(build), zip_path, log, "llama.cpp", cancel),
+                              log, cancel=cancel)
+                log("setup: extracting llama.cpp…")
+                target = ROOT / "llama-cpp"
+                target.mkdir(exist_ok=True)
+                with zipfile.ZipFile(zip_path) as z:
+                    z.extractall(target)
+                try:
+                    zip_path.unlink()
+                except Exception:
+                    pass
+            except Exception as e:
+                if not cancelled():
+                    log(f"setup: llama.cpp download failed: {_short_err(e)}")
+        else:
+            suffix, desc = LLAMA_LINUX_BUILDS.get(build, LLAMA_LINUX_BUILDS["cuda-13.5"])
+            log(f"setup: detected llama.cpp build: {build} — {desc}")
+            target = ROOT / "llama-cpp-linux"
+            for url, sub in llama_linux_urls(build):
+                if cancelled():
+                    break
+                comp = url.rsplit("/", 1)[-1]
+                tgz = TMP / comp
+                try:
+                    _with_retries(f"{comp} download",
+                                  lambda u=url, t=tgz, c=comp: _download_file(u, t, log, c, cancel),
+                                  log, cancel=cancel)
+                    log(f"setup: extracting {comp}…")
+                    _extract_tar_strip(tgz, target / sub if sub else target)
+                    try:
+                        tgz.unlink()
+                    except Exception:
+                        pass
+                except Exception as e:
+                    if not cancelled():
+                        log(f"setup: {comp} download failed: {_short_err(e)}")
+        ok = find_llama_dir() is not None
+        log("setup: llama.cpp runtime ready ✓" if ok else "setup: llama.cpp runtime incomplete")
+        return ok
+    if key in ("tts_model", "tts_mmproj"):
+        path = TTS_MODEL if key == "tts_model" else TTS_MMPROJ
+        if _file_ok(path, EXPECTED_SIZES.get(path.name)):
+            return True
+        log(f"setup: downloading {path.name} (~{EXPECTED_SIZES[path.name] / 1073741824:.2f} GB)…")
+        try:
+            def _hf():
+                from huggingface_hub import hf_hub_download
+                return hf_hub_download(repo_id=TTS_REPO, filename=path.name, local_dir=str(MODELS_DIR))
+            _with_retries(f"TTS download ({path.name})", _hf, log, cancel=cancel)
+        except Exception as e:
+            if not cancelled():
+                log(f"setup: download failed: {_short_err(e)}")
+            return False
+        ok = _file_ok(path, EXPECTED_SIZES.get(path.name))
+        log(f"setup: {path.name} ready ✓" if ok else f"setup: {path.name} incomplete")
+        return ok
+    if key == "voice_ref":
+        if resolve_default_ref() is not None:
+            return True
+        try:
+            if DEFAULT_REF_ASSET.is_file():
+                shutil.copyfile(DEFAULT_REF_ASSET, DEFAULT_REF)
+                log("setup: copied bundled default voice reference → models")
+                return True
+        except Exception as e:
+            log(f"setup: default voice reference copy failed: {_short_err(e)}")
+        return False
+    if key == "gender":
+        if _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE):
+            return True
+        log("setup: downloading gender voice classifier (~0.64 MB)…")
+        try:
+            _with_retries("gender classifier download",
+                          lambda: _download_file(GENDER_MODEL_URL, GENDER_MODEL, log, "gender classifier", cancel),
+                          log, cancel=cancel)
+        except Exception as e:
+            if not cancelled():
+                log(f"setup: gender classifier download failed: {_short_err(e)}")
+            return False
+        ok = _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE)
+        log("setup: gender voice classifier ready ✓" if ok else "setup: gender classifier incomplete")
+        return ok
+    if key == "diarize":
+        if diarize_models_ok():
+            return True
+        try:
+            import polyvoice as _pv
+        except Exception:
+            log("setup: polyvoice package not installed (needs Python 3.12: pip install polyvoice==1.0.0) — "
+                "speaker diarization will be off")
+            return False
+        log("setup: downloading speaker diarization models (polyvoice, ~8.5 MB)…")
+        try:
+            _with_retries("diarization models download",
+                          lambda: _pv.Pipeline.balanced(models_cache=str(POLYVOICE_DIR)),
+                          log, cancel=cancel)
+        except Exception as e:
+            if not cancelled():
+                log(f"setup: diarization models download failed: {_short_err(e)}")
+            return False
+        ok = diarize_models_ok()
+        log("setup: speaker diarization models ready ✓" if ok else "setup: diarization models incomplete")
+        return ok
+    if key == "background":
+        if _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
+            return True
+        log("setup: downloading background voice remover (demucs vocals, ~158 MB)…")
+        try:
+            _with_retries("background voice remover download",
+                          lambda: _download_file(DEMUCS_MODEL_URL, DEMUCS_MODEL, log, "background voice remover", cancel),
+                          log, cancel=cancel)
+        except Exception as e:
+            if not cancelled():
+                log(f"setup: background voice remover download failed: {_short_err(e)}")
+            return False
+        ok = _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE)
+        log("setup: background voice remover ready ✓" if ok else "setup: background voice remover incomplete")
+        return ok
+    if key == "whisper":
+        return download_whisper_model(model, log, cancel)
+    return False
+
+
 def setup_missing(model: str, log, cancel=None) -> bool:
     """Download everything the app needs that is missing (retries each item, resumable).
     Returns True when all present."""
@@ -4938,6 +5080,15 @@ class OpenDubApp(_TkStub):
                 self._dialog("OpenDub — download failed",
                              f"Whisper model '{key}' did not finish downloading.\n\nPartial files are kept — try again.")
             self._refresh_mt_manager()
+        elif kind == "component_manager_done":
+            self._component_setup_downloading = None
+            key, ok = val
+            if ok:
+                self._ui_log(f"component ready ✓ ({key})")
+            else:
+                self._dialog("OpenDub — download failed",
+                             f"{key} did not finish downloading.\n\nPartial files are kept — try again.")
+            self._refresh_mt_manager()
         elif kind == "update":
             self._on_update_result(val[0], val[1])
         elif kind == "state":
@@ -5891,9 +6042,14 @@ class OpenDubApp(_TkStub):
     def _download_missing_components(self, confirm=True):
         model = self.v_model.get()
         st = components_status(model)
+        mt_key = self._mt_model_key()
+        mt_spec = mt_model_spec(mt_key)
+        mt_need = not mt_model_ok(mt_key)
         lines = [("✓ " if ok else "✗ ") + COMPONENT_NAMES.get(k, k) + (f" [{model}]" if k == "whisper" else "")
                  for k, ok in st.items()]
-        if all(st.values()):
+        if mt_need:
+            lines.append(f"✗ Hy-MT3 translator [{mt_spec['label']} ({mt_spec['dl']})]")
+        if all(st.values()) and not mt_need:
             if confirm:
                 self._dialog("OpenDub — models", "All components present:\n\n" + "\n".join(lines))
             return
@@ -5931,6 +6087,8 @@ class OpenDubApp(_TkStub):
                 parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
             if not st.get("background"):
                 parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
+            if mt_need:
+                parts.append(f"translator model {mt_spec['label']} ({mt_spec['dl']})")
             ans = self._dialog(
                 "OpenDub — download models",
                 "Components:\n\n" + "\n".join(lines) +
@@ -5944,10 +6102,14 @@ class OpenDubApp(_TkStub):
         cancel = threading.Event()
         self._setup_cancel = cancel
 
+        download_mt_too = bool(confirm and mt_need)
+
         def run():
             ok = False
             try:
                 ok = setup_missing(model, self._ui_log, cancel=cancel)
+                if ok and download_mt_too and not cancel.is_set() and not mt_model_ok(mt_key):
+                    ok = download_mt_model(self._ui_log, cancel=cancel, key=mt_key)
             except Exception as e:
                 self._ui_log(f"setup failed: {_short_err(e)}")
             finally:
@@ -5990,6 +6152,26 @@ class OpenDubApp(_TkStub):
             else:
                 self._ui_log(f"whisper model → {key}")
         self._refresh_mt_manager()
+
+    def _component_manager_download(self, key):
+        if getattr(self, "_component_setup_downloading", None):
+            return
+        if getattr(self, "_mt_setup_downloading", None) or getattr(self, "_whisper_setup_downloading", None):
+            return
+        self._component_setup_downloading = key
+        self._refresh_mt_manager()
+        model = self.v_model.get()
+
+        def work():
+            ok = False
+            try:
+                ok = download_component(key, model, self._ui_log)
+            except Exception as e:
+                self._ui_log(f"setup: {key} download failed: {_short_err(e)}")
+            finally:
+                self.ui_q.put(("component_manager_done", (key, ok)))
+
+        threading.Thread(target=work, daemon=True, name="opendub-component-download").start()
 
     def _whisper_manager_download(self, key):
         key = key if key in WHISPER_INFO else "large-v3"
@@ -6208,6 +6390,9 @@ class OpenDubApp(_TkStub):
             downloading = getattr(self, "_mt_setup_downloading", None)
             whisper_active = model if model in WHISPER_INFO else "large-v3"
             whisper_downloading = getattr(self, "_whisper_setup_downloading", None)
+            component_downloading = getattr(self, "_component_setup_downloading", None)
+            any_downloading = bool(downloading or whisper_downloading or component_downloading)
+            setup_busy = self._setup_thread is not None and self._setup_thread.is_alive()
             outer = tk.Frame(top, bg=P["bg"], padx=14, pady=10)
             outer.pack(fill="both", expand=True)
             tk.Label(outer, text="Setup / Models", bg=P["bg"], fg=P["fg"],
@@ -6249,6 +6434,57 @@ class OpenDubApp(_TkStub):
                          fg="#1a7f37" if ok else "#d33", font=(UI_FAMILY, 10, "bold"),
                          width=2).pack(side="left")
 
+            infos = {
+                "llama": ("llama.cpp runtime",
+                          "Local inference server used by Qwen3-TTS and the Hy-MT3 translator. "
+                          "Auto-selects a CUDA/Vulkan/CPU build for this PC. Required for dubbing; "
+                          "deleting frees disk space and you must Download it again before TTS/translation work."),
+                "tts_model": ("Qwen3-TTS backbone (1.72 GB)",
+                              "Text-to-speech voice model (Qwen3-TTS-12Hz-1.7B-Base Q8_0). Converts "
+                              "translated text into the spoken dub using the selected voice. Required; "
+                              "runs on GPU via llama-server (CPU fallback possible)."),
+                "tts_mmproj": ("Qwen3-TTS mmproj (0.42 GB)",
+                               "Multimodal projector paired with the Qwen3-TTS backbone for voice "
+                               "conditioning/reference audio. Required together with the backbone."),
+                "voice_ref": ("Default voice reference clip",
+                              "Bundled reference clip with known transcript used by the Bundled voice "
+                              "option. Tiny; always available from assets/ and copied to models/ if needed."),
+                "whisper": ("Whisper (speech recognition)",
+                            "Captures speech -> text before translation. small (~0.5 GB): fastest/lowest "
+                            "VRAM, CPU-friendly, less accurate on dialects/noise. medium (~1.5 GB): "
+                            "balanced, ~1.5x faster than large-v3 on GPU, ~0.2 s less per 9 s chunk. "
+                            "large-v3 (~3.1 GB): most accurate (100 languages) but heaviest VRAM/latency "
+                            "(recommended default on 12 GB). Stored in Hugging Face cache; switching applies next Start."),
+                "translator": ("Hy-MT3 translator",
+                               "Hy-MT3-1.8B translates the Whisper source transcript for all targets "
+                               "(including English by default). Q8_0 (~1.82 GB): highest quality/safest "
+                               "default, ~2.2 GB VRAM. Q4_K_M (~1.29 GB): near-Q8 quality (benchmark "
+                               "F1 0.606 vs 0.610, chrF 62.06 vs 61.93), faster (~0.098 s vs 0.109 s), "
+                               "~0.54 GB less VRAM — best low-VRAM choice. Selection saved as mt_model; applies next Start."),
+                "gender": ("Gender voice classifier (0.64 MB)",
+                           "Tiny ONNX classifier used by Match voice to speaker gender to pick a "
+                           "male/female bank voice per chunk. Optional; deleting only disables automatic "
+                           "gender matching until Download."),
+                "diarize": ("Speaker diarization models (polyvoice, ~8.5 MB)",
+                            "Embedding/clustering models used by Different voice per speaker (diarization) "
+                            "to track speakers across the session. Optional; needs polyvoice on Python 3.12. "
+                            "Deleting disables diarization until Download."),
+                "background": ("Background voice remover (HT-Demucs, ~158 MB)",
+                               "Vocal separation ONNX model used by Keep background music/noise in App "
+                               "mode to remove speech and play the music/noise bed under the dub. Optional; "
+                               "CPU by default (GPU mode optional). Deleting disables the bed until Download."),
+            }
+
+            def add_download_button(inner, cmd, disabled=False):
+                box = tk.Frame(inner, bg="#d32f2f")
+                box.pack(side="right")
+                tk.Button(box, text="Download", command=cmd,
+                          state=("disabled" if disabled else "normal"),
+                          bg=P["field"], fg=P["fg"],
+                          activebackground=P.get("btn_act", P["field"]), activeforeground=P["fg"],
+                          disabledforeground=P["dim"], relief="flat", bd=0,
+                          padx=7, pady=1, font=(UI_FAMILY, 8)).pack(padx=1, pady=1)
+
             order = ["llama", "tts_model", "tts_mmproj", "voice_ref", "__whisper__",
                      "__translator__", "gender", "diarize", "background"]
             disp_to_key = {}
@@ -6266,6 +6502,7 @@ class OpenDubApp(_TkStub):
                     add_check(inner, wok)
                     tk.Label(inner, text="Whisper:", bg=P["field"], fg=P["fg"],
                              font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    self._info_btn(inner, *infos["whisper"]).pack(side="left", padx=(1, 0))
                     wmap, wvals = {}, []
                     for wk in ("large-v3", "medium", "small"):
                         wi = WHISPER_INFO[wk]
@@ -6285,19 +6522,20 @@ class OpenDubApp(_TkStub):
                     tk.Label(inner, text=wstate, bg=P["field"], fg=P["dim"],
                              font=(UI_FAMILY, 8)).pack(side="left", padx=(8, 0))
                     if not wok:
-                        ttk.Button(inner, text="Download", width=9,
-                                   command=lambda k=whisper_active: self._whisper_manager_download(k),
-                                   state=("disabled" if whisper_downloading else "normal")).pack(side="right")
+                        add_download_button(inner,
+                                            lambda k=whisper_active: self._whisper_manager_download(k),
+                                            disabled=any_downloading or setup_busy)
                     else:
                         ttk.Button(inner, text="Delete", width=7,
                                    command=lambda: self._delete_component("whisper"),
-                                   state=("disabled" if whisper_downloading else "normal")).pack(side="right")
+                                   state=("disabled" if any_downloading or setup_busy else "normal")).pack(side="right")
                     continue
                 if key == "__translator__":
                     ok = mt_model_ok(active)
                     add_check(inner, ok)
                     tk.Label(inner, text="Hy-MT3 translator:", bg=P["field"], fg=P["fg"],
                              font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    self._info_btn(inner, *infos["translator"]).pack(side="left", padx=(1, 0))
                     combo = ttk.Combobox(inner, state="readonly", width=36,
                                          values=[key_to_disp[k] for k in MT_MODELS])
                     combo.set(key_to_disp.get(active, ""))
@@ -6311,37 +6549,49 @@ class OpenDubApp(_TkStub):
                     tk.Label(inner, text=state_txt, bg=P["field"], fg=P["dim"],
                              font=(UI_FAMILY, 8)).pack(side="left", padx=(8, 0))
                     if not ok:
-                        ttk.Button(inner, text="Download", width=9,
-                                   command=lambda k=active: self._mt_manager_download(k),
-                                   state=("disabled" if downloading else "normal")).pack(side="right")
+                        add_download_button(inner,
+                                            lambda k=active: self._mt_manager_download(k),
+                                            disabled=any_downloading or setup_busy)
                     else:
                         ttk.Button(inner, text="Delete", width=7,
                                    command=lambda: self._delete_mt_model(self._mt_model_key()),
-                                   state=("disabled" if downloading else "normal")).pack(side="right")
+                                   state=("disabled" if any_downloading or setup_busy else "normal")).pack(side="right")
                     continue
                 ok = bool(st.get(key))
                 add_check(inner, ok)
                 tk.Label(inner, text=labels.get(key, COMPONENT_NAMES.get(key, key)), bg=P["field"],
                          fg=P["fg"], font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                if key in infos:
+                    self._info_btn(inner, *infos[key]).pack(side="left", padx=(1, 0))
                 targets = self._component_delete_targets(key)
                 if ok and any(Path(t).exists() for t in targets):
                     ttk.Button(inner, text="Delete", width=7,
-                               command=lambda k=key: self._delete_component(k)).pack(side="right")
+                               command=lambda k=key: self._delete_component(k),
+                               state=("disabled" if any_downloading or setup_busy else "normal")).pack(side="right")
+                elif not ok:
+                    if component_downloading == key:
+                        tk.Label(inner, text="downloading…", bg=P["field"], fg=P["dim"],
+                                 font=(UI_FAMILY, 8)).pack(side="right", padx=(0, 6))
+                    add_download_button(inner,
+                                        lambda k=key: self._component_manager_download(k),
+                                        disabled=any_downloading or setup_busy)
             foot = tk.Frame(outer, bg=P["bg"])
             foot.pack(fill="x", pady=(8, 0))
             if downloading:
                 status_text = f"Downloading {mt_model_spec(downloading)['file']}… (see log)"
             elif whisper_downloading:
                 status_text = f"Downloading Whisper {whisper_downloading}… (see log)"
+            elif component_downloading:
+                status_text = f"Downloading {component_downloading}… (see log)"
             else:
                 status_text = (f"Selected translator: {mt_model_spec(active)['label']} · "
                                f"Whisper: {whisper_active}")
             tk.Label(foot, text=status_text, bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 8)).pack(side="left")
             ttk.Button(foot, text="Close", command=self._close_mt_manager).pack(side="right")
-            if any(not ok for ok in st.values()) or not whisper_cached(whisper_active):
-                busy = self._setup_thread is not None and self._setup_thread.is_alive()
-                ttk.Button(foot, text="Download missing components…",
+            if any(not ok for ok in st.values()) or not whisper_cached(whisper_active) or not mt_model_ok(active):
+                busy = any_downloading or setup_busy
+                ttk.Button(foot, text="Download all missing models",
                            command=lambda: self._download_missing_components(confirm=True),
                            state=("disabled" if busy else "normal")).pack(side="right", padx=(0, 6))
         except Exception as e:
