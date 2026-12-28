@@ -27,6 +27,9 @@ class WhisperPolicy:
     retry_mode: str = "duration_scaled"       # "legacy" | "duration_scaled" | "none"
     retry_no_speech_threshold: float = 1.0
     retry_temperature: float = 0.0
+    # Study-only: when set, passes a fixed temperature on the first pass (e.g. 0.0 disables
+    # Whisper temperature fallback for deterministic A/B comparisons). None keeps library default.
+    decode_temperature: float | None = None
     emit_guard_logs: bool = True
     # B3 root-cause gate: require at least this much Silero VAD speech in the base chunk audio
     # (before boundary-overlap prepend). 0 disables the precheck.
@@ -187,6 +190,8 @@ def _call_kwargs(policy: WhisperPolicy, *, task: str, language: str | None,
     if retry:
         kw["no_speech_threshold"] = float(policy.retry_no_speech_threshold)
         kw["temperature"] = float(policy.retry_temperature)
+    elif policy.decode_temperature is not None:
+        kw["temperature"] = float(policy.decode_temperature)
     return kw
 
 

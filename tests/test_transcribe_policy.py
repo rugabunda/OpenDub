@@ -1,5 +1,6 @@
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -177,6 +178,19 @@ class TranscribePolicyTests(unittest.TestCase):
         b1_limits = resolve_confidence_limits("small", get_whisper_policy("B1"))
         self.assertEqual(b1_limits["logprob_floor"], -1.35)
         self.assertIsNone(resolve_confidence_limits("small", get_whisper_policy("B0")))
+
+    def test_deterministic_policy_sets_first_pass_temperature(self):
+        base = get_whisper_policy("B4")
+        wm_base = FakeWhisper([([seg("hello world")], None)])
+        transcribe_with_policy(wm_base, [0.0] * 48000, task="translate", language="ar",
+                               model_name="medium", policy=base, speech_s=2.0)
+        self.assertNotIn("temperature", wm_base.calls[0])
+        det = replace(base, decode_temperature=0.0)
+        wm_det = FakeWhisper([([seg("hello world")], None)])
+        transcribe_with_policy(wm_det, [0.0] * 48000, task="translate", language="ar",
+                               model_name="medium", policy=det, speech_s=2.0)
+        self.assertEqual(wm_det.calls[0]["temperature"], 0.0)
+        self.assertEqual(det.policy_id, base.policy_id)
 
 
 if __name__ == "__main__":
