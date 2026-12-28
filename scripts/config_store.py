@@ -21,6 +21,18 @@ def live_auto_reset_due(cfg, last_t: float, now: float) -> bool:
     return bool((cfg or {}).get("auto_reset_voices")) and (now - last_t) >= live_auto_reset_seconds(cfg)
 
 
+def target_uses_mt(target_code: str, cfg=None) -> bool:
+    """True when Hy-MT3 is required for the resolved target code.
+
+    All non-English targets use transcribe -> Hy-MT3. English also does by default
+    (`english_via_mt` true); unchecking it selects the faster direct Whisper translate fallback.
+    """
+    code = str(target_code or "en").strip().lower()
+    if code != "en":
+        return True
+    return bool((cfg or {}).get("english_via_mt", True))
+
+
 def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     """Merge saved JSON over defaults, migrate old defaults, and coerce invalid values safely."""
     cfg = dict(defaults)
@@ -41,6 +53,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["use_overlap"] = bool(cfg.get("use_overlap", True))
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
     cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
+    cfg["english_via_mt"] = bool(cfg.get("english_via_mt", True))
     cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
     cfg["update_target"] = str(cfg.get("update_target") or "").strip()
     cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()

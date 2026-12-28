@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # opendub.pyw — OpenDub: local live translation & dubbing desktop app (any language -> English; tkinter GUI)
-# Voice: Qwen3-TTS via llama-server /tts · STT+MT: faster-whisper (translate) · capture: WASAPI loopback
+# Voice: Qwen3-TTS via llama-server /tts · STT+MT: faster-whisper transcribe → Hy-MT3 (direct translate fallback) · capture: WASAPI loopback
 # Launch: double-click OpenDub.cmd (pythonw, no console window).
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, t
 # Tables + selector labels live in scripts/ui_i18n.py (UI_LANGS, UI_STRINGS, _t, set_ui_lang, …).
 from ui_i18n import (  # noqa: E402
     UI_LANGS, UI_LANG_LABEL_BY_CODE, UI_LANG_CODE_BY_LABEL, set_ui_lang, _t, current_ui_lang,
-    ui_target_label as _i18n_target_label, INFO_TIPS,
+    ui_target_label as _i18n_target_label, INFO_TIPS, TARGET_HINT_EN,
 )
 from chunker import (  # noqa: E402
     CHUNK_OVERLAP_S, CHUNK_OVERLAP_MIN, CHUNK_OVERLAP_MAX,
@@ -141,7 +141,7 @@ from chunker import (  # noqa: E402
     OverlapState,
 )
 from config_store import (  # noqa: E402
-    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config,
+    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, target_uses_mt,
 )
 from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
@@ -689,7 +689,7 @@ TTS_HOST = os.environ.get("OPENDUB_TTS_HOST") or (_wsl_ip() if (IS_LINUX and IS_
 TTS_BIND_HOST = _tts_bind_host()
 TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
-# Text translator for non-English target languages: Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
+# Text translator for all target languages by default (English can opt into direct Whisper translate): Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
 MT_MODEL = MODELS_DIR / "Hy-MT3-1.8B-Q8_0.gguf"
 MT_MODEL_SIZE = 1908528448
 MT_MODEL_URL = "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q8_0.gguf"
@@ -736,7 +736,8 @@ DEFAULTS = {
     "model": "large-v3",
     "lang": "auto",
     "lang_lock": True,         # source Auto: detect once and lock for the session; False = re-detect per chunk (GPU-friendly)
-    "target_lang": "auto",     # output language: auto = this PC's default language; en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
+    "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
+    "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
@@ -783,7 +784,8 @@ LANG_LABELS = [LANG_NAMES.get(c, c.title()) for c in LANGS]
 LANG_CODE_BY_LABEL = {LANG_NAMES.get(c, c.title()): c for c in LANGS}
 
 # Output (target) languages: (Qwen3-TTS lang code, UI label, Hy-MT3 prompt name).
-# Qwen3-TTS voices exactly these 10; English is the fast whisper-translate path (no translator model).
+# Qwen3-TTS voices exactly these 10; all targets use transcribe -> Hy-MT3 by default (English can
+# opt into the faster/lower-VRAM direct whisper translate fallback via `english_via_mt=false`).
 TARGET_LANGS = [
     ("en", "English", "English"),
     ("es", "Spanish", "Spanish"),
@@ -1543,7 +1545,7 @@ class TTSServer(_LlamaServer):
 
 
 class MTTServer(_LlamaServer):
-    """Starts the Hy-MT3 translator llama-server on demand (only needed for non-English target languages)."""
+    """Starts the Hy-MT3 translator llama-server on demand (all targets by default; skipped for English direct translate)."""
     PORT = MT_PORT
     LABEL = "starting translator server (llama-server · Hy-MT3-1.8B)…"
 
@@ -1702,8 +1704,9 @@ class DubEngine:
         self._target_lock = threading.Lock()
         self._target_code = resolve_target_code(cfg.get("target_lang"))
         self._target_name = TARGET_NAME_BY_CODE.get(self._target_code, "English")
+        self._english_via_mt = bool(cfg.get("english_via_mt", True))
         self._mt_ready = threading.Event()
-        if self._target_code == "en":
+        if not target_uses_mt(self._target_code, {"english_via_mt": self._english_via_mt}):
             self._mt_ready.set()
 
     def voice_payload(self, label=None):
@@ -1755,10 +1758,15 @@ class DubEngine:
     def current_target_code(self) -> str:
         return getattr(self, "_target_code", "en")
 
+    def current_uses_mt(self) -> bool:
+        """True when the running engine's current route transcribes then translates with Hy-MT3."""
+        with self._target_lock:
+            return target_uses_mt(self._target_code, {"english_via_mt": self._english_via_mt})
+
     def set_target_lang(self, value) -> bool:
         """Change the target language of the running engine in place — no whisper reload, no capture restart
         (task and target name are per-chunk arguments of wm.transcribe / mt_translate). The worker waits on
-        mt_ready() before transcribing chunks for a non-English target."""
+        mt_ready() before transcribing chunks that need Hy-MT3."""
         code = resolve_target_code(value)
         with self._target_lock:
             if code == self._target_code:
@@ -1766,11 +1774,25 @@ class DubEngine:
             self._target_code = code
             self._target_name = TARGET_NAME_BY_CODE.get(code, "English")
             self.cfg["target_lang"] = code
-            if code == "en":
-                self._mt_ready.set()
-            else:
+            if target_uses_mt(code, {"english_via_mt": self._english_via_mt}):
                 self._mt_ready.clear()
+            else:
+                self._mt_ready.set()
         return True
+
+    def set_english_via_mt(self, value) -> bool:
+        """Switch English between transcribe→Hy-MT3 (True) and direct translate (False) in place."""
+        v = bool(value)
+        with self._target_lock:
+            changed = (v != self._english_via_mt)
+            self._english_via_mt = v
+            self.cfg["english_via_mt"] = v
+            if self._target_code == "en":
+                if v:
+                    self._mt_ready.clear()
+                else:
+                    self._mt_ready.set()
+        return changed
 
     def mt_ready(self):
         """Called by the app when the translator server is up (or its start attempt finished)."""
@@ -2235,12 +2257,13 @@ class DubEngine:
                 overlap_s = len(overlap_tail) / 16000.0
             dur = len(audio) / 16000.0
             t1 = time.time()
-            with self._target_lock:                 # target may be switched live -> read per chunk
+            with self._target_lock:                 # target/route may be switched live -> read per chunk
                 target_code = self._target_code
                 target_name = self._target_name
                 mt_ready = self._mt_ready
-            whisper_task = "translate" if target_code == "en" else "transcribe"
-            if whisper_task == "transcribe" and not mt_ready.is_set():
+                use_mt = target_uses_mt(target_code, {"english_via_mt": self._english_via_mt})
+            whisper_task = "transcribe" if use_mt else "translate"
+            if use_mt and not mt_ready.is_set():
                 self.log("waiting for the translator server…")
                 if not mt_ready.wait(45.0) or self.stop_ev.is_set():
                     if not self.stop_ev.is_set():
@@ -2317,8 +2340,8 @@ class DubEngine:
                 overlap_state.commit(audio, text)
             spoken = text
             mt_t = 0.0
-            if whisper_task == "transcribe":
-                # non-English target: whisper gave the source transcript -> Hy-MT3 translates it
+            if use_mt:
+                # source transcript (all targets by default incl. English) -> Hy-MT3 translates it
                 t_mt = time.time()
                 try:
                     spoken = mt_translate(text, target_name)
@@ -2490,7 +2513,7 @@ class DubEngine:
             self.audio_q.put((au, spoken))
             recent.append(norm)
             del recent[:-3]
-            mt_part = f" → mt {mt_t:.1f}s" if whisper_task == "transcribe" else ""
+            mt_part = f" → mt {mt_t:.1f}s" if use_mt else ""
             self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
     # ---- background layer: keep the music/noise bed (voices removed) under the dub (App mode) ----
@@ -3945,6 +3968,7 @@ class OpenDubApp(_TkStub):
             "lang": LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO"),
             "lang_lock": bool(self.v_lang_lock.get()),
             "target_lang": target_ui_code(self.v_target.get()),
+            "english_via_mt": bool(self.v_english_mt.get()),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
@@ -4269,8 +4293,13 @@ class OpenDubApp(_TkStub):
                                       state="readonly", width=18 if current_ui_lang() != "en" else 15)
         self.cb_target.pack(side="left", padx=4)
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        ttk.Label(r2, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
-                  style="Hint.TLabel", wraplength=400, justify="left").pack(side="left", padx=(8, 0))
+        self.v_english_mt = tk.BooleanVar(value=bool(self.cfg.get("english_via_mt", True)))
+        self.chk_english_mt = ttk.Checkbutton(r2, text=_t("Use Hy-MT3 for English"),
+                                              variable=self.v_english_mt, command=self._on_english_mt_toggle)
+        self.chk_english_mt.pack(side="left", padx=(6, 0))
+        self._info_btn(r2, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
+        ttk.Label(r2, text=_t(TARGET_HINT_EN),
+                  style="Hint.TLabel", wraplength=265, justify="left").pack(side="left", padx=(6, 0))
         colf = ttk.Frame(e)
         colf.pack(anchor="w", pady=(2, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
@@ -4765,19 +4794,29 @@ class OpenDubApp(_TkStub):
             pending = bool(getattr(self, "_restart_after_mt", False)) and self.engine is not None
             self._restart_after_mt = False
             if val:
-                if pending and self._current_target_code() != self._engine_target_code():
+                target_diff = self._current_target_code() != self._engine_target_code()
+                route_diff = self._current_uses_mt() != self._engine_uses_mt()
+                if pending and target_diff:
                     tlbl = next((l for c, l, _ in TARGET_LANGS if c == self._current_target_code()),
                                 self.v_target.get())
                     self._apply_target_live(self._current_target_code(), tlbl,
                                             why=f"translator ready — target language → {tlbl}")
+                elif pending and route_diff:
+                    self._apply_english_mt_live(bool(self.v_english_mt.get()),
+                                                why="translator ready — English via Hy-MT3")
                 elif pending:
-                    self._ui_log("translator ready — target language unchanged; dubbing continues")
+                    self._ui_log("translator ready — target route unchanged; dubbing continues")
                 else:
                     self._dialog("OpenDub — translator ready",
                                  "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
             else:
                 if pending:
-                    self._revert_target_to_engine()
+                    if self._current_target_code() != self._engine_target_code():
+                        self._revert_target_to_engine()
+                    elif self._current_uses_mt() != self._engine_uses_mt():
+                        self.v_english_mt.set(self._engine_uses_mt())
+                        self._save_cfg()
+                        self._ui_log("translator download failed — English route kept unchanged")
                 self._dialog("OpenDub — download failed",
                              "The translator model did not finish downloading.\n\n"
                              "Partial files are kept — press Start dubbing to retry.")
@@ -4788,11 +4827,13 @@ class OpenDubApp(_TkStub):
         elif kind == "btn_idle":
             self.btn_toggle.config(text=_t("▶  Start dubbing"))
         elif kind == "check_target":
-            # target language / capture changed while the engine was starting -> apply it now
+            # target language/route or capture changed while the engine was starting -> apply it now
             try:
                 if self.engine is not None and not self.engine_busy:
                     if self._current_target_code() != self._engine_target_code():
                         self._on_target_change()
+                    elif self._current_uses_mt() != self._engine_uses_mt():
+                        self._on_english_mt_toggle()
                     self._sync_engine_capture()
             except Exception:
                 pass
@@ -5556,7 +5597,7 @@ class OpenDubApp(_TkStub):
         if self._tts_components_ready():
             self._ensure_server()
             try:
-                if resolve_target_code(self.cfg.get("target_lang")) != "en" and mt_model_ok():
+                if target_uses_mt(resolve_target_code(self.cfg.get("target_lang")), self.cfg) and mt_model_ok():
                     self._ensure_mt_server()
             except Exception as e:
                 self._log_swallowed("auto-start translator", e)
@@ -5619,10 +5660,9 @@ class OpenDubApp(_TkStub):
                                 time.sleep(8.0)
                         finally:
                             self._server_restarting = False
-                # translator server (non-English target): only needed while dubbing
+                # translator server (all targets default; English direct fallback does not need it)
                 try:
-                    need_mt = (self.engine is not None and resolve_target_code(self.cfg.get("target_lang")) != "en"
-                               and mt_model_ok())
+                    need_mt = bool(self.engine is not None and self._engine_uses_mt() and mt_model_ok())
                 except Exception:
                     need_mt = False
                 if (need_mt and not mt_healthy() and not getattr(self, "_mt_restarting", False)
@@ -5635,13 +5675,12 @@ class OpenDubApp(_TkStub):
                             time.sleep(8.0)
                     finally:
                         self._mt_restarting = False
-                # translator VRAM: release Hy-MT3 once the live engine no longer needs it (safety net)
+                # translator VRAM: release Hy-MT3 when English direct is active / no live route needs it
                 if (not self.engine_busy and not getattr(self, "_mt_restarting", False)
-                        and resolve_target_code(self.cfg.get("target_lang")) == "en"):
-                    eng_code = (resolve_target_code(self.engine.cfg.get("target_lang"))
-                                if self.engine is not None else "en")
-                    if eng_code == "en" and mt_healthy(0.5):
-                        self._release_mt_server("target language is English")
+                        and resolve_target_code(self.cfg.get("target_lang")) == "en"
+                        and not (self.engine is not None and self._engine_uses_mt())
+                        and mt_healthy(0.5)):
+                    self._release_mt_server("target language is English")
             except Exception:
                 self._server_restarting = False
                 self._mt_restarting = False
@@ -5905,6 +5944,23 @@ class OpenDubApp(_TkStub):
         """Effective output-language code picked in the UI ('auto' already resolved)."""
         return resolve_target_code(target_ui_code(self.v_target.get()))
 
+    def _current_uses_mt(self):
+        """Whether the current UI selection requires Hy-MT3 (English default yes; direct fallback no)."""
+        return target_uses_mt(self._current_target_code(), {"english_via_mt": bool(self.v_english_mt.get())})
+
+    def _engine_uses_mt(self):
+        """Whether the running engine's current route requires Hy-MT3."""
+        try:
+            eng = self.engine
+            if eng is not None and hasattr(eng, "current_uses_mt"):
+                return bool(eng.current_uses_mt())
+            if eng is not None:
+                return target_uses_mt(resolve_target_code(eng.cfg.get("target_lang")),
+                                      {"english_via_mt": eng.cfg.get("english_via_mt", True)})
+        except Exception:
+            pass
+        return target_uses_mt(self._engine_target_code(), {"english_via_mt": self.cfg.get("english_via_mt", True)})
+
     def _engine_target_code(self):
         """Effective target language code the live engine is actually running with."""
         try:
@@ -5999,26 +6055,34 @@ class OpenDubApp(_TkStub):
         self.engine.retarget(want["mode"], want["pid"], want["capture"], want["mic"])
 
     def _on_target_change(self, *_):
-        """Target language picked: save it, switch a live engine in place (no restart), free translator VRAM for English."""
+        """Target language picked: save it, switch a live engine in place (no restart), manage Hy-MT3."""
         self._save_cfg()
         tl = self._current_target_code()
         tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
+        need_mt = self._current_uses_mt()
         if self.engine is None or self.engine_busy:
             if tl == "en" and mt_healthy(0.5):
                 threading.Thread(target=self._release_mt_server, args=("target language is English",),
                                  daemon=True).start()
             return
-        if tl == self._engine_target_code():
+        if tl == self._engine_target_code() and need_mt == self._engine_uses_mt():
             return
         if getattr(self, "_restart_after_mt", False):
             return                                  # translator download already pending; uses latest selection
-        if tl != "en" and not mt_model_ok():
-            if self._dialog(
-                    "OpenDub — translator model needed",
-                    f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                    "runs in the same llama.cpp runtime).\n\n"
-                    "Download it into models\\ now? Dubbing restarts in the new language automatically when "
-                    "the download finishes.", yesno=True):
+        if need_mt and not mt_model_ok():
+            if tl == "en":
+                msg = ("English now uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                       "runs in the same llama.cpp runtime) by default, matching the other targets and "
+                       "preserving the source transcript before translation.\n\n"
+                       "Download it into models\\ now? Dubbing restarts in the new route automatically when "
+                       "the download finishes.\n\nTo use faster direct Whisper translate instead, uncheck "
+                       "'Use Hy-MT3 for English'.")
+            else:
+                msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                       "runs in the same llama.cpp runtime).\n\n"
+                       "Download it into models\\ now? Dubbing restarts in the new language automatically when "
+                       "the download finishes.")
+            if self._dialog("OpenDub — translator model needed", msg, yesno=True):
                 self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
                 self._restart_after_mt = True
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
@@ -6027,29 +6091,84 @@ class OpenDubApp(_TkStub):
             return
         self._apply_target_live(tl, tlbl)
 
-    def _apply_target_live(self, code, label=None, why=None):
-        """Switch the live engine's target language in place (no whisper reload, no capture restart).
-        Non-English targets start Hy-MT3 first (the worker waits for it); English schedules the release."""
+    def _on_english_mt_toggle(self, *_):
+        """English route checkbox: transcribe→Hy-MT3 (default) vs direct Whisper translate fallback."""
+        self._save_cfg()
+        if self._current_target_code() != "en":
+            return                                  # other targets always use Hy-MT3
+        want = bool(self.v_english_mt.get())
+        if self.engine is None or self.engine_busy:
+            if not want and mt_healthy(0.5):
+                threading.Thread(target=self._release_mt_server, args=("English direct translate selected",),
+                                 daemon=True).start()
+            return
+        if self._engine_uses_mt() == want:
+            return
+        if getattr(self, "_restart_after_mt", False):
+            return
+        if want and not mt_model_ok():
+            if self._dialog(
+                    "OpenDub — translator model needed",
+                    "Using Hy-MT3 for English requires the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                    "runs in the same llama.cpp runtime).\n\n"
+                    "Download it into models\\ now? English switches automatically when the download finishes.",
+                    yesno=True):
+                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                self._restart_after_mt = True
+                threading.Thread(target=self._download_mt_worker, daemon=True).start()
+            else:
+                self.v_english_mt.set(False)
+                self._save_cfg()
+            return
+        self._apply_english_mt_live(want)
+
+    def _apply_english_mt_live(self, want, why=None):
+        """Switch the running engine between English transcribe→Hy-MT3 and direct translate."""
         eng = self.engine
         if eng is None or self.engine_busy:
             return
-        code = resolve_target_code(code)
-        label = label or TARGET_NAME_BY_CODE.get(code, "English")
-        if code == self._engine_target_code():
+        if not eng.set_english_via_mt(bool(want)):
             return
-        self._ui_log(f"{why or ('target language → ' + label)} — switching live (no restart)")
-        eng.set_target_lang(code)
+        self._ui_log((why or ("English → Hy-MT3 (transcribe first)" if want
+                              else "English → direct Whisper translate (fallback)")) + " — live")
         self._save_cfg()
-        if code != "en":
+        if want:
             self._cancel_mt_release()
             self._mt_starting = True
             threading.Thread(target=self._ensure_mt_for_engine, args=(eng,), daemon=True,
                              name="opendub-mt-start").start()
         else:
-            self._schedule_mt_release("target language is English", 1.5)
+            self._schedule_mt_release("English direct translate selected", 1.5)
+
+    def _apply_target_live(self, code, label=None, why=None):
+        """Switch the live engine's target language/route in place (no whisper reload, no capture restart).
+        Routes needing Hy-MT3 start it first (the worker waits); direct English schedules release."""
+        eng = self.engine
+        if eng is None or self.engine_busy:
+            return
+        code = resolve_target_code(code)
+        label = label or TARGET_NAME_BY_CODE.get(code, "English")
+        want_mt = target_uses_mt(code, {"english_via_mt": bool(self.v_english_mt.get())})
+        changed = False
+        if code != self._engine_target_code():
+            eng.set_target_lang(code)
+            changed = True
+        if eng.set_english_via_mt(bool(self.v_english_mt.get())):
+            changed = True
+        if not changed:
+            return
+        self._ui_log(f"{why or ('target language → ' + label)} — switching live (no restart)")
+        self._save_cfg()
+        if want_mt:
+            self._cancel_mt_release()
+            self._mt_starting = True
+            threading.Thread(target=self._ensure_mt_for_engine, args=(eng,), daemon=True,
+                             name="opendub-mt-start").start()
+        else:
+            self._schedule_mt_release("English direct translate selected", 1.5)
 
     def _ensure_mt_for_engine(self, eng):
-        """Bring Hy-MT3 up for a live non-English target, then release the worker to translate."""
+        """Bring Hy-MT3 up for a live route that needs it, then release the worker to translate."""
         try:
             self._ensure_mt_server()
         except Exception as e:
@@ -6091,7 +6210,7 @@ class OpenDubApp(_TkStub):
                     return False
                 if resolve_target_code(self.cfg.get("target_lang")) != "en":
                     return False
-                if self.engine is not None and self._engine_target_code() != "en":
+                if self.engine is not None and (self._engine_target_code() != "en" or self._engine_uses_mt()):
                     return False
                 if not mt_healthy(0.5):
                     return False
@@ -6159,13 +6278,19 @@ class OpenDubApp(_TkStub):
             self._dialog("OpenDub", "Models/runtime missing — click 'Setup / Models…' to download them.")
             return
         tl = resolve_target_code(cfg.get("target_lang"))
-        if tl != "en" and not mt_model_ok():
+        if target_uses_mt(tl, cfg) and not mt_model_ok():
             tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
-            if self._dialog(
-                    "OpenDub — translator model needed",
-                    f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                    "runs in the same llama.cpp runtime).\n\n"
-                    "Download it into models\\ now? When it finishes, press Start dubbing again.", yesno=True):
+            if tl == "en":
+                msg = ("English now uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                       "runs in the same llama.cpp runtime) by default, preserving the source transcript "
+                       "before translation.\n\n"
+                       "Download it into models\\ now? When it finishes, press Start dubbing again.\n\n"
+                       "To use faster direct Whisper translate instead, uncheck 'Use Hy-MT3 for English'.")
+            else:
+                msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                       "runs in the same llama.cpp runtime).\n\n"
+                       "Download it into models\\ now? When it finishes, press Start dubbing again.")
+            if self._dialog("OpenDub — translator model needed", msg, yesno=True):
                 self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
                 self._restart_after_mt = False
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
@@ -6217,7 +6342,7 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("state", "error: TTS server not running"))
                 self.ui_q.put(("btn_idle", True))
                 return
-            if resolve_target_code(cfg.get("target_lang")) != "en":
+            if target_uses_mt(resolve_target_code(cfg.get("target_lang")), cfg):
                 self._cancel_mt_release()
                 if not self._ensure_mt_server():
                     self._ui_log("translator server not ready (Hy-MT3-1.8B) — target language unavailable")
@@ -6267,11 +6392,9 @@ class OpenDubApp(_TkStub):
             self.engine_busy = False
             if self.engine is not None:
                 self.ui_q.put(("check_target", None))
-        # English target = whisper translate only: drop the translator server and its ~2 GB VRAM
-        if (self.engine is not None
-                and resolve_target_code(self.engine.cfg.get("target_lang")) == "en"
-                and resolve_target_code(cfg.get("target_lang")) == "en"):
-            self._schedule_mt_release("target language is English", 0.5)
+        # English direct fallback = whisper translate only: drop the translator server and its ~2 GB VRAM
+        if self.engine is not None and not self.engine.current_uses_mt():
+            self._schedule_mt_release("English direct translate active", 0.5)
 
     # ---------- lifecycle ----------
     def _on_close(self):

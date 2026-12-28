@@ -912,7 +912,7 @@ _INFO_EN = [
     "Longest audio sent to Whisper at once. Larger = more context but more latency; smaller = faster replies, choppier phrases. Default 9 s.",
     "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and background noise. The threshold also rises automatically with louder audio.",
     "Quiet time that ends a chunk and sends it to transcription. Smaller = lower latency, more fragments; larger = fuller phrases.",
-    "Language you hear in the dub. Auto = your PC's language (English if not voiced). English uses Whisper translate directly; other targets use whisper transcribe → Hy-MT3 → Qwen3-TTS. Switches live.",
+    "Language you hear in the dub. Auto = your PC's language (English if not voiced). English defaults to whisper transcribe → Hy-MT3 → Qwen3-TTS like other targets; uncheck 'Use Hy-MT3 for English' to use Whisper's faster direct translate instead. Non-English targets always use whisper transcribe → Hy-MT3 → Qwen3-TTS. Switches live.",
     "Collapses Whisper repetition loops (e.g. 'X. X. X.' → 'X.') before translation and TTS. Keep on to avoid repeated dubbing on music or noise.",
     "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) captures only the chosen app and silences the original — you hear only the dub.",
     "Audio input device OpenDub listens to (a system loopback or monitor source). Refresh rescans devices.",
@@ -1742,6 +1742,58 @@ _RECORD_OUTPUT_T = {
 for _lang, _txt in _RECORD_OUTPUT_T.items():
     UI_STRINGS.setdefault(_lang, {})["Record output"] = _txt
 
+# ---------- English via Hy-MT3 option + target hint translations ----------
+TARGET_HINT_EN = "Auto = PC language · English + others: transcribe → Hy-MT3 (English direct translate if unchecked)"
+_TARGET_HINT_T = {
+    "es": "Auto = idioma del PC · Inglés y demás: transcripción → Hy-MT3 (inglés: traducción directa si se desmarca)",
+    "fr": "Auto = langue du PC · anglais et autres : transcription → Hy-MT3 (anglais : traduction directe si décoché)",
+    "de": "Auto = Sprache des PCs · Englisch u. a.: Transkription → Hy-MT3 (Englisch: direkte Übersetzung, wenn abgewählt)",
+    "it": "Auto = lingua del PC · inglese e altri: trascrizione → Hy-MT3 (inglese: traduzione diretta se deselezionato)",
+    "pt": "Auto = idioma do PC · inglês e outros: transcrição → Hy-MT3 (inglês: tradução direta se desmarcado)",
+    "ru": "Авто = язык ПК · английский и другие: транскрипция → Hy-MT3 (английский: прямой перевод, если снять флажок)",
+    "ja": "自動 = PC の言語 · 英語など：文字起こし → Hy-MT3（英語はチェックを外すと直接翻訳）",
+    "ko": "자동 = PC 언어 · 영어 및 기타: 전사 → Hy-MT3 (영어는 선택 해제 시 직접 번역)",
+    "zh": "自动 = 电脑语言 · 英语及其他：转写 → Hy-MT3（英语取消勾选时使用直接翻译）",
+    "ar": "تلقائي = لغة الكمبيوتر · الإنجليزية وغيرها: تفريغ → Hy-MT3 (الإنجليزية: ترجمة مباشرة عند إلغاء التحديد)",
+}
+_ENGLISH_MT_LABEL = "Use Hy-MT3 for English"
+_ENGLISH_MT_EN = (
+    "On (default): English uses Whisper transcribe → Hy-MT3 → Qwen3-TTS like the other targets, "
+    "preserving source wording before translation. Off: English uses Whisper's faster direct translate "
+    "task (no Hy-MT3 server: lower latency and ~2 GB less VRAM, but less faithful). Applies to "
+    "English/Auto-English and switches live when Hy-MT3 is available; non-English targets always use Hy-MT3."
+)
+_ENGLISH_MT_T = {
+    "es": ("Usar Hy-MT3 para inglés", "Activado (predeterminado): el inglés usa Whisper transcripción → Hy-MT3 → Qwen3-TTS como los demás destinos, conservando el texto original antes de traducir. Desactivado: el inglés usa la tarea de traducción directa de Whisper, más rápida (sin Hy-MT3: menor latencia y ~2 GB menos de VRAM, pero menos fiel). Se aplica a inglés/Auto-inglés y cambia en vivo cuando Hy-MT3 está disponible; los destinos no ingleses siempre usan Hy-MT3."),
+    "fr": ("Utiliser Hy-MT3 pour l'anglais", "Activé (par défaut) : l'anglais utilise Whisper transcription → Hy-MT3 → Qwen3-TTS comme les autres cibles, en conservant le texte source avant traduction. Désactivé : l'anglais utilise la tâche de traduction directe de Whisper, plus rapide (sans Hy-MT3 : latence plus faible et ~2 Go de VRAM en moins, mais moins fidèle). S'applique à l'anglais/Auto-anglais et se change en direct quand Hy-MT3 est disponible ; les cibles non anglaises utilisent toujours Hy-MT3."),
+    "de": ("Hy-MT3 für Englisch verwenden", "Ein (Standard): Englisch nutzt Whisper Transkription → Hy-MT3 → Qwen3-TTS wie die anderen Ziele und bewahrt den Quelltext vor der Übersetzung. Aus: Englisch nutzt Whispers schnellere direkte Übersetzung (ohne Hy-MT3: geringere Latenz und ~2 GB weniger VRAM, aber weniger treu). Gilt für Englisch/Auto-Englisch und wechselt live, wenn Hy-MT3 verfügbar ist; nicht-englische Ziele nutzen immer Hy-MT3."),
+    "it": ("Usa Hy-MT3 per l'inglese", "Attivo (predefinito): l'inglese usa Whisper trascrizione → Hy-MT3 → Qwen3-TTS come gli altri target, preservando il testo originale prima della traduzione. Disattivo: l'inglese usa la traduzione diretta di Whisper, più veloce (senza Hy-MT3: latenza minore e ~2 GB di VRAM in meno, ma meno fedele). Si applica a inglese/Auto-inglese e cambia in diretta quando Hy-MT3 è disponibile; i target non inglesi usano sempre Hy-MT3."),
+    "pt": ("Usar Hy-MT3 para inglês", "Ligado (padrão): o inglês usa Whisper transcrição → Hy-MT3 → Qwen3-TTS como os outros destinos, preservando o texto original antes da tradução. Desligado: o inglês usa a tradução direta do Whisper, mais rápida (sem Hy-MT3: menor latência e ~2 GB menos VRAM, mas menos fiel). Aplica-se a inglês/Auto-inglês e muda ao vivo quando Hy-MT3 está disponível; destinos não ingleses sempre usam Hy-MT3."),
+    "ru": ("Использовать Hy-MT3 для английского", "Вкл. (по умолчанию): английский использует Whisper транскрипция → Hy-MT3 → Qwen3-TTS, как другие цели, сохраняя исходный текст перед переводом. Выкл.: английский использует более быстрый прямой перевод Whisper (без Hy-MT3: меньше задержка и ~2 ГБ VRAM, но менее точно). Применяется к английскому/Авто-английскому и переключается на лету, когда Hy-MT3 доступен; другие цели всегда используют Hy-MT3."),
+    "ja": ("英語に Hy-MT3 を使う", "オン（既定）：英語も他の言語と同様に Whisper 文字起こし → Hy-MT3 → Qwen3-TTS を使い、翻訳前に元の文言を保持します。オフ：英語は Whisper の直接翻訳を使い高速化（Hy-MT3 なし：低レイテンシ・VRAM 約 2 GB 節約、ただし忠実度は低下）。英語/Auto-英語に適用し、Hy-MT3 が利用可能ならライブ切替。英語以外は常に Hy-MT3。"),
+    "ko": ("영어에 Hy-MT3 사용", "켜짐(기본): 영어도 다른 대상처럼 Whisper 전사 → Hy-MT3 → Qwen3-TTS를 사용해 번역 전 원문을 보존합니다. 꺼짐: 영어는 더 빠른 Whisper 직접 번역을 사용합니다(Hy-MT3 없음: 지연과 VRAM 약 2GB 절약, 정확도는 낮음). 영어/Auto-영어에 적용되며 Hy-MT3가 준비되면 라이브 전환; 비영어 대상은 항상 Hy-MT3."),
+    "zh": ("英语使用 Hy-MT3", "开启（默认）：英语与其他目标一样使用 Whisper 转写 → Hy-MT3 → Qwen3-TTS，在翻译前保留原文。关闭：英语使用更快的 Whisper 直接翻译（无需 Hy-MT3：延迟更低、节省约 2 GB 显存，但不够忠实）。适用于英语/Auto-英语，Hy-MT3 可用时实时切换；非英语目标始终使用 Hy-MT3。"),
+    "ar": ("استخدام Hy-MT3 للإنجليزية", "تشغيل (افتراضي): تستخدم الإنجليزية Whisper تفريغ → Hy-MT3 → Qwen3-TTS مثل الأهداف الأخرى مع الحفاظ على النص الأصلي قبل الترجمة. إيقاف: تستخدم الإنجليزية ترجمة Whisper المباشرة الأسرع (بدون Hy-MT3: زمن استجابة أقل و~2 غ.ب VRAM أقل، لكن أقل أمانة). يُطبق على الإنجليزية/التلقائي-الإنجليزية ويُبدّل مباشرة عند توفر Hy-MT3؛ الأهداف غير الإنجليزية تستخدم Hy-MT3 دائمًا."),
+}
+_TARGET_INFO_T = {
+    "es": "Idioma que oirás en el doblaje. Auto = idioma de tu PC (inglés si no tiene voz). Inglés usa por defecto whisper transcripción → Hy-MT3 → Qwen3-TTS como otros destinos; desmarca «Usar Hy-MT3 para inglés» para usar la traducción directa más rápida de Whisper. Los destinos no ingleses siempre usan whisper transcripción → Hy-MT3 → Qwen3-TTS. Cambia en vivo.",
+    "fr": "Langue entendue dans le doublage. Auto = langue du PC (anglais si non doublée). L'anglais utilise par défaut whisper transcription → Hy-MT3 → Qwen3-TTS comme les autres cibles ; décochez « Utiliser Hy-MT3 pour l'anglais » pour utiliser la traduction directe plus rapide de Whisper. Les cibles non anglaises utilisent toujours whisper transcription → Hy-MT3 → Qwen3-TTS. Changement en direct.",
+    "de": "Sprache, die im Dub zu hören ist. Auto = Sprache deines PCs (Englisch, falls nicht vertont). Englisch nutzt standardmäßig whisper Transkription → Hy-MT3 → Qwen3-TTS wie andere Ziele; deaktiviere „Hy-MT3 für Englisch verwenden“, um Whispers schnellere direkte Übersetzung zu nutzen. Nicht-englische Ziele nutzen immer whisper Transkription → Hy-MT3 → Qwen3-TTS. Wechselt live.",
+    "it": "Lingua che senti nel doppiaggio. Auto = lingua del PC (inglese se non doppiata). L'inglese usa per impostazione predefinita whisper trascrizione → Hy-MT3 → Qwen3-TTS come gli altri target; deseleziona «Usa Hy-MT3 per l'inglese» per usare la traduzione diretta più veloce di Whisper. I target non inglesi usano sempre whisper trascrizione → Hy-MT3 → Qwen3-TTS. Cambia in diretta.",
+    "pt": "Idioma que você ouve na dublagem. Auto = idioma do PC (inglês se não houver voz). Inglês usa por padrão whisper transcrição → Hy-MT3 → Qwen3-TTS como outros destinos; desmarque «Usar Hy-MT3 para inglês» para usar a tradução direta mais rápida do Whisper. Destinos não ingleses sempre usam whisper transcrição → Hy-MT3 → Qwen3-TTS. Muda ao vivo.",
+    "ru": "Язык, который вы слышите в дубляже. Auto = язык ПК (английский, если озвучка недоступна). Английский по умолчанию использует whisper транскрипция → Hy-MT3 → Qwen3-TTS, как и другие цели; снимите «Использовать Hy-MT3 для английского», чтобы использовать более быстрый прямой перевод Whisper. Неанглийские цели всегда используют whisper транскрипция → Hy-MT3 → Qwen3-TTS. Переключается на лету.",
+    "ja": "ダブで聞こえる言語。Auto = PC の言語（未対応なら英語）。英語は既定で他の言語と同様に whisper 文字起こし → Hy-MT3 → Qwen3-TTS を使用；「英語に Hy-MT3 を使う」を外すと Whisper の高速な直接翻訳になります。英語以外は常に whisper 文字起こし → Hy-MT3 → Qwen3-TTS。ライブ切替可能。",
+    "ko": "더빙에서 들리는 언어. Auto = PC 언어(지원 안 되면 영어). 영어는 기본적으로 다른 대상처럼 whisper 전사 → Hy-MT3 → Qwen3-TTS를 사용하며, '영어에 Hy-MT3 사용'을 끄면 Whisper의 더 빠른 직접 번역을 사용합니다. 비영어 대상은 항상 whisper 전사 → Hy-MT3 → Qwen3-TTS를 사용합니다. 실시간 전환.",
+    "zh": "配音中听到的语言。Auto = 你的电脑语言（不支持时用英语）。英语默认像其他目标一样使用 whisper 转写 → Hy-MT3 → Qwen3-TTS；取消勾选“英语使用 Hy-MT3”即可使用更快的 Whisper 直接翻译。非英语目标始终使用 whisper 转写 → Hy-MT3 → Qwen3-TTS。可实时切换。",
+    "ar": "اللغة التي تسمعها في الدبلجة. Auto = لغة حاسوبك (الإنجليزية إن لم تكن مدعومة صوتياً). الإنجليزية افتراضيًا تستخدم whisper تفريغ → Hy-MT3 → Qwen3-TTS مثل الأهداف الأخرى؛ ألغِ تحديد «استخدام Hy-MT3 للإنجليزية» لاستخدام ترجمة Whisper المباشرة الأسرع. الأهداف غير الإنجليزية تستخدم دائمًا whisper تفريغ → Hy-MT3 → Qwen3-TTS. تُبدَّل مباشرة.",
+}
+for _lang, _hint in _TARGET_HINT_T.items():
+    UI_STRINGS.setdefault(_lang, {})[TARGET_HINT_EN] = _hint
+for _lang, (_lbl, _body) in _ENGLISH_MT_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({_ENGLISH_MT_LABEL: _lbl, _ENGLISH_MT_EN: _body})
+for _lang, _body in _TARGET_INFO_T.items():
+    UI_STRINGS.setdefault(_lang, {})[_INFO_EN[9]] = _body
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
@@ -1754,6 +1806,7 @@ INFO_TIPS = {
     "vad": ("VAD floor:", _INFO_EN[7]),
     "silence": ("Silence gap (s):", _INFO_EN[8]),
     "target": ("Target language:", _INFO_EN[9]),
+    "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
     "warmup": ("Warm up Whisper", _WARMUP_EN),
     "collapse": ("Collapse repeated text (Whisper loop guard)", _INFO_EN[10]),
     "capture": ("Capture mode:", _INFO_EN[41]),

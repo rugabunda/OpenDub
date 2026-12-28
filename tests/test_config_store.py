@@ -3,13 +3,15 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from config_store import live_auto_reset_due, live_auto_reset_seconds, normalize_config  # noqa: E402
+from config_store import (  # noqa: E402
+    live_auto_reset_due, live_auto_reset_seconds, normalize_config, target_uses_mt,
+)
 
 DEFAULTS = {
     "threshold": 0.003, "silence": 2.0, "maxseg": 9.0, "minseg": 0.8,
     "volume": 100, "background_volume": 100, "auto_update": False,
     "log_to_file": False, "ramp_up": True, "use_overlap": True,
-    "chunk_overlap": 0.3, "warmup_whisper": True, "update_repo": "",
+    "chunk_overlap": 0.3, "warmup_whisper": True, "english_via_mt": True, "update_repo": "",
     "update_target": "", "update_manifest_url": "", "ui_lang": "auto",
     "lang_lock": True, "capture_mode": "app", "mic_device": "",
     "mic_bleed_guard": False, "auto_reset_voices": False,
@@ -65,6 +67,16 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(cfg_bad["auto_reset_seconds"], 1)
         self.assertFalse(cfg_bad["record_output"])
         self.assertTrue(normalize_config({"record_output": 1}, DEFAULTS, UI_LANGS)["record_output"])
+        self.assertTrue(normalize_config({}, DEFAULTS, UI_LANGS)["english_via_mt"])
+        self.assertFalse(normalize_config({"english_via_mt": 0}, DEFAULTS, UI_LANGS)["english_via_mt"])
+        self.assertTrue(normalize_config({"english_via_mt": "yes"}, DEFAULTS, UI_LANGS)["english_via_mt"])
+
+    def test_target_uses_mt_route(self):
+        self.assertTrue(target_uses_mt("en", {"english_via_mt": True}))
+        self.assertTrue(target_uses_mt("en", {}))
+        self.assertFalse(target_uses_mt("en", {"english_via_mt": False}))
+        self.assertTrue(target_uses_mt("es", {"english_via_mt": False}))
+        self.assertTrue(target_uses_mt("zh", {"english_via_mt": False}))
 
     def test_live_auto_reset_timing(self):
         self.assertEqual(live_auto_reset_seconds({}), 240)
