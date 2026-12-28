@@ -582,6 +582,7 @@ These scripts were written as engineering harnesses. Some carry legacy defaults 
 - [Future work & feature research](docs/FUTURE-WORK-2026-12-25.md) — source-language re-detection research and implementation/measurement notes for gender matching, diarization, and background separation (source re-detection is now implemented).
 - [Update, release, and portable runtime architecture](docs/UPDATER.md) — implemented manifest schema, versioned runtime layout, launcher fallback, release workflow, security/rollback notes, and migration from `v0.1.1` portable ZIPs.
 - [Whisper refinement notes (2026-12-27)](docs/REFINEMENT-NOTES-2026-12-27.md) — overnight capture summary, validated VAD/confidence guards on Whisper `medium`, and the per-model replay checklist (`small`/`large-v3`, CPU).
+- [Hy-MT3 quant options (2026-12-27)](docs/HY-MT3-QUANTS.md) — sub-Q4_K_M tables for 1.8B/7B/30B-A3B, special selective compression (STQ1_0/AngelSlim), STQ1_0 custom-kernel requirements, and community prebuilt forks.
 - [Historical state record (2026-12-24)](docs/STATE-2026-12-24.md) — pre-rename Zen-Audio engineering log. Useful for benchmark provenance, but old defaults and names in it are historical; use this README for current behavior.
 
 ## License and credits
