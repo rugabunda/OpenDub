@@ -150,7 +150,7 @@ You can skip this and choose **System loopback** immediately, understanding that
 
 ### 3. Download models and runtimes
 
-Click **Setup / Models…**. Downloads retry with backoff, resume interrupted direct-file downloads where supported, and can be cancelled and resumed later.
+Click **Setup / Models…**. Downloads retry with backoff, resume interrupted direct-file downloads where supported, and can be cancelled and resumed later. When the core components are present, **Setup / Models…** opens the **Translator models** manager: choose **Hy-MT3-1.8B Q8_0** (default, highest quality) or **Q4_K_M** (near-Q8 quality, faster, ~0.5 GB less VRAM), download a missing quant, or delete an installed quant from `models\`. The selection is saved as `mt_model` and applies on the next Start. If core components are missing, the download dialog also has a **Translator models…** button.
 
 | Component | Approximate download | Location | Required? |
 |---|---:|---|---|
@@ -162,7 +162,7 @@ Click **Setup / Models…**. Downloads retry with backoff, resume interrupted di
 | polyvoice speaker-diarization models | ~8.5 MB | `models/polyvoice/` | Optional (diarization; Python 3.12) |
 | HT-Demucs FT vocals ONNX (background separator) | ~158 MB | `models/demucs/` | Optional (Keep background) |
 
-**Separate first-use download:** `Hy-MT3-1.8B-Q8_0.gguf` (~1.9 GB download) is **not** fetched by Setup / Models. All targets — including English by default — use transcribe → Hy-MT3; when you press **Start dubbing** and the selected route needs it, OpenDub offers to download it into `models/`. After that download finishes, press **Start dubbing** again. To skip Hy-MT3 on English, uncheck **Hy-MT3 for English** (direct Whisper translate fallback). Selecting a Whisper size that is not in the Hugging Face cache yet also downloads that model when Whisper is first loaded; running Setup with that size selected first avoids surprises.
+**Translator quant management:** the core Setup / Models flow does not silently download a translator model; use **Setup / Models… → Translator models** to pick **Hy-MT3-1.8B Q8_0** (~1.9 GB; default) or **Q4_K_M** (~1.3 GB), download the selected quant, or delete installed quants. All targets — including English by default — use transcribe → Hy-MT3; if a route needs MT and the selected quant is missing, pressing **Start dubbing** also offers to download that file into `models/`. After downloading, press **Start dubbing** again. To skip Hy-MT3 on English, uncheck **Hy-MT3 for English** (direct Whisper translate fallback). Deleting the selected quant switches to another installed quant when available (or requires downloading one first). Selecting a Whisper size that is not in the Hugging Face cache yet also downloads that model when Whisper is first loaded; running Setup with that size selected first avoids surprises.
 
 ### 4. Choose input, output, and language
 
@@ -344,6 +344,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 |---|---|---|
 | `target_lang` | `"auto"` | `"auto"` or one of `"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"` |
 | `english_via_mt` | `true` | English route: `true` = Whisper transcribe → Hy-MT3 → Qwen3-TTS (source-preserving default); `false` = direct Whisper translate fallback (faster, no Hy-MT3 server, ~2 GB less VRAM, moderately less accurate; only recommended on low-VRAM/RAM setups) |
+| `mt_model` | `"Q8_0"` | Translator quant to use: `"Q8_0"` (default, ~1.9 GB) or `"Q4_K_M"` (~1.3 GB; near-Q8 quality, faster/less VRAM). Choose/download/delete from **Setup / Models… → Translator models**; applies on next Start |
 | `lang` / `lang_lock` | `"AUTO"` / `true` | Source language code (uppercase, e.g. `"AR"`, `"EN"`) or Auto; whether Auto locks after detection |
 | `model` | `"large-v3"` | `"large-v3"`, `"medium"`, or `"small"` |
 | `capture_mode` / `mic_device` / `mic_bleed_guard` | `"app"` / `""` / `false` | Capture source (`"app"`, `"loopback"`, `"mic"`), selected input device for Microphone mode, and pause mic capture while the dub plays |
@@ -512,7 +513,7 @@ python scripts/updater.py update --app-root /path/to/portable
 | Dub never catches up on a CPU | OpenDub intentionally drops stale queued chunks when processing is slower than realtime. Use Whisper `small`, **Lock ON**, English with **Hy-MT3 for English** unchecked (direct translate), and turn off CPU-heavy optional modes (gender/diarization/background separation). |
 | Second language in mixed audio gets ignored | Whisper uses one language per chunk. Unlocked Auto switches only between chunks with confidence gating. Short code-switching inside a single segment cannot be split reliably; lock to the dominant language for cleaner results. |
 | Translation wording is wrong even though the speech is clear | Whisper's direct `translate` task can alter meaning (e.g. Arabic `مسيّرات` “drones” was rendered as “cars/vehicles” by both medium and large-v3). Transcribe → Hy-MT3 is now the default for **all targets including English**; it preserves source wording before translation (downstream MT can still miss ambiguous words without context). If English is set to the direct `translate` fallback via **Hy-MT3 for English** unchecked, expect moderately less accurate translation. |
-| Any target (including English by default) asks for a ~1.9 GB download | `Hy-MT3-1.8B-Q8_0.gguf` is downloaded on first use of a route that needs Hy-MT3. Accept, wait for the log to report completion, then press **Start dubbing** again. To avoid it for English, uncheck **Hy-MT3 for English** before starting. |
+| Any target (including English by default) asks for a translator download | The selected Hy-MT3 quant is missing. Accept the download, wait for the log to report completion, then press **Start dubbing** again — or open **Setup / Models… → Translator models** to pick/download **Q8_0** or **Q4_K_M**. To avoid Hy-MT3 for English, uncheck **Hy-MT3 for English** before starting. |
 | Speaker diarization is off or logs a package warning | Diarization needs **Python 3.12** (`polyvoice==1.0.0` in `requirements.txt`) and the polyvoice model files downloaded by **Setup / Models…**. Recreate `.venv` with Python 3.12 if you created it with 3.11. |
 | Background bed is silent or takes a while to start | It runs only in **App mode**, needs the ~158 MB Demucs ONNX model from Setup, and starts after a 7.8 s window plus one inference (~9–15 s initially on CPU). Check **Bg** volume and the log's `background separator` messages. |
 | Whisper suddenly falls back to CPU | CUDA initialization failed (driver/cuDNN/VRAM problem). Read the `whisper CUDA failed (...)` log line. Free VRAM, update NVIDIA drivers, or use a smaller Whisper model. On AMD, GPU Whisper requires a ROCm-compatible CTranslate2 build and is untested here. |

@@ -143,6 +143,9 @@ from chunker import (  # noqa: E402
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, target_uses_mt,
 )
+from mt_models import (  # noqa: E402
+    MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, format_size as format_mt_size,
+)
 from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from voice_book import (  # noqa: E402
@@ -690,9 +693,23 @@ TTS_BIND_HOST = _tts_bind_host()
 TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
 # Text translator for all target languages by default (English can opt into direct Whisper translate): Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
-MT_MODEL = MODELS_DIR / "Hy-MT3-1.8B-Q8_0.gguf"
-MT_MODEL_SIZE = 1908528448
-MT_MODEL_URL = "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q8_0.gguf"
+# Catalog/quant metadata lives in scripts/mt_models.py; Q8_0 is default, Q4_K_M selectable in Setup / Models.
+MT_MODEL = MODELS_DIR / MT_MODELS[DEFAULT_MT_MODEL]["file"]
+MT_MODEL_SIZE = MT_MODELS[DEFAULT_MT_MODEL]["size"]
+MT_MODEL_URL = MT_MODELS[DEFAULT_MT_MODEL]["url"]
+
+
+def mt_model_spec(key=None) -> dict:
+    """Selected translator model metadata plus resolved path."""
+    k = mt_model_key(key)
+    spec = mt_model_meta(k)
+    spec["key"] = k
+    spec["path"] = MODELS_DIR / spec["file"]
+    return spec
+
+
+def mt_model_path(key=None) -> Path:
+    return mt_model_spec(key)["path"]
 MT_PORT = int(os.environ.get("OPENDUB_MT_PORT") or (TTS_PORT + 1))
 MT_URL = f"http://{TTS_HOST}:{MT_PORT}"
 
@@ -738,6 +755,7 @@ DEFAULTS = {
     "lang_lock": True,         # source Auto: detect once and lock for the session; False = re-detect per chunk (GPU-friendly)
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
+    "mt_model": "Q8_0",        # Hy-MT3 translator quant key (Q8_0 default | Q4_K_M); selectable in Setup / Models
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
@@ -900,8 +918,9 @@ def mt_healthy(timeout: float = 1.5) -> bool:
         return False
 
 
-def mt_model_ok() -> bool:
-    return _file_ok(MT_MODEL, MT_MODEL_SIZE)
+def mt_model_ok(key=None) -> bool:
+    spec = mt_model_spec(key)
+    return _file_ok(spec["path"], spec["size"])
 
 
 def mt_translate(text: str, target_name: str, timeout: float = 20.0) -> str:
@@ -1037,22 +1056,24 @@ def _download_file(url: str, dest: Path, log, label: str, cancel=None):
     tmp.replace(dest)
 
 
-def download_mt_model(log, cancel=None) -> bool:
-    """Download the optional Hy-MT3-1.8B translator model (needed only for non-English target languages)."""
-    if mt_model_ok():
+def download_mt_model(log, cancel=None, key=None) -> bool:
+    """Download the selected Hy-MT3-1.8B translator quant into models/ (resumable)."""
+    k = mt_model_key(key)
+    spec = mt_model_spec(k)
+    if mt_model_ok(k):
         return True
     MODELS_DIR.mkdir(exist_ok=True)
-    log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+    log(f"setup: downloading {spec['file']} ({spec['dl']})…")
     try:
         _with_retries("translator model download",
-                      lambda: _download_file(MT_MODEL_URL, MT_MODEL, log, "Hy-MT3-1.8B", cancel),
+                      lambda: _download_file(spec["url"], spec["path"], log, spec["label"], cancel),
                       log, cancel=cancel)
     except Exception as e:
         if not (cancel is not None and cancel.is_set()):
             log(f"setup: translator model download failed: {_short_err(e)}")
         return False
-    ok = mt_model_ok()
-    log("setup: translator model ready ✓" if ok else "setup: translator model incomplete")
+    ok = mt_model_ok(k)
+    log(f"setup: translator model ready ✓ ({spec['label']})" if ok else "setup: translator model incomplete")
     return ok
 
 
@@ -1545,25 +1566,42 @@ class TTSServer(_LlamaServer):
 
 
 class MTTServer(_LlamaServer):
-    """Starts the Hy-MT3 translator llama-server on demand (all targets by default; skipped for English direct translate)."""
+    """Starts the Hy-MT3 translator llama-server on demand (selected quant; Q8_0 default, Q4_K_M optional)."""
     PORT = MT_PORT
     LABEL = "starting translator server (llama-server · Hy-MT3-1.8B)…"
+
+    def __init__(self):
+        super().__init__()
+        self.model_key = DEFAULT_MT_MODEL
+        self.model_path = mt_model_path(DEFAULT_MT_MODEL)
+        self.loaded_key = None
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return mt_healthy(timeout)
 
-    def ensure(self, log=print) -> bool:
+    def ensure(self, log=print, model_key=None) -> bool:
+        key = mt_model_key(model_key or self.model_key)
+        spec = mt_model_spec(key)
+        self.model_key = key
+        self.model_path = spec["path"]
         if self.HEALTH():
-            return True
-        if not mt_model_ok():
-            log("translator model missing (Hy-MT3-1.8B-Q8_0.gguf) — press Start dubbing to download it")
+            if self.loaded_key is None or self.loaded_key == key:
+                self.loaded_key = key
+                return True
+            log(f"translator model → {spec['label']} — restarting translator server…")
+            self.stop(log, own_only=True)
+        if not mt_model_ok(key):
+            log(f"translator model missing ({spec['file']}) — press Start dubbing or use Setup / Models to download it")
             return False
-        return super().ensure(log)
+        ok = super().ensure(log)
+        if ok:
+            self.loaded_key = key
+        return ok
 
     def _args(self, ldir: Path) -> list:
         exe = ldir / LLAMA_BIN
         build = detect_llama_build()
-        args = [str(exe), "-m", str(MT_MODEL), "-ngl", "99", "-c", "2048", "-np", "1",
+        args = [str(exe), "-m", str(self.model_path), "-ngl", "99", "-c", "2048", "-np", "1",
                 "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
         if build == "cpu":
             args += ["-t", str(max(1, os.cpu_count() or 4))]
@@ -4006,6 +4044,7 @@ class OpenDubApp(_TkStub):
             "lang_lock": bool(self.v_lang_lock.get()),
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
+            "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
@@ -4846,7 +4885,7 @@ class OpenDubApp(_TkStub):
                     self._ui_log("translator ready — target route unchanged; dubbing continues")
                 else:
                     self._dialog("OpenDub — translator ready",
-                                 "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
+                                 "Translator model downloaded.\n\nPress Start dubbing again to use the selected target language.")
             else:
                 if pending:
                     if self._current_target_code() != self._engine_target_code():
@@ -4858,6 +4897,16 @@ class OpenDubApp(_TkStub):
                 self._dialog("OpenDub — download failed",
                              "The translator model did not finish downloading.\n\n"
                              "Partial files are kept — press Start dubbing to retry.")
+        elif kind == "mt_manager_done":
+            self._mt_setup_downloading = None
+            key, ok = val
+            spec = mt_model_spec(key)
+            if ok:
+                self._ui_log(f"translator model ready ✓ ({spec['label']})")
+            else:
+                self._dialog("OpenDub — download failed",
+                             f"{spec['file']} did not finish downloading.\n\nPartial files are kept — try again.")
+            self._refresh_mt_manager()
         elif kind == "update":
             self._on_update_result(val[0], val[1])
         elif kind == "state":
@@ -5635,7 +5684,7 @@ class OpenDubApp(_TkStub):
         if self._tts_components_ready():
             self._ensure_server()
             try:
-                if target_uses_mt(resolve_target_code(self.cfg.get("target_lang")), self.cfg) and mt_model_ok():
+                if target_uses_mt(resolve_target_code(self.cfg.get("target_lang")), self.cfg) and mt_model_ok(self._mt_model_key()):
                     self._ensure_mt_server()
             except Exception as e:
                 self._log_swallowed("auto-start translator", e)
@@ -5660,19 +5709,25 @@ class OpenDubApp(_TkStub):
                 self._server_starting = False
                 self.ui_q.put(("server", tts_healthy()))
 
-    def _ensure_mt_server(self) -> bool:
-        """Start the Hy-MT3 translator server if needed (serialized across threads)."""
+    def _mt_model_key(self) -> str:
+        return mt_model_key(self.cfg.get("mt_model"))
+
+    def _ensure_mt_server(self, model_key=None) -> bool:
+        """Start the selected Hy-MT3 translator quant if needed (restarts if model changed)."""
+        key = mt_model_key(model_key or self._mt_model_key())
         with self._mt_lock:
-            if mt_healthy():
-                return True
-            ok = self.mt_server.ensure(self._ui_log)
-            self._ui_log("translator server ready ✓" if ok else "translator server failed to start")
+            prev = getattr(self.mt_server, "loaded_key", None)
+            ok = self.mt_server.ensure(self._ui_log, model_key=key)
+            if ok and prev != key:
+                self._ui_log(f"translator server ready ✓ ({mt_model_spec(key)['label']})")
+            elif not ok:
+                self._ui_log("translator server failed to start")
             return ok
 
-    def _download_mt_worker(self):
+    def _download_mt_worker(self, key=None):
         ok = False
         try:
-            ok = download_mt_model(self._ui_log)
+            ok = download_mt_model(self._ui_log, key=mt_model_key(key or self._mt_model_key()))
         except Exception as e:
             self._ui_log(f"setup: translator download failed: {_short_err(e)}")
         finally:
@@ -5700,7 +5755,7 @@ class OpenDubApp(_TkStub):
                             self._server_restarting = False
                 # translator server (all targets default; English direct fallback does not need it)
                 try:
-                    need_mt = bool(self.engine is not None and self._engine_uses_mt() and mt_model_ok())
+                    need_mt = bool(self.engine is not None and self._engine_uses_mt() and mt_model_ok(self._mt_model_key()))
                 except Exception:
                     need_mt = False
                 if (need_mt and not mt_healthy() and not getattr(self, "_mt_restarting", False)
@@ -5803,7 +5858,7 @@ class OpenDubApp(_TkStub):
                  for k, ok in st.items()]
         if all(st.values()):
             if confirm:
-                self._dialog("OpenDub — models", "All components present:\n\n" + "\n".join(lines))
+                self._mt_model_manager()
             return
         if self._setup_thread is not None and self._setup_thread.is_alive():
             choice = self._dialog(
@@ -5845,7 +5900,10 @@ class OpenDubApp(_TkStub):
                 f"\n\nWhisper (chosen in Engine dropdown): {model} — {info['dl']}\n" + wlines +
                 "\n\nWill download only the missing items:\n  • " + "\n  • ".join(parts) +
                 "\n\n(already-present components are skipped)  Download now?",
-                yesno=True)
+                yesno=True, extra=("Translator models…", "mt"))
+            if ans == "mt":
+                self._mt_model_manager()
+                return
             if not ans:
                 return
         self._ui_log("setup: checking/downloading missing components…")
@@ -5863,6 +5921,199 @@ class OpenDubApp(_TkStub):
 
         self._setup_thread = threading.Thread(target=run, daemon=True)
         self._setup_thread.start()
+
+    def _close_mt_manager(self):
+        top = getattr(self, "_mt_mgr", None)
+        self._mt_mgr = None
+        try:
+            if top is not None and top.winfo_exists():
+                top.destroy()
+        except Exception:
+            pass
+
+    def _select_mt_model(self, key):
+        key = mt_model_key(key)
+        spec = mt_model_spec(key)
+        changed = (key != self._mt_model_key()) or (self.cfg.get("mt_model") != key)
+        self.cfg["mt_model"] = key
+        self._save_cfg()
+        if changed:
+            if self.engine is not None:
+                self._ui_log(f"translator model → {spec['label']} ({spec['file']}) — stop and start dubbing to apply")
+            else:
+                self._ui_log(f"translator model → {spec['label']} ({spec['file']})")
+        self._refresh_mt_manager()
+
+    def _mt_manager_download(self, key):
+        key = mt_model_key(key)
+        if getattr(self, "_mt_setup_downloading", None):
+            return
+        self._mt_setup_downloading = key
+        self._refresh_mt_manager()
+
+        def work():
+            ok = False
+            try:
+                ok = download_mt_model(self._ui_log, key=key)
+            except Exception as e:
+                self._ui_log(f"setup: translator download failed: {_short_err(e)}")
+            finally:
+                self.ui_q.put(("mt_manager_done", (key, ok)))
+
+        threading.Thread(target=work, daemon=True, name="opendub-mt-download").start()
+
+    def _delete_mt_model(self, key):
+        key = mt_model_key(key)
+        spec = mt_model_spec(key)
+        path = spec["path"]
+        active = self._mt_model_key()
+        if key == active and self.engine is not None:
+            self._dialog("OpenDub — translator models",
+                         "Stop dubbing before deleting the currently selected translator model.")
+            return
+        fallback = next((k for k in MT_MODELS if k != key and mt_model_ok(k)), None)
+        if key == active:
+            if fallback is None:
+                self._dialog(
+                    "OpenDub — translator models",
+                    f"Cannot delete {spec['label']}: it is the selected model and no other translator model "
+                    "is installed.\n\nDownload the other quant first, or select it before deleting this one.")
+                return
+            msg = (f"{spec['label']} is the selected translator model.\n\n"
+                   f"Delete {spec['file']} and switch to {mt_model_spec(fallback)['label']}?")
+            if not self._dialog("OpenDub — delete translator model", msg, yesno=True):
+                return
+        else:
+            msg = (f"Delete {spec['label']} ({spec['file']}, {format_mt_size(spec['size'])})?\n\n"
+                   "It will need to be downloaded again to use it.")
+            if not self._dialog("OpenDub — delete translator model", msg, yesno=True):
+                return
+        try:
+            if (self.engine is None and getattr(self.mt_server, "loaded_key", None) == key
+                    and mt_healthy(0.3)):
+                self.mt_server.stop(self._ui_log, own_only=True)
+                self.mt_server.loaded_key = None
+        except Exception:
+            pass
+        try:
+            removed = False
+            for target in (path, path.with_suffix(path.suffix + ".part")):
+                if target.exists():
+                    target.unlink()
+                    removed = True
+            if not removed:
+                raise FileNotFoundError(spec["file"])
+        except Exception as e:
+            self._dialog("OpenDub — delete failed",
+                         f"Could not delete {spec['file']}:\n{_short_err(e)}\n\n"
+                         "Stop dubbing / translator server and try again.")
+            return
+        if key == active and fallback:
+            self.cfg["mt_model"] = fallback
+            self._save_cfg()
+        self._ui_log(f"translator model deleted: {spec['label']} ({spec['file']})")
+        self._refresh_mt_manager()
+
+    def _mt_model_manager(self):
+        existing = getattr(self, "_mt_mgr", None)
+        try:
+            if existing is not None and existing.winfo_exists():
+                self._refresh_mt_manager()
+                existing.deiconify()
+                existing.lift()
+                existing.focus_force()
+                return
+        except Exception:
+            self._mt_mgr = None
+        top = tk.Toplevel(self)
+        self._mt_mgr = top
+        top.title("OpenDub — Translator models")
+        top.transient(self)
+        top.resizable(False, False)
+        top.protocol("WM_DELETE_WINDOW", self._close_mt_manager)
+        self._refresh_mt_manager()
+        try:
+            top.update_idletasks()
+            w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+            x = max(0, self.winfo_rootx() + (self.winfo_width() - w) // 2)
+            y = max(0, self.winfo_rooty() + (self.winfo_height() - h) // 2)
+            top.geometry(f"+{x}+{y}")
+        except Exception:
+            pass
+        top.lift()
+        try:
+            top.focus_force()
+        except Exception:
+            pass
+
+    def _refresh_mt_manager(self):
+        top = getattr(self, "_mt_mgr", None)
+        if top is None:
+            return
+        try:
+            if not top.winfo_exists():
+                self._mt_mgr = None
+                return
+            P = getattr(self, "_pal", None) or {
+                "bg": "#1e1e22", "fg": "#e8e8ea", "field": "#25252c", "bord": "#3c3c46", "dim": "#9aa4b8"}
+            top.configure(bg=P["bg"])
+            for w in top.winfo_children():
+                w.destroy()
+            active = self._mt_model_key()
+            downloading = getattr(self, "_mt_setup_downloading", None)
+            outer = tk.Frame(top, bg=P["bg"], padx=16, pady=12)
+            outer.pack(fill="both", expand=True)
+            tk.Label(outer, text="Translator models (Hy-MT3-1.8B)", bg=P["bg"], fg=P["fg"],
+                     font=(UI_FAMILY, 11, "bold"), anchor="w").pack(fill="x")
+            tk.Label(outer,
+                     text="Select the quant used for transcribe → Hy-MT3 translation. Selection applies on "
+                          "the next Start. Models live in models\\ and can be deleted here.",
+                     bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 9), justify="left",
+                     wraplength=560, anchor="w").pack(fill="x", pady=(4, 10))
+            var = tk.StringVar(value=active)
+            self._mt_mgr_var = var
+            for key, _meta in MT_MODELS.items():
+                spec = mt_model_spec(key)
+                ok = mt_model_ok(key)
+                row = tk.Frame(outer, bg=P["field"], highlightbackground=P["bord"], highlightthickness=1)
+                row.pack(fill="x", pady=3)
+                inner = tk.Frame(row, bg=P["field"])
+                inner.pack(fill="x", padx=10, pady=8)
+                left = tk.Frame(inner, bg=P["field"])
+                left.pack(side="left", fill="x", expand=True)
+                ttk.Radiobutton(
+                    left, text=f"{spec['label']}  ({spec['dl']}, {spec['vram']} VRAM)", value=key,
+                    variable=var, command=lambda k=key: self._select_mt_model(k)).pack(anchor="w")
+                status = "✓ installed" if ok else "✗ not downloaded"
+                if key == active:
+                    status += " · selected"
+                if downloading == key:
+                    status += " · downloading…"
+                tk.Label(left,
+                         text=f"{status} — {spec['note']}  ·  {spec['file']} ({format_mt_size(spec['size'])})",
+                         bg=P["field"], fg=P["dim"], font=(UI_FAMILY, 8), anchor="w",
+                         justify="left").pack(anchor="w", padx=(22, 0), pady=(2, 0))
+                btns = tk.Frame(inner, bg=P["field"])
+                btns.pack(side="right")
+                if not ok:
+                    ttk.Button(btns, text="Download", command=lambda k=key: self._mt_manager_download(k),
+                               state=("disabled" if downloading else "normal")).pack(side="left", padx=(4, 0))
+                if ok:
+                    ttk.Button(btns, text="Delete", command=lambda k=key: self._delete_mt_model(k),
+                               state=("disabled" if downloading else "normal")).pack(side="left", padx=(4, 0))
+            foot = tk.Frame(outer, bg=P["bg"])
+            foot.pack(fill="x", pady=(10, 0))
+            if downloading:
+                status_text = f"Downloading {mt_model_spec(downloading)['file']}… (see log)"
+            elif mt_model_ok(active):
+                status_text = f"Selected: {mt_model_spec(active)['label']}"
+            else:
+                status_text = f"Selected: {mt_model_spec(active)['label']} (missing — download before starting)"
+            tk.Label(foot, text=status_text, bg=P["bg"], fg=P["fg"],
+                     font=(UI_FAMILY, 9)).pack(side="left")
+            ttk.Button(foot, text="Close", command=self._close_mt_manager).pack(side="right")
+        except Exception as e:
+            self._ui_log(f"translator model manager error: {_short_err(e)}")
 
     def _preview_voice(self):
         # snapshot Tk state on the UI thread (Tk calls from worker threads can hang)
@@ -6107,21 +6358,22 @@ class OpenDubApp(_TkStub):
             return
         if getattr(self, "_restart_after_mt", False):
             return                                  # translator download already pending; uses latest selection
-        if need_mt and not mt_model_ok():
+        if need_mt and not mt_model_ok(self._mt_model_key()):
+            spec = mt_model_spec(self._mt_model_key())
             if tl == "en":
-                msg = ("English now uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                msg = (f"English now uses the {spec['label']} translator (Apache-2.0, {spec['dl']}, "
                        "runs in the same llama.cpp runtime) by default, matching the other targets and "
                        "preserving the source transcript before translation.\n\n"
-                       "Download it into models\\ now? Dubbing restarts in the new route automatically when "
+                       f"Download {spec['file']} into models\\ now? Dubbing restarts in the new route automatically when "
                        "the download finishes.\n\nTo use faster direct Whisper translate instead, uncheck "
                        "'Hy-MT3 for English'.")
             else:
-                msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                msg = (f"Target language '{tlbl}' uses the {spec['label']} translator (Apache-2.0, {spec['dl']}, "
                        "runs in the same llama.cpp runtime).\n\n"
-                       "Download it into models\\ now? Dubbing restarts in the new language automatically when "
+                       f"Download {spec['file']} into models\\ now? Dubbing restarts in the new language automatically when "
                        "the download finishes.")
             if self._dialog("OpenDub — translator model needed", msg, yesno=True):
-                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                self._ui_log(f"setup: downloading {spec['file']} ({spec['dl']})…")
                 self._restart_after_mt = True
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
             else:
@@ -6144,14 +6396,15 @@ class OpenDubApp(_TkStub):
             return
         if getattr(self, "_restart_after_mt", False):
             return
-        if want and not mt_model_ok():
+        if want and not mt_model_ok(self._mt_model_key()):
+            spec = mt_model_spec(self._mt_model_key())
             if self._dialog(
                     "OpenDub — translator model needed",
-                    "Using Hy-MT3 for English requires the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                    f"Using Hy-MT3 for English requires the {spec['label']} translator (Apache-2.0, {spec['dl']}, "
                     "runs in the same llama.cpp runtime).\n\n"
-                    "Download it into models\\ now? English switches automatically when the download finishes.",
+                    f"Download {spec['file']} into models\\ now? English switches automatically when the download finishes.",
                     yesno=True):
-                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                self._ui_log(f"setup: downloading {spec['file']} ({spec['dl']})…")
                 self._restart_after_mt = True
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
             else:
@@ -6316,22 +6569,23 @@ class OpenDubApp(_TkStub):
             self._dialog("OpenDub", "Models/runtime missing — click 'Setup / Models…' to download them.")
             return
         tl = resolve_target_code(cfg.get("target_lang"))
-        if target_uses_mt(tl, cfg) and not mt_model_ok():
+        if target_uses_mt(tl, cfg) and not mt_model_ok(mt_model_key(cfg.get("mt_model"))):
+            spec = mt_model_spec(mt_model_key(cfg.get("mt_model")))
             tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
             if tl == "en":
-                msg = ("English now uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                msg = (f"English now uses the {spec['label']} translator (Apache-2.0, {spec['dl']}, "
                        "runs in the same llama.cpp runtime) by default, preserving the source transcript "
                        "before translation.\n\n"
-                       "Download it into models\\ now? When it finishes, press Start dubbing again.\n\n"
+                       f"Download {spec['file']} into models\\ now? When it finishes, press Start dubbing again.\n\n"
                        "To use faster direct Whisper translate instead, uncheck 'Hy-MT3 for English'.")
             else:
-                msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                msg = (f"Target language '{tlbl}' uses the {spec['label']} translator (Apache-2.0, {spec['dl']}, "
                        "runs in the same llama.cpp runtime).\n\n"
-                       "Download it into models\\ now? When it finishes, press Start dubbing again.")
+                       f"Download {spec['file']} into models\\ now? When it finishes, press Start dubbing again.")
             if self._dialog("OpenDub — translator model needed", msg, yesno=True):
-                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
+                self._ui_log(f"setup: downloading {spec['file']} ({spec['dl']})…")
                 self._restart_after_mt = False
-                threading.Thread(target=self._download_mt_worker, daemon=True).start()
+                threading.Thread(target=self._download_mt_worker, args=(spec["key"],), daemon=True).start()
             return
         label = cfg.get("voice_label") or ""
         if label == DEFAULT_VOICE_LABEL and not st["voice_ref"]:

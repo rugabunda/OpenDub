@@ -19,7 +19,7 @@ Infographic-ready summary of the first apples-to-apples Hy-MT3-1.8B quantization
 
 GPU after load: 3742 / 3208 / 2374 MiB respectively (baseline 1501 MiB); all servers stopped after each run.
 
-**Takeaway:** on this 27-input set quality is effectively tied across Q8_0, Q4_K_M and Hy-MT3 1.25bit STQ1_0 (no 27 outputs were byte-identical). Q4_K_M is fastest; 1.25bit has the fastest load and lowest VRAM. Q8_0 remains the default for maximum-fidelity translation. Treat 1.25bit as **experimental / edge & low-VRAM-RAM**; validate on a larger human-reviewed set before promoting.
+**Takeaway:** on this 27-input set quality is effectively tied across Q8_0, Q4_K_M and Hy-MT3 1.25bit STQ1_0 (no 27 outputs were byte-identical). Q4_K_M is fastest; 1.25bit has the fastest load and lowest VRAM. Q8_0 remains the default for maximum-fidelity translation. **Q8_0 and Q4_K_M are selectable/downloadable/deletable from Setup / Models… → Translator models** (`mt_model` config; applies next Start). Treat 1.25bit as **experimental / edge & low-VRAM-RAM** and it still requires a custom STQ1_0 runtime, not bundled in the standard app; validate on a larger human-reviewed set before promoting.
 
 **Historical/confounded row (not apples-to-apples):** first STQ1_0 test accidentally used **Hy-MT1.5-1.8B-1.25bit** (older generation): F1 0.517, chrF 56.34, avg 0.124 s, 292.6 gen tok/s, +873 MiB. That model is deleted and its result retained only for provenance. First Q8 speed run was invalid (CPU-only due stripped PATH + compile load); numbers above are from clean GPU rerun.
 

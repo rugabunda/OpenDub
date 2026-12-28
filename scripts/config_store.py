@@ -54,6 +54,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
     cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
     cfg["english_via_mt"] = bool(cfg.get("english_via_mt", True))
+    cfg["mt_model"] = str(cfg.get("mt_model") or "Q8_0").strip()
     cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
     cfg["update_target"] = str(cfg.get("update_target") or "").strip()
     cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()

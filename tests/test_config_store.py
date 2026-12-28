@@ -11,7 +11,7 @@ DEFAULTS = {
     "threshold": 0.003, "silence": 2.0, "maxseg": 9.0, "minseg": 0.8,
     "volume": 100, "background_volume": 100, "auto_update": False,
     "log_to_file": False, "ramp_up": True, "use_overlap": True,
-    "chunk_overlap": 0.3, "warmup_whisper": True, "english_via_mt": True, "update_repo": "",
+    "chunk_overlap": 0.3, "warmup_whisper": True, "english_via_mt": True, "mt_model": "Q8_0", "update_repo": "",
     "update_target": "", "update_manifest_url": "", "ui_lang": "auto",
     "lang_lock": True, "capture_mode": "app", "mic_device": "",
     "mic_bleed_guard": False, "auto_reset_voices": False,
@@ -70,6 +70,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertTrue(normalize_config({}, DEFAULTS, UI_LANGS)["english_via_mt"])
         self.assertFalse(normalize_config({"english_via_mt": 0}, DEFAULTS, UI_LANGS)["english_via_mt"])
         self.assertTrue(normalize_config({"english_via_mt": "yes"}, DEFAULTS, UI_LANGS)["english_via_mt"])
+        self.assertEqual(normalize_config({}, DEFAULTS, UI_LANGS)["mt_model"], "Q8_0")
+        self.assertEqual(normalize_config({"mt_model": " Q4_K_M "}, DEFAULTS, UI_LANGS)["mt_model"], "Q4_K_M")
 
     def test_target_uses_mt_route(self):
         self.assertTrue(target_uses_mt("en", {"english_via_mt": True}))
