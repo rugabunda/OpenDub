@@ -2301,8 +2301,9 @@ class DubEngine:
                 return g_state["clf"]
             try:
                 if not _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE):
-                    g_state["failed"] = True
-                    self.log("gender classifier model missing — click 'Setup / Models…' (gender matching off)")
+                    if not g_state.get("missing_logged"):
+                        self.log("gender classifier model missing — download it to use gender matching")
+                        g_state["missing_logged"] = True
                     return None
                 import speaker_gender
                 clf = speaker_gender.GenderClassifier(str(GENDER_MODEL))
@@ -2320,8 +2321,9 @@ class DubEngine:
                 return d_state["tracker"]
             try:
                 if not diarize_models_ok():
-                    d_state["failed"] = True
-                    self.log("speaker diarization models missing — click 'Setup / Models…' (speaker voices off)")
+                    if not d_state.get("missing_logged"):
+                        self.log("speaker diarization models missing — download them to use voice per speaker")
+                        d_state["missing_logged"] = True
                     return None
                 import speaker_diarize
                 tr = speaker_diarize.SpeakerTracker(models_cache=str(POLYVOICE_DIR))
@@ -5088,6 +5090,18 @@ class OpenDubApp(_TkStub):
             else:
                 self._dialog("OpenDub — download failed",
                              f"{key} did not finish downloading.\n\nPartial files are kept — try again.")
+                try:
+                    if key == "gender" and self.v_gender.get():
+                        self.v_gender.set(False)
+                        self._on_voice_mode_change()
+                    elif key == "diarize" and self.v_diar.get():
+                        self.v_diar.set(False)
+                        self._on_voice_mode_change()
+                    elif key == "background" and self.v_bg.get():
+                        self.v_bg.set(False)
+                        self._on_background_change()
+                except Exception:
+                    pass
             self._refresh_mt_manager()
         elif kind == "update":
             self._on_update_result(val[0], val[1])
@@ -5251,16 +5265,47 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
 
+    def _ensure_optional_model(self, key, label, size) -> bool:
+        """If an optional feature model is missing, ask to download it now; return feature-allowed."""
+        try:
+            if components_status(self.v_model.get()).get(key):
+                return True
+        except Exception:
+            pass
+        if not self._dialog(
+                "OpenDub — model not downloaded",
+                f"{label} is not downloaded ({size}).\n\nDownload now?", yesno=True):
+            return False
+        if getattr(self, "_component_setup_downloading", None):
+            self._ui_log(f"{label.lower()}: another component download is already in progress")
+            return False
+        self._component_manager_download(key)
+        return True
+
     def _on_voice_choice_change(self, *_):
         """Voice dropdown picked: auto-enable diarization for Up to 8 live speakers; save (next dub)."""
-        if self.v_voice.get() == REALTIME_CLONE_SINGLE_DIAR_LABEL and not bool(self.v_diar.get()):
-            self.v_diar.set(True)
-            try:
-                self._live_prefs["speaker_voices"] = True
-            except Exception:
-                pass
-            self.cfg["speaker_voices"] = True
-            self._ui_log("realtime clone: diarization enabled — up to 8 live speakers")
+        if self.v_voice.get() == REALTIME_CLONE_SINGLE_DIAR_LABEL:
+            if not self._ensure_optional_model("diarize", "Speaker diarization models", "~8.5 MB"):
+                self.v_voice.set(REALTIME_CLONE_SINGLE_LABEL)
+                self.v_diar.set(False)
+                try:
+                    self._live_prefs["speaker_voices"] = False
+                except Exception:
+                    pass
+                self.cfg["speaker_voices"] = False
+                self._ui_log("realtime clone: diarization models not downloaded — staying on 1 live speaker")
+                self._refresh_voice_dropdown()
+                self._sync_voice_choice_ui()
+                self._save_cfg()
+                return
+            if not bool(self.v_diar.get()):
+                self.v_diar.set(True)
+                try:
+                    self._live_prefs["speaker_voices"] = True
+                except Exception:
+                    pass
+                self.cfg["speaker_voices"] = True
+                self._ui_log("realtime clone: diarization enabled — up to 8 live speakers")
         self._refresh_voice_dropdown()
         self._sync_voice_choice_ui()
         self._save_cfg()
@@ -5377,6 +5422,12 @@ class OpenDubApp(_TkStub):
 
     def _on_voice_mode_change(self, *_):
         """Voice gender matching / speaker diarization toggled: save and apply to a live engine."""
+        if self.v_gender.get() and not self._ensure_optional_model(
+                "gender", "Gender voice classifier", "0.64 MB"):
+            self.v_gender.set(False)
+        if self.v_diar.get() and not self._ensure_optional_model(
+                "diarize", "Speaker diarization models", "~8.5 MB"):
+            self.v_diar.set(False)
         self.cfg["gender_match"] = bool(self.v_gender.get())
         self.cfg["speaker_voices"] = bool(self.v_diar.get())
         try:
@@ -5508,6 +5559,9 @@ class OpenDubApp(_TkStub):
 
     def _on_background_change(self, *_):
         """Keep-background layer toggled: save and apply to a live engine (first bed segment after ~9 s)."""
+        if self.v_bg.get() and not self._ensure_optional_model(
+                "background", "Background voice remover model", "~158 MB"):
+            self.v_bg.set(False)
         self.cfg["keep_background"] = bool(self.v_bg.get())
         if self.engine is not None:
             try:
@@ -6021,15 +6075,19 @@ class OpenDubApp(_TkStub):
             self._append_log("missing components: " + ", ".join(miss) +
                              " — click 'Setup / Models…' to download them")
             model = self.v_model.get()
+            mt_spec = mt_model_spec(self._mt_model_key())
             lines = ["✗ " + COMPONENT_NAMES.get(k, k) for k in miss]
-            wi = WHISPER_INFO.get(model, WHISPER_INFO["large-v3"])
-            extra = f" (including Whisper {model}, {wi['dl']})" if "whisper" in miss else ""
             if self._dialog(
                     "OpenDub — first-run setup",
                     "Some components are missing:\n\n" + "\n".join(lines) +
-                    "\n\nDownload the missing components now?" + extra,
-                    yesno=True):
-                self._setup_models(confirm=False)
+                    "\n\nRecommended defaults: download the full recommended setup now (runtime, TTS, "
+                    f"Whisper {model}, optional features, and Hy-MT3 {mt_spec['label']}).\n\n"
+                    "Customize: open Setup / Models to choose the Whisper size, Hy-MT3 quant, and "
+                    "exactly which items to download.",
+                    yesno=True, ok_text="Recommended defaults", cancel_text="Customize"):
+                self._download_recommended_defaults()
+            else:
+                self._mt_model_manager()
         except Exception:
             pass
 
@@ -6039,7 +6097,11 @@ class OpenDubApp(_TkStub):
             return
         self._download_missing_components(confirm=False)
 
-    def _download_missing_components(self, confirm=True):
+    def _download_recommended_defaults(self):
+        """First-run 'Recommended defaults': download all missing core/optional items + selected translator quant."""
+        self._download_missing_components(confirm=False, include_mt=True)
+
+    def _download_missing_components(self, confirm=True, include_mt=None):
         model = self.v_model.get()
         st = components_status(model)
         mt_key = self._mt_model_key()
@@ -6102,7 +6164,7 @@ class OpenDubApp(_TkStub):
         cancel = threading.Event()
         self._setup_cancel = cancel
 
-        download_mt_too = bool(confirm and mt_need)
+        download_mt_too = bool((confirm if include_mt is None else include_mt) and mt_need)
 
         def run():
             ok = False
