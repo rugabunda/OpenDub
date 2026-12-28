@@ -5,6 +5,7 @@ Project rules for agents working in this repository. See also `docs/UPDATER.md` 
 ## Branches, versions, and releases
 
 - Develop on `dev`; release by fast-forwarding `main` to `dev`, then tagging `vX.Y.Z` matching `VERSION`. **Never move or delete a published tag** (including `v0.1.0`, `v0.1.1`, `v0.1.2`).
+- **Development pushes go to `dev` ONLY.** Never fast-forward or push `main` for ordinary commits, fixes, docs, benchmarks, or sync steps. `main` is the official/release branch; main-tracked auto-updaters would pick up unreleased code. Only move/push `main` as part of an explicitly confirmed release, following the ask-first rule below (show the plan and wait for the user's go). If unreleased commits were pushed to `main` by mistake, stop, report exact refs/state, and do not force-push/reset `main` without explicit user confirmation. Installed copies synced for testing track `dev` (`source_repo`/branch in `.opendub-build.json`).
 - Keep tracked files free of workstation-specific paths, credentials, or local config.
 - Release notes are **incremental only**: list changes since the previous published tag. Never copy or carry forward older release notes.
 - Run tests before tagging; never rewrite published releases or notes silently.
