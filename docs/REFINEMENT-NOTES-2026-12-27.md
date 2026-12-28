@@ -42,7 +42,7 @@
   - Phase 5: baseline registry maintained; B4 current. Installed copy synced with B4 code + English transcribe→Hy-MT3 default (loads after next user restart); live UI unchanged until restart.
 - **Still open (see per-phase execution logs below and earlier plan sections kept as historical):**
   - VAD parameter grid (`VadOptions`); CPU small `c0031` low-confidence false drop (real speech, retry 2 segments dropped). **VAD-scaled retry evidence checked (cached decodes, 140 clips × small/medium/large-v3): 0 accept changes** vs wall-duration scaling because retry text rejected by the confidence gate is empty/short; no code change (revisit only on a dataset with non-empty rejected retry text).
-  - Deterministic-decode overlap A/B on saved captures (plan above); **CPU small int8 12-boundary pilot + automated 30-min/28-boundary benchmark done 2026-12-28** — 30-min result: 0.3 s F1 .6380 vs 0 s .5906 (+.0474, leading recall .5357 vs .4286, 13 better/9 worse/6 tied); 0.2 s .5753 (worse), 0.5 s .5955 (~flat); full GPU medium/large-v3 + human-reviewed reference + more captures still pending. Tolerant overlap-prefix alignment; `is_near_duplicate` threshold/window ablation; short-block repetition loop refinement; genuine singing/chant false-positive protections.
+  - Deterministic-decode overlap A/B on saved captures (plan above); **CPU small int8 12-boundary pilot + automated 30-min/28-boundary benchmark done 2026-12-28** — capture-4 30-min result: 0.3 s F1 .6380 vs 0 s .5906 (+.0474, leading recall .5357 vs .4286, 13 better/9 worse/6 tied); 0.2 s .5753 (worse), 0.5 s .5955 (~flat); **GPU medium/large-v3 follow-up done on capture-4 and capture-5 30-min slices — mixed/inconsistent** (see GPU section below): capture-4 medium 0.2/0.3 best, capture-4 large-v3 0 s best; capture-5 medium 0 s best, capture-5 large-v3 0.5 best. No universal overlap-default change justified; human-reviewed reference/evaluator + more streams/models still open. Tolerant overlap-prefix alignment; `is_near_duplicate` threshold/window ablation; short-block repetition loop refinement; genuine singing/chant false-positive protections.
   - Capture-5 residuals: live 19:58:31 orphan hallucination (“Thank you for watching.” re-emerged after 10 min; duplicate window only last 3 chunks); replay 20:41:32 false duplicate from substring match (new words `my hair` dropped); replay 20:46:38 110× collapse to “a long,” (truncation risk); 19:56 chunk A/B/C instability. All targeted clips in `live5-review-20261227/`.
   - Music/speech separation root cause; remaining quiet/noisy speech misses including B4 live false rejections at 18:00:41 (real Beirut-port-explosion speech, low-confidence dropped), 18:36:20 (“Saudi Arabia broke up two bridges…”), 20:27:11/29 plausible speech, plus ambiguous `18:22:19 Al-Fatiha` 2.6 s reject and CPU small `c0031`; downstream Hy-MT3 context/glossary misses (e.g. `مسيّرات` drones → “missiles”); controlled realtime-paced `DubEngine` backlog/`_GAP` test; non-English/auto language/non-Arabic source validation; live verification of English transcribe→Hy-MT3 default + Record output sidecars after user restart; second-stream/language external holdout; human audit of 22 disputed clips and saved review clips (`live3/4/5-review-20261227`).
 - **Note on stale text below:** earlier “Still to verify / next refinements” and phase plan wording that names B2/B3 as current are retained as historical snapshots; use the baseline registry + execution logs + this snapshot for present status.
@@ -79,6 +79,44 @@ Goal: determine whether boundary overlap actually rescues clipped boundary words
 | 0.5 | .5955 | .5722 | .6479 | .4643 | 1.85 | 12 better / 10 worse / 6 tied |
 
 - Interpretation: in this larger 30-min slice, **only 0.3 s shows a clear mean improvement over no overlap** (F1 +.0474, recall +.0557, leading recall +.1071); 0.2 s was slightly worse and 0.5 s nearly flat. 0.3 s still regressed on 9/28 boundaries (13 improved, 6 tied), so it is not a universal win; no-isolation human review and GPU medium/large-v3 validation are still needed before considering any overlap default change (current default remains 0.3 s). Exact reference is same-model 1.5 s context, not human ground truth.
+
+### GPU medium/large-v3 cross-model overlap comparison — 2026-12-28
+
+Command pattern (same boundaries/overlaps as CPU small; CUDA `float16`, policy B4, deterministic `temperature=0.0`, 1.5 s wide-context same-model reference, 0/0.2/0.3/0.5 s):
+
+```
+python scripts/run_overlap_benchmark.py --capture-dir <capture> --out-dir <dir> \
+  --model medium|large-v3 --device cuda --compute-type float16 \
+  --minutes 30 --boundaries 30 --overlaps 0,0.2,0.3,0.5
+```
+
+**Capture-4 first 30 min (`debug-live4-20261227-1841`)** — 28 analyzed boundaries (2 `prev_empty`), 70.0 s medium / 86.8 s large-v3; artifacts `recordings/overlap-study-20261228-30min/{medium_cuda_float16,large-v3_cuda_float16}/`:
+
+| Model | Overlap | F1 | Recall | Precision | Leading recall | vs 0 s (better/worse/tied) |
+|---|---:|---:|---:|---:|---:|---|
+| medium | 0.0 | .7047 | .6972 | .7376 | .4881 | baseline |
+| medium | 0.2 | **.7306** | **.7284** | **.7575** | **.5476** | 13 / 9 / 6 |
+| medium | 0.3 | .7280 | .7185 | .7514 | **.5476** | 12 / 9 / 7 |
+| medium | 0.5 | .7183 | .7098 | .7369 | .5357 | 11 / 8 / 9 |
+| large-v3 | 0.0 | **.7880** | .7464 | **.8549** | **.5952** | baseline |
+| large-v3 | 0.2 | .7842 | **.7694** | .8105 | **.5952** | 13 / 11 / 4 |
+| large-v3 | 0.3 | .7508 | .7262 | .7889 | .5714 | 9 / 13 / 6 |
+| large-v3 | 0.5 | .7593 | .7354 | .8039 | **.5952** | 9 / 12 / 7 |
+
+**Capture-5 first 30 min (`debug-live5-20261227-1943`)** — 26 analyzed boundaries, 77.6 s medium / 79.4 s large-v3; artifacts `recordings/overlap-study-20261228-live5-30min/{medium_cuda_float16,large-3_cuda_float16}/` (actual folder `large-v3_cuda_float16`):
+
+| Model | Overlap | F1 | Recall | Precision | Leading recall | vs 0 s (better/worse/tied) |
+|---|---:|---:|---:|---:|---:|---|
+| medium | 0.0 | **.6204** | **.5823** | **.6951** | .3333 | baseline |
+| medium | 0.2 | .5496 | .5261 | .6197 | .3846 | 9 / 13 / 4 |
+| medium | 0.3 | .5573 | .5220 | .6448 | .3718 | 7 / 12 / 7 |
+| medium | 0.5 | .5698 | .5640 | .5968 | **.4231** | 8 / 14 / 4 |
+| large-v3 | 0.0 | .6162 | .5763 | .6808 | .2692 | baseline |
+| large-v3 | 0.2 | .6702 | .6194 | **.7629** | .3462 | 14 / 2 / 10 |
+| large-v3 | 0.3 | .6537 | .6274 | .7150 | .4231 | 10 / 6 / 10 |
+| large-v3 | 0.5 | **.6774** | **.6500** | .7249 | **.4487** | 15 / 7 / 4 |
+
+**Verdict:** overlap benefit is **model- and stream-dependent**, not a universal gain. Capture-4 medium favors 0.2–0.3 s and capture-5 large-v3 favors 0.5 s, while capture-4 large-v3 and capture-5 medium favor no overlap. All comparisons still use a same-model wide-context reference rather than human ground truth and only two 30-min slices; keep existing default 0.3 s, do not promote a baseline change from this evidence, and treat per-model overlap defaults as an open question needing more streams/human review.
 
 ## Baseline registry
 
