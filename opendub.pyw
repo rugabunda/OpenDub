@@ -144,6 +144,7 @@ from chunker import (  # noqa: E402
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, target_uses_mt,
 )
+from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
     MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, format_size as format_mt_size,
 )
@@ -960,10 +961,18 @@ def mt_model_ok(key=None) -> bool:
     return _file_ok(spec["path"], spec["size"])
 
 
+MT_GLOSSARY_FILE = MODELS_DIR / "mt_glossary.txt"
+
+
 def mt_translate(text: str, target_name: str, timeout: float = 20.0) -> str:
     """Hy-MT3-1.8B: translate text into target_name (full English language name, per the model card)."""
-    prompt = ("Translate the following text into " + target_name +
-              ". Note that you should only output the translated result without any additional explanation:\n\n" + text)
+    base_prompt = ("Translate the following text into " + target_name +
+                   ". Note that you should only output the translated result without any additional explanation:\n\n" + text)
+    try:
+        prefix = glossary_prompt_prefix(text, load_glossary(MT_GLOSSARY_FILE))
+    except Exception:
+        prefix = ""
+    prompt = prefix + base_prompt
     body = {"messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "top_p": 0.6,
             "top_k": 20, "max_tokens": max(64, min(512, len(text) * 3)), "stream": False}
     r = _http().post(MT_URL + "/v1/chat/completions", json=body, timeout=timeout, headers=AUTH_HEADERS)
