@@ -6247,7 +6247,7 @@ class OpenDubApp(_TkStub):
             for key in MT_MODELS:
                 meta = mt_model_meta(key)
                 status = "installed" if mt_model_ok(key) else "download"
-                disp = f"{meta['label']} ({meta['dl']}) — {status}"
+                disp = f"{key} — {status} ({meta['dl']})"
                 disp_to_key[disp] = key
                 key_to_disp[key] = disp
             for key in order:
@@ -6260,11 +6260,11 @@ class OpenDubApp(_TkStub):
                     wmap, wvals = {}, []
                     for wk in ("large-v3", "medium", "small"):
                         wi = WHISPER_INFO[wk]
-                        wd = f"{wk} ({wi['dl']}) — {'installed' if whisper_cached(wk) else 'download'}"
+                        wd = f"{wk} — {'installed' if whisper_cached(wk) else 'download'} ({wi['dl']})"
                         wmap[wd] = wk
                         wvals.append(wd)
                     wdisp = next((d for d, k in wmap.items() if k == whisper_active), "")
-                    wc = ttk.Combobox(inner, state="readonly", width=33, values=wvals)
+                    wc = ttk.Combobox(inner, state="readonly", width=36, values=wvals)
                     wc.set(wdisp)
                     wc.bind("<<ComboboxSelected>>",
                             lambda _e, c=wc, cur=whisper_active: self._select_whisper_model(wmap.get(c.get(), cur)))
@@ -6289,7 +6289,7 @@ class OpenDubApp(_TkStub):
                     add_check(inner, ok)
                     tk.Label(inner, text="Hy-MT3 translator:", bg=P["field"], fg=P["fg"],
                              font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
-                    combo = ttk.Combobox(inner, state="readonly", width=30,
+                    combo = ttk.Combobox(inner, state="readonly", width=36,
                                          values=[key_to_disp[k] for k in MT_MODELS])
                     combo.set(key_to_disp.get(active, ""))
                     combo.bind("<<ComboboxSelected>>",
