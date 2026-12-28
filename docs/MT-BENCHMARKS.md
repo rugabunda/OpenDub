@@ -55,6 +55,18 @@ In our captured hard-case checks, **Hy-MT3 1.25bit STQ1_0 (transcribe → Hy-MT3
 
 Caveat: this is qualitative evidence from recorded hard cases, not a large blind head-to-head; a full Whisper-direct-translate quality run on all 27 benchmark inputs was not performed.
 
+## Other notable 1.25bit divergences vs Q8_0
+
+Not only “drones”: outputs differed on **all 27 items** (0/27 byte-identical; median STQ/Q8 output-length ratio 0.96). Most were paraphrases; notable cases:
+
+- **c0008:** Q8 “collusion with the crime … impossible for any media outlet or honest or committed journalist” vs STQ “conspiracy with the crime … no media outlet or honest journalist or committed one can be blamed” — STQ adds/reverses blame nuance.
+- **c0056:** Q8 “Wajih messages…” vs STQ “It is clear that there are messages…” — STQ inserts an unsupported framing.
+- **c0083:** Q8 “authorities play a role” vs STQ “government plays a role” — actor shifts slightly.
+- **c0079:** Q8 “Reigniting the arena… by nature” vs STQ “Rekindling the field… with respect” — last phrase shifts.
+- **19:56 chunk A:** “leaders” (Q8) vs “titles” (STQ); **chunk B:** Q8 “Ideas clash, interests crystallize, balances shift, and decisions solidify” vs STQ “Ideas that clash with interests crystallize shifting balances and decisions that simmer” — Q8 cleaner.
+- **Where STQ did better:** `c0012` “Our audience… in God’s safety” (F1 .849 vs Q8 .588); `c0036` “factories or industrial facilities—if they are part of a steel plant” (F1 .625 vs .545); `c0097`/`c0123`/`c0103` slightly higher reference F1.
+- No empty/truncated/looping outputs in either model on this set; STQ differences are term choice/occasional nuance shifts rather than collapse.
+
 ## Positioning
 
 - **Q8_0:** default; highest confidence / safest quality; ~2.2 GB VRAM.
