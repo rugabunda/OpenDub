@@ -1,5 +1,5 @@
 <!-- Internal draft metadata (not part of the published release body):
-Status: draft for next release (candidate v0.1.29; VERSION not bumped yet).
+Status: draft for next release v0.1.29 (confirmed; VERSION not bumped yet; draft only — no tag/release/main changes).
 Scope: incremental only - changes since the previous published release (v0.1.28); older notes stay on their own release pages.
 Publishing (mandatory): set the release TITLE with --title; the release BODY has no H1 and starts with the upgrade callout below. Omit this comment. After publishing, verify the first body line is not "# ".
 -->
