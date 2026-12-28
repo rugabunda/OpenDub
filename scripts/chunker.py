@@ -118,6 +118,18 @@ class _VadChunker:
         self.ramp_idx = 0
         self.ramp_restart_pending = False
 
+    def update_config(self, maxseg=None, ramp=None):
+        """Apply a new Max chunk / ramp live; current speech is cut at the new limit on next block."""
+        if maxseg is not None:
+            self.maxseg = max(0.5, float(maxseg))
+        if ramp is not None:
+            self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
+            self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
+            if self.ramp_limits:
+                self.ramp_idx = min(self.ramp_idx, len(self.ramp_limits) - 1)
+            else:
+                self.ramp_idx = 0
+
     def push(self, x16):
         ev = getattr(self, "ramp_reset_ev", None)
         if ev is not None and ev.is_set():

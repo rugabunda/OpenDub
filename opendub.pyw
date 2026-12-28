@@ -1967,6 +1967,9 @@ class DubEngine:
         self._retarget_ev = threading.Event()
         self._clear_voices_ev = threading.Event()
         self._ramp_reset_ev = threading.Event()
+        self._chunk_cfg_lock = threading.Lock()
+        self._chunk_cfg_version = 0
+        self._chunk_seen_version = 0
         self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"),
                                          cfg.get("mic_device", ""))
         self._win_out = None          # active PortAudio output stream (aborted on stop)
@@ -2003,6 +2006,27 @@ class DubEngine:
         self._mt_ready = threading.Event()
         if not target_uses_mt(self._target_code, {"english_via_mt": self._english_via_mt}):
             self._mt_ready.set()
+
+    def set_maxseg(self, maxseg) -> float:
+        """Apply a new Max chunk value live to the running engine's capture chunkers."""
+        v = max(2.0, min(15.0, float(maxseg)))
+        with self._chunk_cfg_lock:
+            self.cfg["maxseg"] = v
+            self._chunk_cfg_version += 1
+        return v
+
+    def _sync_chunker_cfg(self, chunker):
+        """Update a capture loop's chunker when Max chunk changed since the last block."""
+        with self._chunk_cfg_lock:
+            ver = self._chunk_cfg_version
+            if ver == self._chunk_seen_version:
+                return
+            maxseg = float(self.cfg.get("maxseg", 9.0) or 9.0)
+            silence = float(self.cfg.get("silence", 2.0) or 2.0)
+            ramp_up = bool(self.cfg.get("ramp_up", True))
+            self._chunk_seen_version = ver
+        ramp = chunk_ramp_limits(maxseg, silence) if ramp_up else ()
+        chunker.update_config(maxseg=maxseg, ramp=ramp)
 
     def voice_payload(self, label=None):
         """(ref_b64, ref_text) for a voice label; None / the engine's start-up label -> its payload."""
@@ -2356,7 +2380,6 @@ class DubEngine:
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
-        maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
         whisper_policy = get_whisper_policy()
         overlap_worker_s = effective_overlap_seconds(cfg)
         overlap_n = int(round(overlap_worker_s * 16000))
@@ -2539,7 +2562,8 @@ class DubEngine:
                 seg = item
             if not is_idle:
                 try:
-                    seg_is_max_cut = bool(seg_is_max_cut) or (len(seg) / 16000.0) >= (maxseg_worker - 0.001)
+                    live_maxseg = float(self.cfg.get("maxseg", 9.0) or 9.0)
+                    seg_is_max_cut = bool(seg_is_max_cut) or (len(seg) / 16000.0) >= (live_maxseg - 0.001)
                 except Exception:
                     seg_is_max_cut = False
             now = time.time()
@@ -3329,10 +3353,13 @@ class DubEngine:
         cfg = self.cfg
         ramp = (chunk_ramp_limits(cfg["maxseg"], cfg.get("silence", 2.0))
                 if cfg.get("ramp_up", True) else ())
-        return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
-                           float(cfg.get("minseg", 0.8)), self.on_rms,
-                           emit=self._enqueue_chunk, log=self.log, ramp=ramp,
-                           ramp_reset_ev=self._ramp_reset_ev)
+        ch = _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
+                         float(cfg.get("minseg", 0.8)), self.on_rms,
+                         emit=self._enqueue_chunk, log=self.log, ramp=ramp,
+                         ramp_reset_ev=self._ramp_reset_ev)
+        with self._chunk_cfg_lock:
+            self._chunk_seen_version = self._chunk_cfg_version
+        return ch
 
     def _enqueue_chunk(self, seg, max_cut=False):
         # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
@@ -3381,6 +3408,7 @@ class DubEngine:
                     chunker.reset()      # don't capture our own dub (system-loopback mode)
                     continue
                 self._bg_feed(x16)
+                self._sync_chunker_cfg(chunker)
                 chunker.push(x16)
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -3445,6 +3473,7 @@ class DubEngine:
                     if self.playing.is_set() and bool(self.cfg.get("mic_bleed_guard", False)):
                         chunker.reset()
                         continue
+                    self._sync_chunker_cfg(chunker)
                     chunker.push(blocks[i:i + 320])
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -3489,6 +3518,7 @@ class DubEngine:
                 blocks = pending[:n]
                 pending = pending[n:]
                 for i in range(0, n, 320):
+                    self._sync_chunker_cfg(chunker)
                     self._bg_feed(blocks[i:i + 320])
                     chunker.push(blocks[i:i + 320])
             cap.stop()
@@ -3528,6 +3558,7 @@ class DubEngine:
                     if self.playing.is_set() and (ignore_playback or (bleed_guard and bool(self.cfg.get("mic_bleed_guard", False)))):
                         chunker.reset()      # skip our own dub (system loopback) or speaker bleed (mic guard)
                         continue
+                    self._sync_chunker_cfg(chunker)
                     self._bg_feed(x[i:i + 320])
                     chunker.push(x[i:i + 320])
         except Exception as e:
@@ -4433,7 +4464,7 @@ class OpenDubApp(_TkStub):
             "tts_quant": self._tts_quant_key(),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
-            "maxseg": fnum(self.v_maxseg, 9.0),
+            "maxseg": max(2.0, min(15.0, fnum(self.v_maxseg, 9.0))),
             "use_overlap": bool(self.v_overlap_on.get()),
             "chunk_overlap": self._overlap_seconds(),
             "ramp_up": bool(self.v_ramp_up.get()),
@@ -4728,7 +4759,11 @@ class OpenDubApp(_TkStub):
         right.pack(side="left", anchor="n", padx=(14, 0))
         self._lbl_info(right, "Max chunk (s):", *INFO_TIPS["maxseg"]).grid(row=0, column=0, sticky="w")
         self.v_maxseg = tk.StringVar(value=str(self.cfg["maxseg"]))
-        ttk.Spinbox(right, from_=2, to=15, increment=1, textvariable=self.v_maxseg, width=4).grid(row=0, column=1, sticky="w", padx=(4, 0))
+        self.sp_maxseg = ttk.Spinbox(right, from_=2, to=15, increment=1, textvariable=self.v_maxseg,
+                                     width=4, command=self._on_maxseg_change)
+        self.sp_maxseg.grid(row=0, column=1, sticky="w", padx=(4, 0))
+        self.sp_maxseg.bind("<FocusOut>", self._on_maxseg_change)
+        self.sp_maxseg.bind("<Return>", self._on_maxseg_change)
         self.v_ramp_up = tk.BooleanVar(value=bool(self.cfg.get("ramp_up", True)))
         self.chk_ramp_up = ttk.Checkbutton(right, text=_t("Ramp up"), variable=self.v_ramp_up,
                                            command=self._on_ramp_up_toggle)
@@ -5824,6 +5859,30 @@ class OpenDubApp(_TkStub):
             self._refresh_all()
         except Exception as e:
             self._ui_log(f"reset defaults UI error: {_short_err(e)}")
+
+    def _on_maxseg_change(self, *_):
+        """Max chunk spinbox changed: save and apply live from the next chunk cut."""
+        cur = _as_float(self.cfg.get("maxseg"), 9.0)
+        try:
+            v = float(str(self.v_maxseg.get()).strip().replace(",", "."))
+        except Exception:
+            self.v_maxseg.set(f"{cur:g}")
+            self._ui_log(f"max chunk: invalid value — keeping {cur:g} s")
+            return
+        v = max(2.0, min(15.0, round(v, 2)))
+        self.v_maxseg.set(f"{v:g}")
+        if abs(v - cur) < 1e-9:
+            return
+        self.cfg["maxseg"] = v
+        self._save_cfg()
+        if self.engine is not None:
+            try:
+                self.engine.set_maxseg(v)
+                self._ui_log(f"max chunk: {v:g} s — applies live from the next cut")
+                return
+            except Exception:
+                pass
+        self._ui_log(f"max chunk: {v:g} s (applies on next dub)")
 
     def _on_ramp_up_toggle(self, *_):
         """Ramp up checkbox toggled: save (applies on next dub)."""

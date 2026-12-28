@@ -102,6 +102,33 @@ class ChunkerTests(unittest.TestCase):
         got = feed_until_emit(ch, emitted)
         self.assertAlmostEqual(got[0], 2.7, delta=0.06)
 
+    def test_live_maxseg_update_cuts_current_speech(self):
+        emitted = []
+        ch = _VadChunker(0.05, 2.0, 9.0, 0.8, lambda v: None,
+                         lambda seg, max_cut: emitted.append((len(seg) / 16000.0, bool(max_cut))))
+        for _ in range(230):          # ~4.6 s of continuous speech, under 9 s
+            ch.push(SPEECH)
+        self.assertEqual(emitted, [])
+        self.assertTrue(ch.in_speech)
+        ch.update_config(maxseg=4.0, ramp=())
+        ch.push(SPEECH)
+        self.assertEqual(len(emitted), 1)
+        self.assertGreaterEqual(emitted[0][0], 4.0)
+        self.assertLess(emitted[0][0], 5.0)
+        self.assertTrue(emitted[0][1])
+
+    def test_update_config_clamps_ramp_index_and_limits(self):
+        ch, emitted, logs = make_chunker()
+        feed_until_emit(ch, emitted)
+        self.assertEqual(ch.ramp_idx, 1)
+        ch.update_config(maxseg=3.0, ramp=chunk_ramp_limits(3.0, 2.0))
+        self.assertEqual(ch.maxseg, 3.0)
+        self.assertEqual(ch.ramp_limits, ())
+        self.assertEqual(ch.ramp_idx, 0)
+        ch.update_config(maxseg=12.0, ramp=chunk_ramp_limits(12.0, 2.0))
+        self.assertEqual(ch.ramp_limits[-1], 12.0)
+        self.assertLess(ch.ramp_idx, len(ch.ramp_limits))
+
 
 class OverlapStateTests(unittest.TestCase):
     def test_commit_take_pairs_audio_with_text_and_clears(self):
