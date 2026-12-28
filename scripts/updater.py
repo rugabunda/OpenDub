@@ -197,20 +197,15 @@ def _git_check(app_root: Path, source: Path, target: str = "") -> dict:
     _, status, _ = _git(source, "status", "--porcelain", "--untracked-files=no")
     info["dirty"] = bool(status)
 
-    # 1) local working files vs installed copy (ignore docs/notes/dev-tool changes)
+    # 1) local working files vs installed copy
     if target_p is not None:
         dry = sync_installed.sync_tree(source, target_p, dry_run=True)
-        changed = dry.get("changed", [])
-        info["files"] = [f for f in changed if sync_installed.is_runtime_file(f)]
+        info["files"] = dry.get("changed", [])
         info["file_count"] = len(info["files"])
-        ignored = [f for f in changed if not sync_installed.is_runtime_file(f)]
-        if ignored:
-            info["non_runtime_files"] = ignored
         if dry.get("error"):
             info["warning"] = dry["error"]
 
     # 2) git remote (origin) new commits
-    remote_runtime_update = False
     rc, remotes, _ = _git(source, "remote")
     remote_names = remotes.splitlines()
     if "origin" in remote_names:
@@ -232,14 +227,6 @@ def _git_check(app_root: Path, source: Path, target: str = "") -> dict:
                 _, rsha, _ = _git(source, "rev-parse", "--short=12", "FETCH_HEAD")
                 info["remote_commit"] = rsha
                 _, full_remote, _ = _git(source, "rev-parse", "FETCH_HEAD")
-                if info["behind"] > 0 and head and full_remote:
-                    drc, dnames, _ = _git(source, "diff", "--name-only", f"{head}..{full_remote}")
-                    if drc == 0:
-                        remote_runtime_update = any(
-                            sync_installed.is_runtime_file(n)
-                            for n in dnames.splitlines() if n.strip())
-                    else:
-                        remote_runtime_update = True      # unknown diff: stay conservative
                 gh = _github_remote_base(_git_remote_url(source))
                 if gh:
                     if info["behind"] > 0 and head and full_remote:
@@ -251,12 +238,12 @@ def _git_check(app_root: Path, source: Path, target: str = "") -> dict:
     else:
         info["no_remote"] = True
 
-    info["available"] = bool(remote_runtime_update or info["file_count"] > 0)
+    info["available"] = bool(info["behind"] > 0 or info["file_count"] > 0)
     if info["ok"] or info["available"]:
         info["ok"] = True
     if info["available"]:
         parts = []
-        if remote_runtime_update and info["behind"] > 0:
+        if info["behind"] > 0:
             parts.append(f"{info['behind']} new commit(s) on origin/{info['branch'] or 'HEAD'}")
         if info["file_count"] > 0:
             parts.append(f"{info['file_count']} changed file(s) to sync")

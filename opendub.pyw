@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # opendub.pyw — OpenDub: local live translation & dubbing desktop app (any language -> English; tkinter GUI)
-# Voice: Qwen3-TTS via llama-server /tts · STT+MT: faster-whisper transcribe → Hy-MT3 (direct translate fallback) · capture: WASAPI loopback
+# Voice: Qwen3-TTS via llama-server /tts · STT+MT: faster-whisper (translate) · capture: WASAPI loopback
 # Launch: double-click OpenDub.cmd (pythonw, no console window).
 from __future__ import annotations
 
@@ -133,24 +133,8 @@ VOICE_HINT = "Any voice speaks every target language — the timbre is cloned, t
 # Tables + selector labels live in scripts/ui_i18n.py (UI_LANGS, UI_STRINGS, _t, set_ui_lang, …).
 from ui_i18n import (  # noqa: E402
     UI_LANGS, UI_LANG_LABEL_BY_CODE, UI_LANG_CODE_BY_LABEL, set_ui_lang, _t, current_ui_lang,
-    ui_target_label as _i18n_target_label, INFO_TIPS, TARGET_HINT_EN,
+    ui_target_label as _i18n_target_label,
 )
-from chunker import (  # noqa: E402
-    CHUNK_OVERLAP_S, CHUNK_OVERLAP_MIN, CHUNK_OVERLAP_MAX,
-    chunk_overlap_seconds, effective_overlap_seconds, chunk_ramp_limits, _VadChunker,
-    OverlapState,
-)
-from config_store import (  # noqa: E402
-    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, target_uses_mt,
-)
-from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
-from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
-from voice_book import (  # noqa: E402
-    LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
-    split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
-)
-from log_util import log_swallowed_once  # noqa: E402
-from output_recorder import OutputRecorder  # noqa: E402
 
 
 def _ui_target_label(lbl: str) -> str:
@@ -265,6 +249,180 @@ def bank_voice_labels(gender=None) -> list:
     return [lbl for lbl, f in files.items() if f.stem.lower().startswith(gender)]
 
 
+LIVE_VOICE_MAX_S = 8.0        # freeze the live reference once this much speech is gathered
+LIVE_VOICE_HARD_MAX_S = 10.0  # never grow a reference beyond this (whole utterances only)
+LIVE_VOICE_MIN_S = 0.6        # shorter -> reuse the previous live reference (or configured fallback)
+LIVE_VOICE_GAP_MS = 60        # silence inserted between joined reference pieces
+LIVE_VOICE_FADE_MS = 8        # edge fade to avoid clicks at piece boundaries
+
+
+def split_active_speech(audio, sr=16000, frame_ms=20, floor=0.003, rel=0.22,
+                        pad_ms=60, merge_gap_ms=120):
+    """Split mono float audio into speech-active regions (drops leading/trailing VAD and chunker
+    silence and long pauses; short pauses are merged). Silent input returns []."""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return []
+    n = max(1, int(round(sr * frame_ms / 1000.0)))
+    k = x.size // n
+    if k == 0:
+        return [x] if float(np.sqrt(np.mean(x * x))) > floor else []
+    frames = x[: k * n].reshape(k, n)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    level = float(np.percentile(rms, 90)) if k >= 4 else float(rms.max())
+    if level <= floor:
+        return []
+    thr = max(float(floor), level * float(rel))
+    active = np.flatnonzero(rms > thr)
+    if active.size == 0:
+        return []
+    pad = max(0, int(round(pad_ms / float(frame_ms))))
+    gap = max(0, int(round(merge_gap_ms / float(frame_ms))))
+    groups = []
+    s = max(0, int(active[0]) - pad)
+    e = min(k, int(active[0]) + 1 + pad)
+    for i in active[1:]:
+        ii = int(i)
+        ns = max(0, ii - pad)
+        ne = min(k, ii + 1 + pad)
+        if ns <= e + gap:
+            e = max(e, ne)
+        else:
+            groups.append((s, e))
+            s, e = ns, ne
+    groups.append((s, e))
+    return [x[a * n: min(x.size, b * n)].astype(np.float32, copy=True) for a, b in groups]
+
+
+def normalize_voice_ref(audio, target_rms=0.10, peak=0.89):
+    """Level-normalize a float mono reference clip (comparable to the bundled normalized clips)."""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return x
+    x = x - float(np.mean(x))
+    rms = float(np.sqrt(np.mean(x * x)))
+    if rms < 1e-5:
+        return x
+    gain = min(target_rms / rms, peak / max(float(np.max(np.abs(x))), 1e-9))
+    return (x * gain).astype(np.float32)
+
+
+def _fade_piece(piece, sr=16000, fade_ms=LIVE_VOICE_FADE_MS):
+    x = np.asarray(piece, dtype=np.float32).reshape(-1).copy()
+    f = min(int(sr * fade_ms / 1000.0), x.size // 2)
+    if f > 0:
+        ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+        x[:f] *= ramp
+        x[-f:] *= ramp[::-1]
+    return x
+
+
+def join_voice_pieces(pieces, sr=16000, gap_ms=LIVE_VOICE_GAP_MS):
+    """Join reference pieces with edge fades and short silence gaps (no hard waveform cuts)."""
+    gap = np.zeros(max(0, int(round(sr * gap_ms / 1000.0))), dtype=np.float32)
+    parts = []
+    for p in pieces:
+        pp = _fade_piece(p, sr)
+        if pp.size == 0:
+            continue
+        if parts and gap.size:
+            parts.append(gap)
+        parts.append(pp)
+    return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+
+
+def wav16_b64(audio, sr=16000):
+    """Encode float mono audio as 16-bit PCM WAV bytes, base64 ASCII (Qwen3-TTS speaker_ref_b64)."""
+    x = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sr))
+        w.writeframes((x * 32767.0).astype("<i2").tobytes())
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class LiveVoiceBook:
+    """Per-session 'Realtime clone (1 live speaker)' / per-chunk voice references.
+
+    `key` is caller-chosen (e.g. ('spk', sid) with diarization, ('one', 0) without) so profiles from
+    different voice modes never collide. Each profile keeps whole speech-active pieces (silence
+    trimmed via split_active_speech) up to max_s, never exceeding hard_max_s; once max_s is reached
+    it freezes (pieces are not cut mid-word). Pieces are joined with fades + short silence gaps and
+    level-normalized into the WAV/base64 reference for Qwen3-TTS. Callers reuse the previous live
+    reference (or their configured fallback) when add() returns None."""
+
+    def __init__(self, max_s=LIVE_VOICE_MAX_S, min_s=LIVE_VOICE_MIN_S,
+                 hard_max_s=LIVE_VOICE_HARD_MAX_S, sr=16000, on_lock=None):
+        self.max_n = int(max_s * sr)
+        self.min_n = int(min_s * sr)
+        self.hard_n = int(max(hard_max_s, max_s) * sr)
+        self.sr = int(sr)
+        self.on_lock = on_lock
+        self.profiles = {}          # key -> {"pieces": [np.ndarray], "n": int, "b64": str|None}
+
+    def _encode(self, prof):
+        joined = join_voice_pieces(prof["pieces"], self.sr)
+        return wav16_b64(normalize_voice_ref(joined), self.sr)
+
+    def _lock(self, key, prof):
+        prof["b64"] = self._encode(prof)
+        if self.on_lock is not None:
+            try:
+                self.on_lock(key, prof["n"] / float(self.sr))
+            except Exception:
+                pass
+
+    def add(self, key, audio):
+        """Add speech for `key`; returns base64 WAV once >= min_s speech is available, else None."""
+        prof = self.profiles.get(key)
+        if prof is None:
+            prof = {"pieces": [], "n": 0, "b64": None}
+            self.profiles[key] = prof
+        if prof["b64"] is not None:
+            return prof["b64"]
+        for piece in split_active_speech(audio, self.sr):
+            if prof["n"] + piece.size <= self.hard_n:
+                prof["pieces"].append(piece)
+                prof["n"] += piece.size
+            elif prof["n"] == 0:
+                prof["pieces"].append(piece[: self.hard_n])
+                prof["n"] += prof["pieces"][-1].size
+            elif prof["n"] >= self.min_n:
+                self._lock(key, prof)       # next whole piece would exceed the hard cap: freeze now
+                return prof["b64"]
+            else:
+                continue                    # too little speech and an oversized piece: wait for next chunk
+            if prof["n"] >= self.max_n:
+                self._lock(key, prof)
+                return prof["b64"]
+        if prof["n"] >= self.min_n:
+            return self._encode(prof)
+        return None
+
+    def seconds(self, key):
+        prof = self.profiles.get(key)
+        return 0.0 if prof is None else prof["n"] / float(self.sr)
+
+    def one_shot(self, audio):
+        """Build a throwaway live reference from this chunk's speech-active audio.
+        Returns (b64_wav, seconds) or (None, seconds) when the chunk has too little speech."""
+        pieces = []
+        n = 0
+        for piece in split_active_speech(audio, self.sr):
+            if n + piece.size <= self.hard_n:
+                pieces.append(piece)
+                n += piece.size
+            elif n == 0:
+                pieces.append(piece[: self.hard_n])
+                n += pieces[-1].size
+        if n < self.min_n or not pieces:
+            return None, n / float(self.sr)
+        joined = join_voice_pieces(pieces, self.sr)
+        return wav16_b64(normalize_voice_ref(joined), self.sr), n / float(self.sr)
+
+
 def diarize_models_ok() -> bool:
     try:
         return all((POLYVOICE_DIR / f).is_file() for f in POLYVOICE_FILES)
@@ -274,7 +432,6 @@ def diarize_models_ok() -> bool:
 
 CONFIG_FILE = Path(os.environ.get("OPENDUB_CONFIG") or (ROOT / "opendub-config.json"))
 LOGS_DIR = Path(os.environ.get("OPENDUB_LOGS_DIR") or (ROOT / "logs"))
-RECORDINGS_DIR = Path(os.environ.get("OPENDUB_RECORDINGS_DIR") or (ROOT / "recordings"))
 LOG_KEEP = 30
 TMP = ROOT / "tmp"
 TMP.mkdir(exist_ok=True)
@@ -300,6 +457,23 @@ def _atomic_write_text(path: Path, text: str):
                 tmp.unlink()
         except Exception:
             pass
+
+
+def _as_float(v, default: float) -> float:
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def live_auto_reset_seconds(cfg) -> float:
+    """Auto-reset interval (seconds) for Realtime clone, clamped to 1-3600 s."""
+    return max(1.0, min(3600.0, _as_float(cfg.get("auto_reset_seconds"), 240.0)))
+
+
+def live_auto_reset_due(cfg, last_t: float, now: float) -> bool:
+    """True when auto-reset is enabled and the interval has elapsed since last_t."""
+    return bool(cfg.get("auto_reset_voices")) and (now - last_t) >= live_auto_reset_seconds(cfg)
 
 
 def engine_cfg_for_live_mode(cfg):
@@ -689,7 +863,7 @@ TTS_HOST = os.environ.get("OPENDUB_TTS_HOST") or (_wsl_ip() if (IS_LINUX and IS_
 TTS_BIND_HOST = _tts_bind_host()
 TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
-# Text translator for all target languages by default (English can opt into direct Whisper translate): Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
+# Text translator for non-English target languages: Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
 MT_MODEL = MODELS_DIR / "Hy-MT3-1.8B-Q8_0.gguf"
 MT_MODEL_SIZE = 1908528448
 MT_MODEL_URL = "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q8_0.gguf"
@@ -736,8 +910,7 @@ DEFAULTS = {
     "model": "large-v3",
     "lang": "auto",
     "lang_lock": True,         # source Auto: detect once and lock for the session; False = re-detect per chunk (GPU-friendly)
-    "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
-    "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
+    "target_lang": "auto",     # output language: auto = this PC's default language; en = whisper translate; others = whisper transcribe -> Hy-MT3 -> TTS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
@@ -760,7 +933,6 @@ DEFAULTS = {
     "auto_server": True,
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
     "log_to_file": False,      # write session log to logs/OpenDub-v<version>-<date>-<time>.log
-    "record_output": False,    # record the dub output to recordings/ with subtitle/JSON sidecars
     "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
     "update_target": "",       # optional installed folder override (default: auto-detect)
     "update_manifest_url": "", # portable release manifest URL override (default: GitHub latest.json)
@@ -784,8 +956,7 @@ LANG_LABELS = [LANG_NAMES.get(c, c.title()) for c in LANGS]
 LANG_CODE_BY_LABEL = {LANG_NAMES.get(c, c.title()): c for c in LANGS}
 
 # Output (target) languages: (Qwen3-TTS lang code, UI label, Hy-MT3 prompt name).
-# Qwen3-TTS voices exactly these 10; all targets use transcribe -> Hy-MT3 by default (English can
-# opt into the faster/lower-VRAM direct whisper translate fallback via `english_via_mt=false`).
+# Qwen3-TTS voices exactly these 10; English is the fast whisper-translate path (no translator model).
 TARGET_LANGS = [
     ("en", "English", "English"),
     ("es", "Spanish", "Spanish"),
@@ -972,6 +1143,159 @@ COMPONENT_NAMES = {
 def _short_err(e) -> str:
     s = str(e).replace("\n", " ").strip()
     return s[:180] if s else e.__class__.__name__
+
+
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?…؟۔。！？])\s+")
+_SENT_END = ".!?…؟۔。！？"
+
+
+def _alnum_key(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+def collapse_repeats(text: str):
+    """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
+    model loops the same sentence 13x). Returns (cleaned_text, removed_count).
+      - periodic sentence loop: 'A. B. A. B.' / 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 2x)
+      - consecutive identical sentences: 'A. A.' / 'A. A. A.' -> 'A.'
+      - word-level loop without punctuation: 'thank you thank you' -> 'thank you'
+        (repeated >= 2x; a single word needs >= 4x so emphasis like 'no no' survives)
+    """
+    t = (text or "").strip()
+    if not t:
+        return t, 0
+    removed = 0
+    # word-level loop: the whole text is a short unit repeated >= 2x (single word >= 4x)
+    words = t.split()
+    n = len(words)
+    if n >= 2:
+        for u in range(1, min(9, n // 2 + 1)):
+            if n % u:
+                continue
+            k = n // u
+            if k < (4 if u == 1 else 2):
+                continue
+            unit = [_alnum_key(w) for w in words[:u]]
+            if any(unit) and all(_alnum_key(words[i]) == unit[i % u] for i in range(n)):
+                t = " ".join(words[:u])
+                removed += k - 1
+                break
+    # sentence-level loops
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(t) if p.strip()]
+    if not parts:
+        return t, removed
+    keys = [_alnum_key(p) for p in parts]
+    if len(parts) >= 2:
+        for u in range(1, len(parts) // 2 + 1):
+            if (len(parts) % u == 0 and len(parts) // u >= 2
+                    and keys == keys[:u] * (len(parts) // u) and any(keys[:u])):
+                removed += len(parts) - u
+                parts = parts[:u]
+                keys = keys[:u]
+                break
+    # repeated consecutive block after an intro (e.g. Whisper loops one sentence containing an
+    # abbreviation/decimal like "Super Mario Bros. 3D." that the sentence splitter breaks into
+    # several parts, so neither the whole-text periodic check nor single-sentence dedupe matches)
+    i = 0
+    while i < len(parts) - 1:
+        found = False
+        max_u = min(12, (len(parts) - i) // 2)
+        for u in range(1, max_u + 1):
+            block = keys[i:i + u]
+            if not any(block):
+                continue
+            end = i + u
+            reps = 1
+            while end + u <= len(parts) and keys[end:end + u] == block:
+                end += u
+                reps += 1
+            if reps >= 2:
+                removed += (reps - 1) * u
+                parts = parts[:i + u] + parts[i + u * reps:]
+                keys = keys[:i + u] + keys[i + u * reps:]
+                found = True
+                break
+        if not found:
+            i += 1
+    out = []
+    prev = None
+    for p in parts:
+        key = _alnum_key(p)
+        if key and key == prev:
+            removed += 1
+            if p[-1] in _SENT_END and out and out[-1][-1] not in _SENT_END:
+                out[-1] = p
+            continue
+        out.append(p)
+        prev = key
+    out_text = " ".join(out).strip()
+    out_text, n_phrase = _collapse_phrase_loops(out_text)
+    return out_text, removed + n_phrase
+
+
+def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):
+    """Collapse consecutive repeated multi-word blocks anywhere (including comma-separated
+    phrases with no sentence punctuation), and a trailing partial repeat of the block.
+    Returns (cleaned_text, removed_repeat_count)."""
+    words = (text or "").split()
+    removed = 0
+    changed = True
+    while changed and len(words) >= 2 * min_words:
+        changed = False
+        keys = [_alnum_key(w) for w in words]
+        n = len(keys)
+        for u in range(min_words, min(max_block, n // 2) + 1):
+            for i in range(0, n - 2 * u + 1):
+                block = keys[i:i + u]
+                if not all(block) or keys[i + u:i + 2 * u] != block:
+                    continue
+                reps, end = 2, i + 2 * u
+                while end + u <= n and keys[end:end + u] == block:
+                    end += u
+                    reps += 1
+                tail = keys[end:]
+                prefix = 0
+                while prefix < min(len(tail), u) and tail[prefix] == block[prefix]:
+                    prefix += 1
+                drop_prefix = prefix if prefix >= max(2, u // 2) else 0
+                words = words[:i + u] + words[end + drop_prefix:]
+                removed += (reps - 1) + (1 if drop_prefix else 0)
+                changed = True
+                break
+            if changed:
+                break
+    return " ".join(words).strip(), removed
+
+
+def strip_overlap_prefix(prev_text: str, cur_text: str, max_words: int = 6):
+    """Drop words at the start of cur_text already spoken at the end of prev_text (repeated because
+    overlapping audio was prepended to the chunk). Returns (remaining_text, removed_text)."""
+    prev = (prev_text or "").strip()
+    cur = (cur_text or "").strip()
+    if not prev or not cur:
+        return cur, ""
+    pw, cw = prev.split(), cur.split()
+    if pw and cw:
+        pn = [_alnum_key(w) for w in pw]
+        cn = [_alnum_key(w) for w in cw]
+        for m in range(min(max_words, len(pn), len(cn)), 0, -1):
+            if any(cn[:m]) and pn[-m:] == cn[:m]:
+                return " ".join(cw[m:]).strip(), " ".join(cw[:m])
+    # scripts without word spaces (e.g. Chinese/Japanese): character-level overlap
+    if not any(ch.isspace() for ch in prev) and not any(ch.isspace() for ch in cur):
+        pn, cn = _alnum_key(prev), _alnum_key(cur)
+        for k in range(min(len(pn), len(cn), 24), 1, -1):
+            if pn.endswith(cn[:k]):
+                count = cut = 0
+                for i, ch in enumerate(cur):
+                    if ch.isalnum():
+                        count += 1
+                        if count >= k:
+                            cut = i + 1
+                            break
+                if cut:
+                    return cur[cut:].lstrip(" \t\r\n,.;:!?，。、；：！？"), cur[:cut]
+    return cur, ""
 
 
 def _with_retries(what: str, fn, log, attempts: int = 4, delay: float = 3.0, cancel=None):
@@ -1545,7 +1869,7 @@ class TTSServer(_LlamaServer):
 
 
 class MTTServer(_LlamaServer):
-    """Starts the Hy-MT3 translator llama-server on demand (all targets by default; skipped for English direct translate)."""
+    """Starts the Hy-MT3 translator llama-server on demand (only needed for non-English target languages)."""
     PORT = MT_PORT
     LABEL = "starting translator server (llama-server · Hy-MT3-1.8B)…"
 
@@ -1594,6 +1918,118 @@ def wav_bytes_to_float(wav_bytes: bytes, target_sr: int) -> np.ndarray:
 
 
 _GAP = object()      # queue marker: stale chunks were dropped -> worker must not splice pending audio
+CHUNK_OVERLAP_S = 0.3   # default overlap: prepend this much of a max-cut chunk to the next chunk
+CHUNK_OVERLAP_MIN = 0.1
+CHUNK_OVERLAP_MAX = 0.85
+
+
+def chunk_overlap_seconds(cfg) -> float:
+    """Boundary overlap in seconds, clamped to 0.1-0.85 (default 0.3)."""
+    v = _as_float((cfg or {}).get("chunk_overlap"), CHUNK_OVERLAP_S)
+    return max(CHUNK_OVERLAP_MIN, min(CHUNK_OVERLAP_MAX, v))
+
+
+def effective_overlap_seconds(cfg) -> float:
+    """Overlap actually applied by the worker: 0 when the Overlap checkbox is off."""
+    if not bool((cfg or {}).get("use_overlap", True)):
+        return 0.0
+    return chunk_overlap_seconds(cfg)
+
+
+def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
+    """Fresh-start max-cut limits adapted to Max chunk + Silence gap (then the configured max).
+    Starts near 30% of Max chunk (respecting silence + merge thresholds), grows x1.5 per short
+    chunk, with at most 3 ramp steps. E.g. 9 s / 2 s -> (2.7, 4.1, 6.1) then 9 s."""
+    try:
+        m = float(maxseg)
+        sil = float(silence)
+    except Exception:
+        m, sil = 9.0, 2.0
+    if m <= 3.2:
+        return ()
+    gate = min(max(sil + 0.5, 2.5), m * 0.5)
+    first = min(max(2.5, min(m * 0.30, 4.0), gate), max(2.5, m * 0.6))
+    if first >= m - 0.5:
+        return ()
+    limits, v = [], first
+    while v < m * 0.88 and len(limits) < 3:
+        r = int(v * 10.0 + 0.5) / 10.0
+        if not limits or r - limits[-1] >= 0.4:
+            limits.append(r)
+        v *= 1.5
+    return tuple(x for x in limits if x < m - 0.2)
+
+
+class _VadChunker:
+    """20 ms-block voice-activity chunker with an adaptive threshold.
+
+    The effective threshold is max(floor, 0.22 * recent speech level); the level envelope
+    attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
+    register while loud sources don't trigger on their background."""
+
+    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=()):
+        self.threshold = float(threshold)
+        self.silence = float(silence)
+        self.maxseg = float(maxseg)
+        self.minseg = float(minseg)
+        self.on_rms = on_rms
+        self.emit = emit
+        self.log = log
+        self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
+        self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
+        self.reset()
+
+    def reset(self):
+        self.speech = []
+        self.pre = []
+        self.silent_blocks = 0
+        self.run = 0
+        self.in_speech = False
+        self.lvl = 0.0
+        self.ramp_idx = 0
+
+    def push(self, x16):
+        rms = float(np.sqrt(np.mean(x16 ** 2)))
+        lvl = self.lvl
+        lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
+        self.lvl = lvl
+        thr = max(self.threshold, lvl * 0.22)
+        if self.on_rms:
+            self.on_rms(min(1.0, rms / 0.25))
+        if not self.in_speech:
+            self.pre.append(x16)
+            if len(self.pre) > 10:
+                self.pre.pop(0)
+            if rms > thr:
+                self.run += 1
+                if self.run >= 3:
+                    self.in_speech = True
+                    self.speech = list(self.pre)
+                    self.silent_blocks = 0
+            else:
+                self.run = 0
+        else:
+            self.speech.append(x16)
+            self.silent_blocks = self.silent_blocks + 1 if rms < thr else 0
+            dur = sum(len(s) for s in self.speech) / 16000.0
+            limit = (self.ramp_limits[min(self.ramp_idx, len(self.ramp_limits) - 1)]
+                     if self.ramp_limits else self.maxseg)
+            cut_silence = self.silent_blocks * 0.02 >= self.silence
+            cut_max = (not cut_silence) and dur >= limit
+            if cut_silence or cut_max:
+                seg = np.concatenate(self.speech).astype(np.float32)
+                self.speech, self.in_speech, self.silent_blocks, self.run, self.pre = [], False, 0, 0, []
+                if dur >= 0.12:      # emit short interjections too; the worker merges fragments < MERGE_MIN
+                    note = ""
+                    if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
+                        note = f" (ramp {self.ramp_idx + 1}/{len(self.ramp_limits)})"
+                    self.emit(seg, cut_max)
+                    if self.log:
+                        self.log(f"chunk {dur:.1f}s{note}")
+                    if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
+                        self.ramp_idx += 1
+
+
 def _preload_cuda_libs() -> int:
     """Linux: CTranslate2 dlopens libcublas/libcudnn by soname; preload the pip nvidia wheels
     with RTLD_GLOBAL so GPU whisper works without a system CUDA toolkit / LD_LIBRARY_PATH."""
@@ -1663,19 +2099,17 @@ def warm_whisper_model(wm):
 class DubEngine:
     """capture loopback -> VAD chunks -> whisper translate -> /tts -> playback"""
 
-    def __init__(self, cfg, ref_b64, log, on_rms=None, ref_text="", preloaded_whisper=None, recorder=None):
+    def __init__(self, cfg, ref_b64, log, on_rms=None, ref_text="", preloaded_whisper=None):
         self.cfg = cfg
         self.ref_b64 = ref_b64
         self.ref_text = ref_text
         self.log = log
         self.on_rms = on_rms
         self._preloaded_whisper = preloaded_whisper   # (wm, dev, elapsed, model_name)
-        self.recorder = recorder
         self.stop_ev = threading.Event()
         self.playing = threading.Event()
         self._retarget_ev = threading.Event()
         self._clear_voices_ev = threading.Event()
-        self._ramp_reset_ev = threading.Event()
         self._target = self._norm_target(cfg.get("capture_mode"), cfg.get("app_pid"), cfg.get("capture"),
                                          cfg.get("mic_device", ""))
         self._win_out = None          # active PortAudio output stream (aborted on stop)
@@ -1704,9 +2138,8 @@ class DubEngine:
         self._target_lock = threading.Lock()
         self._target_code = resolve_target_code(cfg.get("target_lang"))
         self._target_name = TARGET_NAME_BY_CODE.get(self._target_code, "English")
-        self._english_via_mt = bool(cfg.get("english_via_mt", True))
         self._mt_ready = threading.Event()
-        if not target_uses_mt(self._target_code, {"english_via_mt": self._english_via_mt}):
+        if self._target_code == "en":
             self._mt_ready.set()
 
     def voice_payload(self, label=None):
@@ -1758,15 +2191,10 @@ class DubEngine:
     def current_target_code(self) -> str:
         return getattr(self, "_target_code", "en")
 
-    def current_uses_mt(self) -> bool:
-        """True when the running engine's current route transcribes then translates with Hy-MT3."""
-        with self._target_lock:
-            return target_uses_mt(self._target_code, {"english_via_mt": self._english_via_mt})
-
     def set_target_lang(self, value) -> bool:
         """Change the target language of the running engine in place — no whisper reload, no capture restart
         (task and target name are per-chunk arguments of wm.transcribe / mt_translate). The worker waits on
-        mt_ready() before transcribing chunks that need Hy-MT3."""
+        mt_ready() before transcribing chunks for a non-English target."""
         code = resolve_target_code(value)
         with self._target_lock:
             if code == self._target_code:
@@ -1774,36 +2202,17 @@ class DubEngine:
             self._target_code = code
             self._target_name = TARGET_NAME_BY_CODE.get(code, "English")
             self.cfg["target_lang"] = code
-            if target_uses_mt(code, {"english_via_mt": self._english_via_mt}):
-                self._mt_ready.clear()
-            else:
+            if code == "en":
                 self._mt_ready.set()
+            else:
+                self._mt_ready.clear()
         return True
-
-    def set_english_via_mt(self, value) -> bool:
-        """Switch English between transcribe→Hy-MT3 (True) and direct translate (False) in place."""
-        v = bool(value)
-        with self._target_lock:
-            changed = (v != self._english_via_mt)
-            self._english_via_mt = v
-            self.cfg["english_via_mt"] = v
-            if self._target_code == "en":
-                if v:
-                    self._mt_ready.clear()
-                else:
-                    self._mt_ready.set()
-        return changed
 
     def mt_ready(self):
         """Called by the app when the translator server is up (or its start attempt finished)."""
         self._mt_ready.set()
 
     def start(self):
-        if self.recorder is not None:
-            try:
-                self.recorder.reset()
-            except Exception:
-                pass
         self._app_sink_state = None
         if IS_WIN:
             self._pa = pa.PyAudio()
@@ -1818,11 +2227,6 @@ class DubEngine:
             self._threads.append(t)
 
     def stop(self, join_timeout: float = 4.0):
-        if self.recorder is not None:
-            try:
-                self.recorder.stop("dubbing stopped")
-            except Exception:
-                pass
         self.stop_ev.set()
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
         self.chunks_q.put(None)
@@ -2048,37 +2452,17 @@ class DubEngine:
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
         switch_candidate = None     # unlocked Auto: first confident chunk proposing a language switch
-        recent = []         # last emitted normalized texts (appended on TTS success); cleared on gaps
+        recent = []         # last emitted normalized texts -> duplicate/loop guard
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         maxseg_worker = float(cfg.get("maxseg", 9.0) or 9.0)
-        whisper_policy = get_whisper_policy()
         overlap_worker_s = effective_overlap_seconds(cfg)
         overlap_n = int(round(overlap_worker_s * 16000))
-        overlap_state = OverlapState(overlap_n)   # tail audio paired with source text for boundary dedupe
-
-        def _update_language_from_info(info, dur_chunk, lock_now_chunk):
-            nonlocal lang_arg
-            if lang != "auto" or info is None:
-                return lang_arg
-            det = getattr(info, "language", None)
-            try:
-                prob = float(getattr(info, "language_probability", 0.0) or 0.0)
-            except Exception:
-                prob = 0.0
-            if lang_arg is None:
-                if det and prob >= 0.80 and dur_chunk >= 1.5:
-                    lang_arg = det
-                    if lock_now_chunk:
-                        self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
-                    else:
-                        self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, unlocked — follows audio)")
-                elif det:
-                    self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
-            return lang_arg
+        pending_overlap = None      # tail of a max-cut chunk (overlap_worker_s), prepended to the next chunk
+        prev_chunk_text = ""        # transcript of the previous chunk, for boundary de-duplication
 
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
@@ -2170,10 +2554,6 @@ class DubEngine:
                     tr.reset()
                 except Exception:
                     pass
-            try:
-                self._ramp_reset_ev.set()
-            except Exception:
-                pass
             if note:
                 self.log(f"realtime clone: voices reset{note} — rebuilding live profiles")
             else:
@@ -2225,8 +2605,8 @@ class DubEngine:
                 break
             if item is _GAP:
                 pending = None           # stale chunks were dropped: never splice non-contiguous audio
-                overlap_state.clear()    # no overlap audio/text across a gap
-                recent.clear()           # duplicates from before a gap must not suppress new speech
+                pending_overlap = None
+                prev_chunk_text = ""
                 continue
             seg_is_max_cut = False
             if isinstance(item, tuple) and len(item) == 2:
@@ -2249,21 +2629,24 @@ class DubEngine:
                 continue
             audio = pending
             pending = None
-            base_audio = audio
             overlap_s = 0.0
-            overlap_tail, overlap_prev_text = overlap_state.take()
-            if overlap_tail is not None and len(overlap_tail):
-                audio = np.concatenate([overlap_tail, audio])
-                overlap_s = len(overlap_tail) / 16000.0
+            overlap_prev_text = ""
+            if pending_overlap is not None and len(pending_overlap):
+                overlap_prev_text = prev_chunk_text
+                audio = np.concatenate([pending_overlap, audio])
+                overlap_s = len(pending_overlap) / 16000.0
+                pending_overlap = None
+            # Only a max-length (9 s) cut seeds overlap for the next chunk; pause-ended chunks don't.
+            if seg_is_max_cut and overlap_n > 0:
+                pending_overlap = (audio[-overlap_n:].copy() if len(audio) >= overlap_n else audio.copy())
             dur = len(audio) / 16000.0
             t1 = time.time()
-            with self._target_lock:                 # target/route may be switched live -> read per chunk
+            with self._target_lock:                 # target may be switched live -> read per chunk
                 target_code = self._target_code
                 target_name = self._target_name
                 mt_ready = self._mt_ready
-                use_mt = target_uses_mt(target_code, {"english_via_mt": self._english_via_mt})
-            whisper_task = "transcribe" if use_mt else "translate"
-            if use_mt and not mt_ready.is_set():
+            whisper_task = "translate" if target_code == "en" else "transcribe"
+            if whisper_task == "transcribe" and not mt_ready.is_set():
                 self.log("waiting for the translator server…")
                 if not mt_ready.wait(45.0) or self.stop_ev.is_set():
                     if not self.stop_ev.is_set():
@@ -2299,21 +2682,45 @@ class DubEngine:
                     else:
                         switch_candidate = None
                 use_language = lang_arg
-            offer_info = None
-            if lang == "auto":
-                def offer_info(_info, _dur=dur, _lock=lock_now):
-                    return _update_language_from_info(_info, _dur, _lock)
             try:
-                tr = transcribe_with_policy(
-                    wm, audio, task=whisper_task, language=use_language,
-                    model_name=cfg.get("model"), policy=whisper_policy,
-                    log=self.log, on_first_info=offer_info, base_audio=base_audio)
-                text = tr.text
+                segs, _info = wm.transcribe(audio, task=whisper_task, language=use_language,
+                                            condition_on_previous_text=False)
+                text = " ".join(s.text.strip() for s in segs).strip()
+                if lang == "auto" and _info is not None:
+                    det = getattr(_info, "language", None)
+                    try:
+                        prob = float(getattr(_info, "language_probability", 0.0) or 0.0)
+                    except Exception:
+                        prob = 0.0
+                    if lang_arg is None:
+                        if det and prob >= 0.80 and dur >= 1.5:
+                            lang_arg = det
+                            if lock_now:
+                                self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
+                            else:
+                                self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, unlocked — follows audio)")
+                        elif det:
+                            self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
+                if not text:
+                    # faster-whisper pads every chunk to Whisper's 30 s window and skips the whole window
+                    # when no_speech_prob > 0.6 AND avg_logprob < -1.0 — short/dialect chunks with a quiet
+                    # start or a music bed trip that gate and lose real speech. Retry once, greedily, with
+                    # the gate open; only a non-empty transcript is accepted.
+                    segs2, _info2 = wm.transcribe(audio, task=whisper_task, language=lang_arg,
+                                                  condition_on_previous_text=False,
+                                                  no_speech_threshold=1.0, temperature=0.0)
+                    text = " ".join(s.text.strip() for s in segs2).strip()
+                    if sum(ch.isalnum() for ch in text) >= 2:
+                        self.log(f"whisper no-speech gate hit on a {dur:.1f}s chunk — recovered on retry")
+                    else:
+                        text = ""            # a single stray symbol ("B", "♪", …) is noise, not speech
             except Exception as e:
+                prev_chunk_text = ""
                 self.log(f"whisper error: {e}")
                 continue
             t2 = time.time()
             if not text:
+                prev_chunk_text = ""
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
             if self.cfg.get("collapse_repeats", True):
@@ -2325,23 +2732,22 @@ class DubEngine:
                 if removed:
                     self.log(f"overlap: removed repeated boundary text | {removed[:80]}")
                 if not text:
+                    prev_chunk_text = ""
                     self.log(f"in {dur:.1f}s → overlap-only speech (skipped)")
                     continue
+            prev_chunk_text = text
             # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            if norm and any(is_near_duplicate(norm, p) for p in recent):
+            if norm and any(norm == p or (len(norm) >= 12 and len(p) >= 12 and (norm in p or p in norm))
+                            for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
-            # Only max-cut chunks that survived guards seed overlap; the tail is paired with the
-            # accepted source text so the next chunk can strip repeated boundary words safely.
-            if seg_is_max_cut and overlap_n > 0:
-                overlap_state.commit(audio, text)
             spoken = text
             mt_t = 0.0
-            if use_mt:
-                # source transcript (all targets by default incl. English) -> Hy-MT3 translates it
+            if whisper_task == "transcribe":
+                # non-English target: whisper gave the source transcript -> Hy-MT3 translates it
                 t_mt = time.time()
                 try:
                     spoken = mt_translate(text, target_name)
@@ -2510,10 +2916,10 @@ class DubEngine:
                 continue
             if self.stop_ev.is_set():
                 break                    # stopped while TTS was generating: never enqueue after Stop
-            self.audio_q.put((au, spoken))
+            self.audio_q.put(au)
             recent.append(norm)
             del recent[:-3]
-            mt_part = f" → mt {mt_t:.1f}s" if use_mt else ""
+            mt_part = f" → mt {mt_t:.1f}s" if whisper_task == "transcribe" else ""
             self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
     # ---- background layer: keep the music/noise bed (voices removed) under the dub (App mode) ----
@@ -2824,20 +3230,12 @@ class DubEngine:
             self._win_out = out
             while not self.stop_ev.is_set():
                 try:
-                    item = self.audio_q.get(timeout=0.04)
+                    au = self.audio_q.get(timeout=0.2)
                 except queue.Empty:
-                    if self.recorder is not None:
-                        self.recorder.tick()
                     continue
-                if item is None:
+                if au is None:
                     break
-                if isinstance(item, tuple) and len(item) == 2:
-                    au, text = item
-                else:
-                    au, text = item, ""
                 self.playing.set()
-                if self.recorder is not None:
-                    self.recorder.cue_begin(text)
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
@@ -2846,12 +3244,8 @@ class DubEngine:
                         vol = self.volume
                         if vol < 0.999:
                             blk = blk * vol
-                        if self.recorder is not None:
-                            self.recorder.feed(blk[:, 0], self.out_sr)
                         out.write(blk.tobytes())
                         pos += 2048
-                    if self.recorder is not None:
-                        self.recorder.cue_end()
                     if not self.stop_ev.is_set():
                         # keep the loopback self-capture guard on until PortAudio's buffer has drained
                         try:
@@ -2860,12 +3254,8 @@ class DubEngine:
                             lat = 0.0
                         t_end = time.time() + min(1.5, max(0.08, lat + 0.15))
                         while time.time() < t_end and not self.stop_ev.is_set():
-                            if self.recorder is not None:
-                                self.recorder.tick()
                             time.sleep(0.02)
                 finally:
-                    if self.recorder is not None:
-                        self.recorder.cue_end()
                     self.playing.clear()
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -2903,20 +3293,12 @@ class DubEngine:
             self._linux_player_proc = proc
             while not self.stop_ev.is_set():
                 try:
-                    item = self.audio_q.get(timeout=0.04)
+                    au = self.audio_q.get(timeout=0.2)
                 except queue.Empty:
-                    if self.recorder is not None:
-                        self.recorder.tick()
                     continue
-                if item is None:
+                if au is None:
                     break
-                if isinstance(item, tuple) and len(item) == 2:
-                    au, text = item
-                else:
-                    au, text = item, ""
                 self.playing.set()
-                if self.recorder is not None:
-                    self.recorder.cue_begin(text)
                 try:
                     step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
                     t_next = time.time()
@@ -2925,31 +3307,20 @@ class DubEngine:
                             break
                         blk = au[k:k + step]
                         vol = self.volume
-                        if vol < 0.999:
-                            blk = blk * vol
-                        if self.recorder is not None:
-                            self.recorder.feed(blk, self.out_sr)
-                        pcm = (np.clip(blk, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                        pcm = (np.clip(blk * vol, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
                         proc.stdin.write(pcm)                # blocks only while pacat's pipe is full
                         proc.stdin.flush()
                         t_next += len(blk) / float(self.out_sr)
                         delay = t_next - time.time()
-                        while delay > 0 and not self.stop_ev.is_set():
-                            if self.recorder is not None:
-                                self.recorder.tick()
-                            time.sleep(min(delay, 0.05))
-                            delay = t_next - time.time()
-                        if delay < -0.5:
+                        if delay > 0:
+                            time.sleep(min(delay, 0.25))
+                        elif delay < -0.5:
                             t_next = time.time()             # stalled (server hiccup): resync, don't burst
-                    if self.recorder is not None:
-                        self.recorder.cue_end()
                 except Exception as e:
                     if not self.stop_ev.is_set():
                         self.log(f"playback error: {e}")
                     break
                 finally:
-                    if self.recorder is not None:
-                        self.recorder.cue_end()
                     self.playing.clear()
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -3015,8 +3386,7 @@ class DubEngine:
                 if cfg.get("ramp_up", True) else ())
         return _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                            float(cfg.get("minseg", 0.8)), self.on_rms,
-                           emit=self._enqueue_chunk, log=self.log, ramp=ramp,
-                           ramp_reset_ev=self._ramp_reset_ev)
+                           emit=self._enqueue_chunk, log=self.log, ramp=ramp)
 
     def _enqueue_chunk(self, seg, max_cut=False):
         # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
@@ -3388,7 +3758,117 @@ UI_FAMILY = "Segoe UI" if IS_WIN else "DejaVu Sans"
 MONO_FAMILY = "Consolas" if IS_WIN else "DejaVu Sans Mono"
 INFO_WRAP = 320          # px wordwrap width for the click-only info cards
 
-# Click-only (i) info-card text lives in scripts/ui_i18n.py (INFO_TIPS); English strings are i18n keys.
+# (title, body) for the little click-only (i) info cards; English strings are i18n keys (_t).
+INFO_TIPS = {
+    "wmodel": ("Whisper model",
+               "Speech recognition model. large-v3 = best quality (~3 GB VRAM), medium = balanced, "
+               "small = fastest / CPU-friendly. Applied on next dub."),
+    "srclang": ("Source language:",
+                "Language spoken in the audio. Auto lets Whisper detect any of its 100 languages "
+                "(the dropdown lists 35 common shortcuts); pick one explicitly to skip detection. "
+                "Applied on next dub."),
+    "lock": ("Lock",
+             "On: Auto detects the source language once and keeps it for the whole session (fast, stable). "
+             "Off: follows the audio and re-detects on every chunk — handles streams that switch languages, "
+             "costs ~0.1 s extra per chunk on GPU (much more on CPU). Applies only when Source language is Auto."),
+    "maxseg": ("Max chunk (s):",
+               "Longest audio sent to Whisper at once. Larger = more context but more latency; "
+               "smaller = faster replies, choppier phrases. Default 9 s."),
+    "rampup": ("Ramp up",
+               "Fresh dubs begin with shorter max-cut chunks for faster first sound, adapted to "
+               "Max chunk and Silence gap: about 30% of Max chunk, then ×1.5 steps (at most 3), "
+               "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. Pause-ended chunks "
+               "are unaffected. Applies on the next dub."),
+    "overlap": ("Overlap (s):",
+                "Audio carried from a max-cut chunk into the next chunk so words split at the "
+                "boundary can complete (0.1–0.85 s, default 0.3). Uncheck to disable overlap. "
+                "Larger overlap helps clipped words but adds more repeated boundary audio/text; "
+                "pause-ended chunks are not overlapped. Applies on the next dub."),
+    "vad": ("VAD floor:",
+            "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and "
+            "background noise. The threshold also rises automatically with louder audio."),
+    "silence": ("Silence gap (s):",
+                "Quiet time that ends a chunk and sends it to transcription. Smaller = lower latency, "
+                "more fragments; larger = fuller phrases."),
+    "target": ("Target language:",
+               "Language you hear in the dub. Auto = your PC's language (English if not voiced). "
+               "English uses Whisper translate directly; other targets use whisper transcribe → Hy-MT3 → "
+               "Qwen3-TTS. Switches live."),
+    "warmup": ("Warm up Whisper",
+               "On: while the TTS and translator servers start, load Whisper and run a short dummy "
+               "transcription so model load and cold first-inference cost are hidden behind server "
+               "startup. Off: load Whisper only after the servers are ready. Applies on the next Start."),
+    "collapse": ("Collapse repeated text (Whisper loop guard)",
+                 "Collapses Whisper repetition loops (e.g. 'X. X. X.' → 'X.') before translation and TTS. "
+                 "Keep on to avoid repeated dubbing on music or noise."),
+    "capture": ("Capture mode:",
+                "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) "
+                "captures only the chosen app and silences the original — you hear only the dub. Microphone captures "
+                "an input device and dubs your speech live."),
+    "micdev": ("Microphone:",
+               "Audio input device OpenDub listens to in Microphone mode (a microphone, headset, or virtual input). "
+               "Refresh rescans input devices. Use headphones or a virtual output for the dub to avoid acoustic feedback."),
+    "micguard": ("Mute mic while dub plays",
+                 "When on, microphone capture pauses while the dub plays so speakers cannot feed the dub back into the mic. "
+                 "Turn off when using headphones or a virtual output if you want to keep speaking during playback."),
+    "loopdev": ("Loopback device:",
+                "Audio input device OpenDub listens to (a system loopback or monitor source). "
+                "Refresh rescans devices."),
+    "appcap": ("App to capture:",
+               "The running app whose audio is captured (and muted in App mode), e.g. your browser or player."),
+    "dubout": ("Play dub to:",
+               "Output device for the dubbed speech. Pick a separate device or headphones if you don't "
+               "want the original to leak."),
+    "bg": ("Keep background music/noise (voices removed — App mode)",
+           "App mode only: removes voices with HT-Demucs and plays the music/noise bed under the dub. "
+           "First bed appears after ~9–15 s. Runs on the CPU by default; GPU mode is optional and needs "
+           "~8 GB of free graphics-card memory (set in opendub-config.json)."),
+    "voice": ("Voice:",
+              "Presets and cloned reference clips work with every target language — the spoken language "
+              "follows Target language. Realtime clone clones the live speaker: (unlimited live speakers) "
+              "builds a fresh clone from every chunk; (up to 8 live speakers) locks one ~8 s profile per "
+              "tracked speaker and turns diarization on; uncheck diarization for (1 live speaker), one "
+              "shared ~8 s profile."),
+    "gender": ("Match voice to speaker gender",
+               "Per chunk, picks a male/female voice from the selected voice bank that matches the detected "
+               "speaker; keeps your chosen voice if its gender fits. Ignored with Realtime clone."),
+    "diar": ("Different voice per speaker (diarization)",
+             "Tracks speakers across the session with polyvoice and assigns each a different bank voice, "
+             "gender-matched on first detection. With Realtime clone (up to 8 live speakers), each tracked "
+             "speaker gets a locked live voice; uncertain chunks reuse the last voice. Disabled in unlimited mode."),
+    "clearvoices": ("Clear voices",
+                    "Realtime clone only: discards the current live voice profiles (and diarization "
+                    "speaker IDs) so the next chunks rebuild voices from fresh speech. Use when a wrong "
+                    "voice gets locked."),
+    "autoreset": ("Auto-reset voices every",
+                  "Realtime clone (1 live speaker / up to 8 live speakers) only: automatically resets live voice "
+                  "profiles and diarization speaker IDs every set number of seconds while dubbing, so the next "
+                  "chunks rebuild voices from fresh speech instead of keeping a locked voice. Same effect as Clear voices."),
+    "autoresetgraceful": ("Graceful reset",
+                          "With diarization: when the auto-reset interval expires, waits for the tracked speaker "
+                          "to change before resetting voices, so the current speaker is not cut mid-turn. Without "
+                          "diarization (no speaker-change detection), falls back to the timed reset."),
+    "customref": ("Custom reference clip",
+                  "Reference audio (3–30 s) plus an optional transcript for zero-shot voice cloning. "
+                  "Used when 'Custom reference clip…' is selected; a matching transcript improves results."),
+    "vol": ("Vol", "Dub playback volume (0–100%). Applies live while dubbing."),
+    "bgvol": ("Bg", "Background music/noise bed volume (0–100%) when Keep background is on. Applies live."),
+    "uilang": ("UI:", "Interface language. Rebuilds the window live; does not change the dubbing language."),
+    "autostart": ("auto-start server",
+                  "Starts the local Qwen3-TTS server automatically at launch and keeps it available for dubbing."),
+    "dark": ("Dark mode", "Switches between the dark and light interface theme."),
+    "logfile": ("Log to file",
+                "Writes the session log (everything shown in the log box plus startup/build info) to "
+                "logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log inside the app folder. Keeps the latest "
+                "30 session logs. Off by default; enabling it also saves the current session so far. "
+                "No audio or API keys are written."),
+    "updates": ("Updates",
+                "Checks for updates. Source git checkouts follow their current branch (git fetch/pull --ff-only when "
+                "clean, then sync changed app files). Portable installs check the published release manifest, verify "
+                "SHA-256, and stage app/runtime updates; models, config and outputs stay untouched. Auto-update does "
+                "this at startup and every 4 hours; restart OpenDub to apply new code. Config: update_repo, "
+                "update_manifest_url."),
+}
 
 
 if tk is None:
@@ -3428,7 +3908,6 @@ class OpenDubApp(_TkStub):
         self._setup_thread = None
         self._setup_cancel = None
         self.ui_q = queue.Queue()
-        self._output_recorder = OutputRecorder(RECORDINGS_DIR, preroll_seconds=15.0, log=self._ui_log)
         self._session_log = []
         self._log_fh = None
         self._log_path = ""
@@ -3759,39 +4238,6 @@ class OpenDubApp(_TkStub):
             y = max(top, min(y, top + ah - h))
         self.geometry(f"{w}x{h}+{x}+{y}")
 
-    def _apply_ui_min_size(self, fit: bool = False):
-        """Keep the minimum window size at least the full layout requirement so the log/controls/footer
-        can never be collapsed out of view; optionally grow a too-small saved/current geometry."""
-        try:
-            self.update_idletasks()
-            left, top, aw, ah = self._work_area()
-            margin = 8
-            avail_w, avail_h = max(300, aw - margin), max(280, ah - margin)
-            req_w = max(780, int(self.winfo_reqwidth()))
-            req_h = max(620, int(self.winfo_reqheight()))
-            min_w, min_h = min(req_w, avail_w), min(req_h, avail_h)
-            self.minsize(min_w, min_h)
-            if not fit or getattr(self, "_maximized", False):
-                return
-            geom = self.wm_geometry() if self.winfo_exists() else ""
-            m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(geom).strip())
-            if not m:
-                m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$",
-                             str(self.cfg.get("win_geom") or "").strip())
-            if m:
-                w, h, x, y = (int(v) for v in m.groups())
-            else:
-                w, h = self.winfo_width(), self.winfo_height()
-                x, y = self.winfo_x(), self.winfo_y()
-            new_w, new_h = max(w, min_w), max(h, min_h)
-            new_w, new_h = min(new_w, avail_w), min(new_h, avail_h)
-            x = max(left, min(x, left + aw - new_w))
-            y = max(top, min(y, top + ah - new_h))
-            if (new_w, new_h) != (w, h):
-                self.geometry(f"{new_w}x{new_h}+{x}+{y}")
-        except Exception:
-            pass
-
     def _win_geom_now(self):
         """Current normal (non-maximized) geometry as 'WxH+X+Y' for the config."""
         try:
@@ -3947,23 +4393,49 @@ class OpenDubApp(_TkStub):
         if getattr(self, "_maximized", False) or not hasattr(self, "_rs"):
             return
         x0, y0, w0, h0 = self._rs
-        try:
-            min_w, min_h = self.minsize()
-        except Exception:
-            min_w, min_h = 780, 620
-        w = max(int(min_w or 780), w0 + e.x_root - x0)
-        h = max(int(min_h or 620), h0 + e.y_root - y0)
+        w = max(780, w0 + e.x_root - x0)
+        h = max(620, h0 + e.y_root - y0)
         self.geometry(f"{w}x{h}")
 
     # ---------- config ----------
     def _load_cfg(self):
-        raw = {}
+        cfg = dict(DEFAULTS)
         try:
             if CONFIG_FILE.exists():
-                raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+                cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except Exception:
-            raw = {}
-        return normalize_config(raw, DEFAULTS, UI_LANG_LABEL_BY_CODE)
+            pass
+        if abs(_as_float(cfg.get("threshold"), 0.003) - 0.012) < 1e-9:
+            cfg["threshold"] = 0.003   # migrate old fixed-threshold default to the new VAD floor
+        if abs(_as_float(cfg.get("maxseg"), 9.0) - 5.0) < 1e-9 or abs(_as_float(cfg.get("maxseg"), 9.0) - 8.0) < 1e-9:
+            cfg["maxseg"] = 9.0        # migrate old max-chunk defaults (5 s / 8 s) to the new 9 s default
+        if abs(_as_float(cfg.get("silence"), DEFAULTS["silence"]) - 0.5) < 1e-9 or abs(_as_float(cfg.get("silence"), DEFAULTS["silence"]) - 0.6) < 1e-9:
+            cfg["silence"] = 2.0       # migrate old silence-gap defaults (0.5 s / 0.6 s) to the new 2 s default
+        for k in ("threshold", "silence", "maxseg", "minseg"):
+            cfg[k] = _as_float(cfg.get(k), DEFAULTS[k])        # bad values in the JSON never crash startup
+        cfg["auto_update"] = bool(cfg.get("auto_update", False))
+        cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
+        cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
+        cfg["use_overlap"] = bool(cfg.get("use_overlap", True))
+        cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
+        cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
+        cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
+        cfg["update_target"] = str(cfg.get("update_target") or "").strip()
+        cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
+        cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
+        cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
+        ul = str(cfg.get("ui_lang") or "auto").strip().lower()
+        cfg["ui_lang"] = ul if (ul == "auto" or ul in UI_LANG_LABEL_BY_CODE) else "auto"
+        cfg["lang_lock"] = bool(cfg.get("lang_lock", True))
+        cfg["capture_mode"] = str(cfg.get("capture_mode") or "app").strip().lower()
+        if cfg["capture_mode"] not in ("app", "loopback", "mic"):
+            cfg["capture_mode"] = "app"
+        cfg["mic_device"] = str(cfg.get("mic_device") or "").strip()
+        cfg["mic_bleed_guard"] = bool(cfg.get("mic_bleed_guard", False))
+        cfg["auto_reset_voices"] = bool(cfg.get("auto_reset_voices", False))
+        cfg["auto_reset_seconds"] = int(round(live_auto_reset_seconds(cfg)))
+        cfg["auto_reset_graceful"] = bool(cfg.get("auto_reset_graceful", True))
+        return cfg
 
     def _collect_cfg(self):
         def fnum(var, default):
@@ -4005,7 +4477,6 @@ class OpenDubApp(_TkStub):
             "lang": LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO"),
             "lang_lock": bool(self.v_lang_lock.get()),
             "target_lang": target_ui_code(self.v_target.get()),
-            "english_via_mt": bool(self.v_english_mt.get()),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
@@ -4018,7 +4489,6 @@ class OpenDubApp(_TkStub):
             "auto_server": bool(self.v_auto.get()),
             "auto_update": bool(self.v_auto_update.get()),
             "log_to_file": bool(self.v_log_to_file.get()),
-            "record_output": bool(self.v_record_output.get()),
             "update_repo": self.cfg.get("update_repo", ""),
             "update_target": self.cfg.get("update_target", ""),
             "update_manifest_url": self.cfg.get("update_manifest_url", ""),
@@ -4043,8 +4513,8 @@ class OpenDubApp(_TkStub):
                 data["last_out_id"] = data.get("last_out_id") or new.get("last_out_id") or ""
                 _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
                 self.cfg = dict(data)
-        except Exception as e:
-            self._log_swallowed("save config", e)
+        except Exception:
+            pass
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -4330,13 +4800,8 @@ class OpenDubApp(_TkStub):
                                       state="readonly", width=18 if current_ui_lang() != "en" else 15)
         self.cb_target.pack(side="left", padx=4)
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        self.v_english_mt = tk.BooleanVar(value=bool(self.cfg.get("english_via_mt", True)))
-        self.chk_english_mt = ttk.Checkbutton(r2, text=_t("Hy-MT3 for English"),
-                                              variable=self.v_english_mt, command=self._on_english_mt_toggle)
-        self.chk_english_mt.pack(side="left", padx=(6, 0))
-        self._info_btn(r2, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
-        ttk.Label(r2, text=_t(TARGET_HINT_EN),
-                  style="Hint.TLabel", wraplength=265, justify="left").pack(side="left", padx=(6, 0))
+        ttk.Label(r2, text=_t("Auto = PC language · English: whisper translate · others: transcribe → Hy-MT3 → Qwen3-TTS"),
+                  style="Hint.TLabel", wraplength=400, justify="left").pack(side="left", padx=(8, 0))
         colf = ttk.Frame(e)
         colf.pack(anchor="w", pady=(2, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
@@ -4358,21 +4823,13 @@ class OpenDubApp(_TkStub):
         self._update_fit()
         self._update_lang_lock_state()
 
-        # controls: status line above the Start/Stop + Record output row
+        # controls
         bar = ttk.Frame(frm)
         bar.pack(fill="x", pady=(4, 2))
-        leftbar = ttk.Frame(bar)
-        leftbar.pack(side="left", anchor="n")
-        self.lbl_state = ttk.Label(leftbar, text=_t("idle"))
-        self.lbl_state.grid(row=0, column=0, sticky="w")
-        ctrl = ttk.Frame(leftbar)
-        ctrl.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        self.btn_toggle = ttk.Button(ctrl, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
+        self.btn_toggle = ttk.Button(bar, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
         self.btn_toggle.pack(side="left")
-        self.v_record_output = tk.BooleanVar(value=bool(self.cfg.get("record_output", False)))
-        self.chk_record_output = ttk.Checkbutton(ctrl, text=_t("Record output"), variable=self.v_record_output,
-                                                 command=self._on_record_output_toggle)
-        self.chk_record_output.pack(side="left", padx=(10, 0))
+        self.lbl_state = ttk.Label(bar, text=_t("idle"))
+        self.lbl_state.pack(side="left", padx=12)
         # voice level meter with the volume slider directly beneath it: meter and slider share the same
         # grid column (identical left/right edges, 230 px); "Vol 100%" sits to the left, outside the meter
         right = ttk.Frame(bar)
@@ -4435,7 +4892,6 @@ class OpenDubApp(_TkStub):
         self.txt.configure(yscrollcommand=sb.set)
         self.txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self._apply_ui_min_size(fit=True)
 
     def _update_capture_mode_ui(self, *_):
         """Show only the input-device row and mode options relevant to the selected capture mode."""
@@ -4541,38 +4997,11 @@ class OpenDubApp(_TkStub):
     def _ui_log(self, s):
         self.ui_q.put(("log", s))
 
-    def _log_swallowed(self, where, exc):
-        seen = getattr(self, "_swallowed_seen", None)
-        if seen is None:
-            seen = set()
-            self._swallowed_seen = seen
-        log_swallowed_once(seen, self._ui_log, where, exc)
-
-    def _log_at_bottom(self):
-        """True when the log view is already at (or effectively at) the bottom."""
-        try:
-            return float(self.txt.yview()[1]) >= 0.999
-        except Exception:
-            return True
-
     def _append_log(self, line):
         stamped = time.strftime("%H:%M:%S ") + str(line)
-        at_bottom = self._log_at_bottom()
-        top_index = None
-        if not at_bottom:
-            try:
-                top_index = self.txt.index("@0,0")
-            except Exception:
-                top_index = None
         self.txt.configure(state="normal")
         self.txt.insert("end", stamped + "\n")
-        if at_bottom:
-            self.txt.see("end")
-        elif top_index is not None:
-            try:
-                self.txt.yview(top_index)      # keep user's scrolled-up position while new lines arrive
-            except Exception:
-                pass
+        self.txt.see("end")
         self.txt.configure(state="disabled")
         try:
             with self._log_lock:
@@ -4648,8 +5077,8 @@ class OpenDubApp(_TkStub):
                     old.unlink()
                 except Exception:
                     pass
-        except Exception as e:
-            self._log_swallowed("prune log files", e)
+        except Exception:
+            pass
 
     def _on_log_to_file_toggle(self, *_):
         """Log to file checkbox: start/stop session logging immediately and save the preference."""
@@ -4673,43 +5102,6 @@ class OpenDubApp(_TkStub):
                     self._log_fh = None
                     self._log_path = ""
             self._ui_log("log to file: off")
-        self._save_cfg()
-
-    def _recording_meta(self, cfg=None):
-        c = cfg or self.cfg
-        return {
-            "app": "OpenDub",
-            "version": app_version(),
-            "model": c.get("model", ""),
-            "source_lang": c.get("lang", ""),
-            "target_lang": c.get("target_lang", ""),
-            "voice_label": c.get("voice_label", ""),
-            "capture_mode": c.get("capture_mode", ""),
-            "capture": c.get("capture", ""),
-            "app_pid": int(c.get("app_pid") or 0),
-            "output": c.get("output", ""),
-            "volume": int(c.get("volume", 100) or 0),
-            "keep_background": bool(c.get("keep_background", False)),
-        }
-
-    def _on_record_output_toggle(self, *_):
-        """Record output checkbox: start now (with 15 s pre-roll) or arm for the next dubbing start."""
-        on = bool(self.v_record_output.get())
-        self.cfg["record_output"] = on
-        if on:
-            if self.engine is not None and not self.engine_busy:
-                try:
-                    res = self._output_recorder.start(meta=self._recording_meta(self.cfg), include_preroll=True)
-                    if res.get("pending"):
-                        self._ui_log("record output: on — starts when the first dub audio plays")
-                except Exception as e:
-                    self._ui_log(f"record output failed to start: {_short_err(e)}")
-                    self.v_record_output.set(False)
-                    self.cfg["record_output"] = False
-            else:
-                self._ui_log("record output: on — starts with dubbing")
-        else:
-            self._output_recorder.stop("record output off")
         self._save_cfg()
 
     def _pump(self):
@@ -4832,29 +5224,19 @@ class OpenDubApp(_TkStub):
             pending = bool(getattr(self, "_restart_after_mt", False)) and self.engine is not None
             self._restart_after_mt = False
             if val:
-                target_diff = self._current_target_code() != self._engine_target_code()
-                route_diff = self._current_uses_mt() != self._engine_uses_mt()
-                if pending and target_diff:
+                if pending and self._current_target_code() != self._engine_target_code():
                     tlbl = next((l for c, l, _ in TARGET_LANGS if c == self._current_target_code()),
                                 self.v_target.get())
                     self._apply_target_live(self._current_target_code(), tlbl,
                                             why=f"translator ready — target language → {tlbl}")
-                elif pending and route_diff:
-                    self._apply_english_mt_live(bool(self.v_english_mt.get()),
-                                                why="translator ready — English via Hy-MT3")
                 elif pending:
-                    self._ui_log("translator ready — target route unchanged; dubbing continues")
+                    self._ui_log("translator ready — target language unchanged; dubbing continues")
                 else:
                     self._dialog("OpenDub — translator ready",
                                  "Hy-MT3-1.8B downloaded.\n\nPress Start dubbing again to use the selected target language.")
             else:
                 if pending:
-                    if self._current_target_code() != self._engine_target_code():
-                        self._revert_target_to_engine()
-                    elif self._current_uses_mt() != self._engine_uses_mt():
-                        self.v_english_mt.set(self._engine_uses_mt())
-                        self._save_cfg()
-                        self._ui_log("translator download failed — English route kept unchanged")
+                    self._revert_target_to_engine()
                 self._dialog("OpenDub — download failed",
                              "The translator model did not finish downloading.\n\n"
                              "Partial files are kept — press Start dubbing to retry.")
@@ -4865,13 +5247,11 @@ class OpenDubApp(_TkStub):
         elif kind == "btn_idle":
             self.btn_toggle.config(text=_t("▶  Start dubbing"))
         elif kind == "check_target":
-            # target language/route or capture changed while the engine was starting -> apply it now
+            # target language / capture changed while the engine was starting -> apply it now
             try:
                 if self.engine is not None and not self.engine_busy:
                     if self._current_target_code() != self._engine_target_code():
                         self._on_target_change()
-                    elif self._current_uses_mt() != self._engine_uses_mt():
-                        self._on_english_mt_toggle()
                     self._sync_engine_capture()
             except Exception:
                 pass
@@ -5214,10 +5594,6 @@ class OpenDubApp(_TkStub):
                 "Models and custom reference files are not deleted.",
                 yesno=True, ok_text="Yes", cancel_text="No"):
             return
-        try:
-            self._output_recorder.stop("reset defaults")
-        except Exception:
-            pass
         keep_keys = ("update_repo", "update_target", "update_manifest_url", "win_geom")
         keep = {k: self.cfg.get(k, DEFAULTS.get(k)) for k in keep_keys}
         new_cfg = dict(DEFAULTS)
@@ -5582,8 +5958,8 @@ class OpenDubApp(_TkStub):
                 data["ui_lang"] = self._ui_lang
                 _atomic_write_text(CONFIG_FILE, json.dumps(data, indent=2))
                 self.cfg = dict(data)
-        except Exception as e:
-            self._log_swallowed("persist UI language", e)
+        except Exception:
+            pass
         try:
             self._info_hide()
             self._app_label_snap = self.v_app.get()
@@ -5627,18 +6003,18 @@ class OpenDubApp(_TkStub):
         try:
             if self.v_auto.get() and not tts_healthy():
                 threading.Thread(target=self._autostart_worker, daemon=True).start()
-        except Exception as e:
-            self._log_swallowed("auto-start server", e)
+        except Exception:
+            pass
 
     def _autostart_worker(self):
         # fresh install: runtime/models not downloaded yet -> do nothing (Setup / first-run dialog handles it)
         if self._tts_components_ready():
             self._ensure_server()
             try:
-                if target_uses_mt(resolve_target_code(self.cfg.get("target_lang")), self.cfg) and mt_model_ok():
+                if resolve_target_code(self.cfg.get("target_lang")) != "en" and mt_model_ok():
                     self._ensure_mt_server()
-            except Exception as e:
-                self._log_swallowed("auto-start translator", e)
+            except Exception:
+                pass
 
     def _auto_toggled(self):
         try:
@@ -5698,9 +6074,10 @@ class OpenDubApp(_TkStub):
                                 time.sleep(8.0)
                         finally:
                             self._server_restarting = False
-                # translator server (all targets default; English direct fallback does not need it)
+                # translator server (non-English target): only needed while dubbing
                 try:
-                    need_mt = bool(self.engine is not None and self._engine_uses_mt() and mt_model_ok())
+                    need_mt = (self.engine is not None and resolve_target_code(self.cfg.get("target_lang")) != "en"
+                               and mt_model_ok())
                 except Exception:
                     need_mt = False
                 if (need_mt and not mt_healthy() and not getattr(self, "_mt_restarting", False)
@@ -5713,12 +6090,13 @@ class OpenDubApp(_TkStub):
                             time.sleep(8.0)
                     finally:
                         self._mt_restarting = False
-                # translator VRAM: release Hy-MT3 when English direct is active / no live route needs it
+                # translator VRAM: release Hy-MT3 once the live engine no longer needs it (safety net)
                 if (not self.engine_busy and not getattr(self, "_mt_restarting", False)
-                        and resolve_target_code(self.cfg.get("target_lang")) == "en"
-                        and not (self.engine is not None and self._engine_uses_mt())
-                        and mt_healthy(0.5)):
-                    self._release_mt_server("target language is English")
+                        and resolve_target_code(self.cfg.get("target_lang")) == "en"):
+                    eng_code = (resolve_target_code(self.engine.cfg.get("target_lang"))
+                                if self.engine is not None else "en")
+                    if eng_code == "en" and mt_healthy(0.5):
+                        self._release_mt_server("target language is English")
             except Exception:
                 self._server_restarting = False
                 self._mt_restarting = False
@@ -5982,23 +6360,6 @@ class OpenDubApp(_TkStub):
         """Effective output-language code picked in the UI ('auto' already resolved)."""
         return resolve_target_code(target_ui_code(self.v_target.get()))
 
-    def _current_uses_mt(self):
-        """Whether the current UI selection requires Hy-MT3 (English default yes; direct fallback no)."""
-        return target_uses_mt(self._current_target_code(), {"english_via_mt": bool(self.v_english_mt.get())})
-
-    def _engine_uses_mt(self):
-        """Whether the running engine's current route requires Hy-MT3."""
-        try:
-            eng = self.engine
-            if eng is not None and hasattr(eng, "current_uses_mt"):
-                return bool(eng.current_uses_mt())
-            if eng is not None:
-                return target_uses_mt(resolve_target_code(eng.cfg.get("target_lang")),
-                                      {"english_via_mt": eng.cfg.get("english_via_mt", True)})
-        except Exception:
-            pass
-        return target_uses_mt(self._engine_target_code(), {"english_via_mt": self.cfg.get("english_via_mt", True)})
-
     def _engine_target_code(self):
         """Effective target language code the live engine is actually running with."""
         try:
@@ -6093,34 +6454,26 @@ class OpenDubApp(_TkStub):
         self.engine.retarget(want["mode"], want["pid"], want["capture"], want["mic"])
 
     def _on_target_change(self, *_):
-        """Target language picked: save it, switch a live engine in place (no restart), manage Hy-MT3."""
+        """Target language picked: save it, switch a live engine in place (no restart), free translator VRAM for English."""
         self._save_cfg()
         tl = self._current_target_code()
         tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
-        need_mt = self._current_uses_mt()
         if self.engine is None or self.engine_busy:
             if tl == "en" and mt_healthy(0.5):
                 threading.Thread(target=self._release_mt_server, args=("target language is English",),
                                  daemon=True).start()
             return
-        if tl == self._engine_target_code() and need_mt == self._engine_uses_mt():
+        if tl == self._engine_target_code():
             return
         if getattr(self, "_restart_after_mt", False):
             return                                  # translator download already pending; uses latest selection
-        if need_mt and not mt_model_ok():
-            if tl == "en":
-                msg = ("English now uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                       "runs in the same llama.cpp runtime) by default, matching the other targets and "
-                       "preserving the source transcript before translation.\n\n"
-                       "Download it into models\\ now? Dubbing restarts in the new route automatically when "
-                       "the download finishes.\n\nTo use faster direct Whisper translate instead, uncheck "
-                       "'Hy-MT3 for English'.")
-            else:
-                msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                       "runs in the same llama.cpp runtime).\n\n"
-                       "Download it into models\\ now? Dubbing restarts in the new language automatically when "
-                       "the download finishes.")
-            if self._dialog("OpenDub — translator model needed", msg, yesno=True):
+        if tl != "en" and not mt_model_ok():
+            if self._dialog(
+                    "OpenDub — translator model needed",
+                    f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                    "runs in the same llama.cpp runtime).\n\n"
+                    "Download it into models\\ now? Dubbing restarts in the new language automatically when "
+                    "the download finishes.", yesno=True):
                 self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
                 self._restart_after_mt = True
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
@@ -6129,84 +6482,29 @@ class OpenDubApp(_TkStub):
             return
         self._apply_target_live(tl, tlbl)
 
-    def _on_english_mt_toggle(self, *_):
-        """English route checkbox: transcribe→Hy-MT3 (default) vs direct Whisper translate fallback."""
-        self._save_cfg()
-        if self._current_target_code() != "en":
-            return                                  # other targets always use Hy-MT3
-        want = bool(self.v_english_mt.get())
-        if self.engine is None or self.engine_busy:
-            if not want and mt_healthy(0.5):
-                threading.Thread(target=self._release_mt_server, args=("English direct translate selected",),
-                                 daemon=True).start()
-            return
-        if self._engine_uses_mt() == want:
-            return
-        if getattr(self, "_restart_after_mt", False):
-            return
-        if want and not mt_model_ok():
-            if self._dialog(
-                    "OpenDub — translator model needed",
-                    "Using Hy-MT3 for English requires the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                    "runs in the same llama.cpp runtime).\n\n"
-                    "Download it into models\\ now? English switches automatically when the download finishes.",
-                    yesno=True):
-                self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
-                self._restart_after_mt = True
-                threading.Thread(target=self._download_mt_worker, daemon=True).start()
-            else:
-                self.v_english_mt.set(False)
-                self._save_cfg()
-            return
-        self._apply_english_mt_live(want)
-
-    def _apply_english_mt_live(self, want, why=None):
-        """Switch the running engine between English transcribe→Hy-MT3 and direct translate."""
-        eng = self.engine
-        if eng is None or self.engine_busy:
-            return
-        if not eng.set_english_via_mt(bool(want)):
-            return
-        self._ui_log((why or ("English → Hy-MT3 (transcribe first)" if want
-                              else "English → direct Whisper translate (fallback)")) + " — live")
-        self._save_cfg()
-        if want:
-            self._cancel_mt_release()
-            self._mt_starting = True
-            threading.Thread(target=self._ensure_mt_for_engine, args=(eng,), daemon=True,
-                             name="opendub-mt-start").start()
-        else:
-            self._schedule_mt_release("English direct translate selected", 1.5)
-
     def _apply_target_live(self, code, label=None, why=None):
-        """Switch the live engine's target language/route in place (no whisper reload, no capture restart).
-        Routes needing Hy-MT3 start it first (the worker waits); direct English schedules release."""
+        """Switch the live engine's target language in place (no whisper reload, no capture restart).
+        Non-English targets start Hy-MT3 first (the worker waits for it); English schedules the release."""
         eng = self.engine
         if eng is None or self.engine_busy:
             return
         code = resolve_target_code(code)
         label = label or TARGET_NAME_BY_CODE.get(code, "English")
-        want_mt = target_uses_mt(code, {"english_via_mt": bool(self.v_english_mt.get())})
-        changed = False
-        if code != self._engine_target_code():
-            eng.set_target_lang(code)
-            changed = True
-        if eng.set_english_via_mt(bool(self.v_english_mt.get())):
-            changed = True
-        if not changed:
+        if code == self._engine_target_code():
             return
         self._ui_log(f"{why or ('target language → ' + label)} — switching live (no restart)")
+        eng.set_target_lang(code)
         self._save_cfg()
-        if want_mt:
+        if code != "en":
             self._cancel_mt_release()
             self._mt_starting = True
             threading.Thread(target=self._ensure_mt_for_engine, args=(eng,), daemon=True,
                              name="opendub-mt-start").start()
         else:
-            self._schedule_mt_release("English direct translate selected", 1.5)
+            self._schedule_mt_release("target language is English", 1.5)
 
     def _ensure_mt_for_engine(self, eng):
-        """Bring Hy-MT3 up for a live route that needs it, then release the worker to translate."""
+        """Bring Hy-MT3 up for a live non-English target, then release the worker to translate."""
         try:
             self._ensure_mt_server()
         except Exception as e:
@@ -6248,7 +6546,7 @@ class OpenDubApp(_TkStub):
                     return False
                 if resolve_target_code(self.cfg.get("target_lang")) != "en":
                     return False
-                if self.engine is not None and (self._engine_target_code() != "en" or self._engine_uses_mt()):
+                if self.engine is not None and self._engine_target_code() != "en":
                     return False
                 if not mt_healthy(0.5):
                     return False
@@ -6271,10 +6569,6 @@ class OpenDubApp(_TkStub):
             self.engine = None
             self.btn_toggle.config(text=_t("▶  Start dubbing"))
             self.lbl_state.config(text=_t("idle"))
-            try:
-                self._output_recorder.stop("dubbing stopped")
-            except Exception:
-                pass
             self._save_cfg()
             t = threading.Thread(target=eng.stop, daemon=True)
             t.start()
@@ -6316,19 +6610,13 @@ class OpenDubApp(_TkStub):
             self._dialog("OpenDub", "Models/runtime missing — click 'Setup / Models…' to download them.")
             return
         tl = resolve_target_code(cfg.get("target_lang"))
-        if target_uses_mt(tl, cfg) and not mt_model_ok():
+        if tl != "en" and not mt_model_ok():
             tlbl = next((l for c, l, _ in TARGET_LANGS if c == tl), tl)
-            if tl == "en":
-                msg = ("English now uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                       "runs in the same llama.cpp runtime) by default, preserving the source transcript "
-                       "before translation.\n\n"
-                       "Download it into models\\ now? When it finishes, press Start dubbing again.\n\n"
-                       "To use faster direct Whisper translate instead, uncheck 'Hy-MT3 for English'.")
-            else:
-                msg = (f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
-                       "runs in the same llama.cpp runtime).\n\n"
-                       "Download it into models\\ now? When it finishes, press Start dubbing again.")
-            if self._dialog("OpenDub — translator model needed", msg, yesno=True):
+            if self._dialog(
+                    "OpenDub — translator model needed",
+                    f"Target language '{tlbl}' uses the Hy-MT3-1.8B translator (Apache-2.0, ~1.82 GB, "
+                    "runs in the same llama.cpp runtime).\n\n"
+                    "Download it into models\\ now? When it finishes, press Start dubbing again.", yesno=True):
                 self._ui_log("setup: downloading Hy-MT3-1.8B-Q8_0.gguf (~1.82 GB)…")
                 self._restart_after_mt = False
                 threading.Thread(target=self._download_mt_worker, daemon=True).start()
@@ -6380,7 +6668,7 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("state", "error: TTS server not running"))
                 self.ui_q.put(("btn_idle", True))
                 return
-            if target_uses_mt(resolve_target_code(cfg.get("target_lang")), cfg):
+            if resolve_target_code(cfg.get("target_lang")) != "en":
                 self._cancel_mt_release()
                 if not self._ensure_mt_server():
                     self._ui_log("translator server not ready (Hy-MT3-1.8B) — target language unavailable")
@@ -6410,21 +6698,9 @@ class OpenDubApp(_TkStub):
             eng = DubEngine(cfg, ref_b64,
                             log=lambda s: self.ui_q.put(("log", s)),
                             on_rms=lambda v: self.ui_q.put(("rms", v)),
-                            ref_text=ref_text, preloaded_whisper=preloaded,
-                            recorder=self._output_recorder)
-            # The translator server was ensured above before constructing the engine; release the
-            # worker's mt_ready wait now (covers all MT routes, including the new English default).
-            if target_uses_mt(resolve_target_code(cfg.get("target_lang")), cfg):
-                eng.mt_ready()
+                            ref_text=ref_text, preloaded_whisper=preloaded)
             self.engine = eng
             eng.start()
-            if cfg.get("record_output"):
-                try:
-                    res = self._output_recorder.start(meta=self._recording_meta(cfg), include_preroll=False)
-                    if res.get("pending"):
-                        self.ui_q.put(("log", "record output: on — starts on first dub audio"))
-                except Exception as e:
-                    self.ui_q.put(("log", f"record output failed to start: {_short_err(e)}"))
             self.ui_q.put(("state", "listening — dubbing live"))
         except Exception as e:
             self._ui_log(f"start failed: {e}")
@@ -6434,9 +6710,11 @@ class OpenDubApp(_TkStub):
             self.engine_busy = False
             if self.engine is not None:
                 self.ui_q.put(("check_target", None))
-        # English direct fallback = whisper translate only: drop the translator server and its ~2 GB VRAM
-        if self.engine is not None and not self.engine.current_uses_mt():
-            self._schedule_mt_release("English direct translate active", 0.5)
+        # English target = whisper translate only: drop the translator server and its ~2 GB VRAM
+        if (self.engine is not None
+                and resolve_target_code(self.engine.cfg.get("target_lang")) == "en"
+                and resolve_target_code(cfg.get("target_lang")) == "en"):
+            self._schedule_mt_release("target language is English", 0.5)
 
     # ---------- lifecycle ----------
     def _on_close(self):
@@ -6445,10 +6723,6 @@ class OpenDubApp(_TkStub):
         if getattr(self, "_closing", False):
             return
         self._closing = True
-        try:
-            self._output_recorder.stop("app closing")
-        except Exception:
-            pass
         try:
             self._info_hide()
         except Exception:

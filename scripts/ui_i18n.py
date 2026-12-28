@@ -906,13 +906,13 @@ _INFO_EN = [
     "Whisper model",
     "Lock",
     "Custom reference clip",
-    "Speech recognition model. large-v3 = best quality (~3 GB VRAM); medium = balanced and ~1.5× faster on GPU (~0.2 s saved per 9 s chunk); small = fastest / CPU-friendly. Applied on next dub.",
+    "Speech recognition model. large-v3 = best quality (~3 GB VRAM), medium = balanced, small = fastest / CPU-friendly. Applied on next dub.",
     "Language spoken in the audio. Auto lets Whisper detect any of its 100 languages (the dropdown lists 35 common shortcuts); pick one explicitly to skip detection. Applied on next dub.",
     "On: Auto detects the source language once and keeps it for the whole session (fast, stable). Off: follows the audio and re-detects on every chunk — handles streams that switch languages, costs ~0.1 s extra per chunk on GPU (much more on CPU). Applies only when Source language is Auto.",
     "Longest audio sent to Whisper at once. Larger = more context but more latency; smaller = faster replies, choppier phrases. Default 9 s.",
     "Voice-activity threshold. Lower catches quieter speech; higher ignores more music and background noise. The threshold also rises automatically with louder audio.",
     "Quiet time that ends a chunk and sends it to transcription. Smaller = lower latency, more fragments; larger = fuller phrases.",
-    "Language you hear in the dub. Auto = your PC's language (English if not voiced). English defaults to whisper transcribe → Hy-MT3 → Qwen3-TTS like other targets; uncheck 'Hy-MT3 for English' to use Whisper's faster direct translate instead. Non-English targets always use whisper transcribe → Hy-MT3 → Qwen3-TTS. Switches live.",
+    "Language you hear in the dub. Auto = your PC's language (English if not voiced). English uses Whisper translate directly; other targets use whisper transcribe → Hy-MT3 → Qwen3-TTS. Switches live.",
     "Collapses Whisper repetition loops (e.g. 'X. X. X.' → 'X.') before translation and TTS. Keep on to avoid repeated dubbing on music or noise.",
     "System loopback captures all PC audio and you still hear the original. App (Mute and Dub Over) captures only the chosen app and silences the original — you hear only the dub.",
     "Audio input device OpenDub listens to (a system loopback or monitor source). Refresh rescans devices.",
@@ -935,7 +935,7 @@ _INFO_T = {
         "Modelo Whisper",
         "Bloquear",
         "Clip de referencia personalizado",
-        "Modelo de reconocimiento de voz. large-v3 = mejor calidad (~3 GB VRAM); medium = equilibrado y ~1.5× más rápido en GPU (~0.2 s menos por fragmento de 9 s); small = más rápido / ideal para CPU. Se aplica en el siguiente doblaje.",
+        "Modelo de reconocimiento de voz. large-v3 = mejor calidad (~3 GB VRAM), medium = equilibrado, small = más rápido / ideal para CPU. Se aplica en el siguiente doblaje.",
         "Idioma hablado en el audio. Auto permite que Whisper detecte cualquiera de sus 100 idiomas (el menú ofrece 35 accesos comunes); elige uno explícito para omitir la detección. Se aplica en el siguiente doblaje.",
         "Activado: Auto detecta el idioma de origen una vez y lo mantiene toda la sesión (rápido y estable). Desactivado: sigue el audio y vuelve a detectar en cada fragmento — útil para emisiones que cambian de idioma; cuesta ~0,1 s extra por fragmento en GPU (mucho más en CPU). Solo aplica cuando el idioma de origen es Auto.",
         "Audio más largo enviado a Whisper de una vez. Mayor = más contexto pero más latencia; menor = respuestas más rápidas, frases más cortadas. Por defecto 9 s.",
@@ -962,7 +962,7 @@ _INFO_T = {
         "Modèle Whisper",
         "Verrouiller",
         "Clip de référence personnalisé",
-        "Modèle de reconnaissance vocale. large-v3 = meilleure qualité (~3 Go VRAM) ; medium = équilibré et ~1,5× plus rapide sur GPU (~0,2 s gagnées par segment de 9 s) ; small = plus rapide / adapté au CPU. Appliqué au prochain doublage.",
+        "Modèle de reconnaissance vocale. large-v3 = meilleure qualité (~3 Go VRAM), medium = équilibré, small = plus rapide / adapté au CPU. Appliqué au prochain doublage.",
         "Langue parlée dans l'audio. Auto laisse Whisper détecter l'une de ses 100 langues (le menu propose 35 raccourcis courants) ; choisissez une langue explicite pour ignorer la détection. Appliqué au prochain doublage.",
         "Activé : Auto détecte la langue source une fois et la garde toute la session (rapide, stable). Désactivé : suit l'audio et redétecte à chaque segment — gère les flux qui changent de langue, coûte ~0,1 s de plus par segment sur GPU (beaucoup plus sur CPU). S'applique seulement si la langue source est Auto.",
         "Audio le plus long envoyé à Whisper d'un coup. Plus grand = plus de contexte mais plus de latence ; plus petit = réponses plus rapides, phrases plus hachées. Par défaut 9 s.",
@@ -989,7 +989,7 @@ _INFO_T = {
         "Whisper-Modell",
         "Sperren",
         "Eigener Referenzclip",
-        "Spracherkennungsmodell. large-v3 = beste Qualität (~3 GB VRAM); medium = ausgewogen und ~1,5× schneller auf der GPU (~0,2 s gespart pro 9-s-Block); small = am schnellsten / CPU-freundlich. Gilt ab dem nächsten Dub.",
+        "Spracherkennungsmodell. large-v3 = beste Qualität (~3 GB VRAM), medium = ausgewogen, small = am schnellsten / CPU-freundlich. Gilt ab dem nächsten Dub.",
         "Im Audio gesprochene Sprache. Auto lässt Whisper jede seiner 100 Sprachen erkennen (das Menü bietet 35 gängige Schnellauswahlen); wähle eine Sprache explizit, um die Erkennung zu überspringen. Gilt ab dem nächsten Dub.",
         "An: Auto erkennt die Quellsprache einmal und behält sie für die ganze Sitzung (schnell, stabil). Aus: folgt dem Audio und erkennt für jeden Block neu — für Streams mit Sprachwechsel, kostet ~0,1 s mehr pro Block auf GPU (auf CPU viel mehr). Gilt nur bei Quellsprache Auto.",
         "Längstes Audio, das auf einmal an Whisper geht. Größer = mehr Kontext, aber mehr Latenz; kleiner = schnellere Antworten, kürzere Sätze. Standard 9 s.",
@@ -1016,7 +1016,7 @@ _INFO_T = {
         "Modello Whisper",
         "Blocca",
         "Clip di riferimento personalizzato",
-        "Modello di riconoscimento vocale. large-v3 = qualità migliore (~3 GB VRAM); medium = equilibrato e ~1,5× più veloce su GPU (~0,2 s risparmiati per blocco di 9 s); small = più veloce / adatto a CPU. Applicato al prossimo doppiaggio.",
+        "Modello di riconoscimento vocale. large-v3 = qualità migliore (~3 GB VRAM), medium = equilibrato, small = più veloce / adatto a CPU. Applicato al prossimo doppiaggio.",
         "Lingua parlata nell'audio. Auto lascia che Whisper rilevi una qualsiasi delle sue 100 lingue (il menu offre 35 scorciatoie comuni); scegli una lingua esplicita per saltare il rilevamento. Applicato al prossimo doppiaggio.",
         "Attivo: Auto rileva la lingua sorgente una volta e la mantiene per tutta la sessione (veloce, stabile). Spento: segue l'audio e rileva di nuovo ogni blocco — gestisce stream che cambiano lingua, costa ~0,1 s in più per blocco su GPU (molto di più su CPU). Vale solo con lingua sorgente Auto.",
         "Audio più lungo inviato a Whisper in una volta. Più grande = più contesto ma più latenza; più piccolo = risposte più rapide, frasi più spezzate. Predefinito 9 s.",
@@ -1043,7 +1043,7 @@ _INFO_T = {
         "Modelo Whisper",
         "Bloquear",
         "Clipe de referência personalizado",
-        "Modelo de reconhecimento de fala. large-v3 = melhor qualidade (~3 GB VRAM); medium = equilibrado e ~1,5× mais rápido na GPU (~0,2 s a menos por bloco de 9 s); small = mais rápido / ideal para CPU. Aplicado na próxima dublagem.",
+        "Modelo de reconhecimento de fala. large-v3 = melhor qualidade (~3 GB VRAM), medium = equilibrado, small = mais rápido / ideal para CPU. Aplicado na próxima dublagem.",
         "Idioma falado no áudio. Auto deixa o Whisper detectar qualquer um dos seus 100 idiomas (o menu traz 35 atalhos comuns); escolha um idioma explícito para pular a detecção. Aplicado na próxima dublagem.",
         "Ligado: Auto detecta o idioma de origem uma vez e o mantém na sessão inteira (rápido, estável). Desligado: acompanha o áudio e redetecta a cada trecho — útil para transmissões que trocam de idioma, custa ~0,1 s a mais por trecho na GPU (muito mais na CPU). Vale só quando o idioma de origem é Auto.",
         "Áudio mais longo enviado ao Whisper de uma vez. Maior = mais contexto, mas mais latência; menor = respostas mais rápidas, frases mais picadas. Padrão 9 s.",
@@ -1070,7 +1070,7 @@ _INFO_T = {
         "Модель Whisper",
         "Зафиксировать",
         "Свой референс-клип",
-        "Модель распознавания речи. large-v3 = лучшее качество (~3 ГБ VRAM); medium = баланс и ~1,5× быстрее на GPU (~0,2 с экономии на 9-секундном фрагменте); small = быстрее всего / подходит для CPU. Применяется при следующем дубляже.",
+        "Модель распознавания речи. large-v3 = лучшее качество (~3 ГБ VRAM), medium = баланс, small = быстрее всего / подходит для CPU. Применяется при следующем дубляже.",
         "Язык речи в аудио. Auto позволяет Whisper определить любой из его 100 языков (в списке — 35 частых вариантов); выберите язык вручную, чтобы отключить определение. Применяется при следующем дубляже.",
         "Вкл.: Auto определяет исходный язык один раз и держит его всю сессию (быстро, стабильно). Выкл.: следит за аудио и определяет заново на каждом фрагменте — для потоков со сменой языка; стоит ~0,1 с доп. на фрагмент на GPU (на CPU намного больше). Работает только при языке источника Auto.",
         "Максимальная длина аудио, отправляемого в Whisper за раз. Больше = больше контекста, но выше задержка; меньше = быстрее ответ, фразы дробнее. По умолчанию 9 с.",
@@ -1097,7 +1097,7 @@ _INFO_T = {
         "Whisper モデル",
         "固定",
         "カスタム参照クリップ",
-        "音声認識モデル。large-v3 = 最高品質（~3 GB VRAM）、medium = バランス型で GPU では約1.5倍高速（9秒チャンクあたり約0.2秒短縮）、small = 最速 / CPU 向け。次のダビング時に適用。",
+        "音声認識モデル。large-v3 = 最高品質（~3 GB VRAM）、medium = バランス、small = 最速 / CPU 向け。次のダビング時に適用。",
         "音声で話されている言語。Auto は Whisper の 100 言語すべてから自動検出します（ドロップダウンはよく使う 35 言語のショートカット）。検出を省くには言語を明示的に選択してください。次のダビング時に適用。",
         "オン：Auto は元の言語を一度検出し、セッション中固定します（高速・安定）。オフ：音声に追従してチャンクごとに再検出 — 言語が切り替わる配信向け。GPU ではチャンクあたり約 0.1 秒増（CPU では大幅増）。元の言語が Auto のときのみ有効。",
         "Whisper に一度に送る音声の最大長。大きい = 文脈は増えるが遅延増。小さい = 応答が速く、フレーズは細切れに。既定 9 秒。",
@@ -1124,7 +1124,7 @@ _INFO_T = {
         "Whisper 모델",
         "고정",
         "사용자 지정 참조 클립",
-        "음성 인식 모델. large-v3 = 최고 품질(~3 GB VRAM), medium = 균형 및 GPU에서 ~1.5× 빠름(9초 청크당 ~0.2초 절약), small = 가장 빠름 / CPU 친화적. 다음 더빙 시 적용.",
+        "음성 인식 모델. large-v3 = 최고 품질(~3 GB VRAM), medium = 균형, small = 가장 빠름 / CPU 친화적. 다음 더빙 시 적용.",
         "오디오에서 말하는 언어. Auto는 Whisper의 100개 언어 중 어디서든 자동 감지합니다(드롭다운은 자주 쓰는 35개 바로가기). 감지를 건너뛰려면 언어를 직접 선택하세요. 다음 더빙 시 적용.",
         "켜짐: Auto가 원본 언어를 한 번 감지해 세션 동안 유지(빠르고 안정적). 꺼짐: 오디오를 따라가며 청크마다 다시 감지 — 언어가 바뀌는 스트림용, GPU에서 청크당 ~0.1초 추가(CPU에서는 훨씬 큼). 원본 언어가 Auto일 때만 적용.",
         "Whisper로 한 번에 보내는 최대 오디오 길이. 클수록 문맥은 늘고 지연도 늘어남; 작을수록 응답이 빠르고 문장이 잘게 나뉨. 기본 9초.",
@@ -1151,7 +1151,7 @@ _INFO_T = {
         "Whisper 模型",
         "锁定",
         "自定义参考片段",
-        "语音识别模型。large-v3 = 最佳质量（约 3 GB 显存）；medium = 均衡，GPU 上约快 1.5 倍（每 9 秒片段约省 0.2 秒）；small = 最快 / 适合 CPU。下次配音时生效。",
+        "语音识别模型。large-v3 = 最佳质量（约 3 GB 显存），medium = 均衡，small = 最快 / 适合 CPU。下次配音时生效。",
         "音频中说的语言。Auto 让 Whisper 自动检测其全部 100 种语言（下拉菜单提供 35 种常用快捷选项）；明确选择语言可跳过检测。下次配音时生效。",
         "开：Auto 检测一次源语言并在整个会话中保持（快且稳定）。关：跟随音频并在每个片段重新检测 — 适合会切换语言的直播，GPU 上每片段多约 0.1 秒（CPU 上多得多）。仅当源语言为 Auto 时有效。",
         "一次发送给 Whisper 的最长音频。越大 = 上下文越多但延迟越高；越小 = 回复更快、句子更碎。默认 9 秒。",
@@ -1178,7 +1178,7 @@ _INFO_T = {
         "طراز Whisper",
         "قفل",
         "مقطع مرجعي مخصص",
-        "طراز التعرّف على الكلام. large-v3 = أفضل جودة (~3 غ.ب VRAM)؛ medium = متوازن وأسرع بنحو 1.5× على GPU (~0.2 ث أقل لكل مقطع 9 ث)؛ small = الأسرع / مناسب لوحدة المعالجة. يُطبَّق عند الدبلجة التالية.",
+        "طراز التعرّف على الكلام. large-v3 = أفضل جودة (~3 غ.ب VRAM)، medium = متوازن، small = الأسرع / مناسب لوحدة المعالجة. يُطبَّق عند الدبلجة التالية.",
         "اللغة المنطوقة في الصوت. يتيح Auto لـ Whisper اكتشاف أي من لغاته الـ100 (القائمة تعرض 35 اختصاراً شائعاً)؛ اختر لغة صريحة لتخطي الاكتشاف. يُطبَّق عند الدبلجة التالية.",
         "تشغيل: يكتشف Auto لغة المصدر مرة واحدة ويحتفظ بها طوال الجلسة (سريع وثابت). إيقاف: يتابع الصوت ويعيد الاكتشاف لكل مقطع — مناسب للبث الذي يغيّر لغته، ويكلّف ~0.1 ثانية إضافية لكل مقطع على GPU (أكثر بكثير على CPU). ينطبق فقط عندما تكون لغة المصدر Auto.",
         "أطول صوت يُرسل إلى Whisper دفعة واحدة. أكبر = سياق أكثر لكن تأخر أعلى؛ أصغر = ردود أسرع وعبارات أكثر تقطيعاً. الافتراضي 9 ثوانٍ.",
@@ -1472,10 +1472,8 @@ _TIPS_APPEND = {
         },
     ),
 }
-_TIPS_FULL_EN = {}
 for _key, (_base_en, _suffix_en, _tr) in _TIPS_APPEND.items():
     _full_en = _base_en + " " + _suffix_en
-    _TIPS_FULL_EN[_key] = _full_en
     for _lang, _suffix in _tr.items():
         _base = UI_STRINGS.get(_lang, {}).get(_base_en) or _base_en
         UI_STRINGS.setdefault(_lang, {})[_full_en] = _base + " " + _suffix
@@ -1643,21 +1641,20 @@ for _lang, (_lbl, _body) in _LOGFILE_T.items():
 _RAMPUP_EN = (
     "Fresh dubs begin with shorter max-cut chunks for faster first sound, adapted to "
     "Max chunk and Silence gap: about 30% of Max chunk, then ×1.5 steps (at most 3), "
-    "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. The ramp restarts "
-    "after Clear voices and auto-resets. Pause-ended chunks are unaffected. Applies on "
-    "the next dub."
+    "then Max chunk — e.g. 9 s / 2 s gives 2.7 → 4.1 → 6.1 → 9.0 s. Pause-ended chunks "
+    "are unaffected. Applies on the next dub."
 )
 _RAMPUP_T = {
-    "es": ("Arranque progresivo", "Los doblajes nuevos empiezan con fragmentos máximos más cortos para que el primer sonido llegue antes, adaptados a Fragmento máximo y Pausa de silencio: ~30 % del máximo, luego pasos ×1.5 (como máximo 3) y después el máximo — p. ej. 9 s / 2 s da 2.7 → 4.1 → 6.1 → 9.0 s. El arranque se reinicia tras Borrar voces y los reinicios automáticos. Los fragmentos cerrados por pausa no cambian. Se aplica en el próximo doblaje."),
-    "fr": ("Montée en charge", "Les nouveaux doublages commencent par des segments max plus courts pour un premier son plus rapide, adaptés à Segment max et Silence : ~30 % du max, puis paliers ×1,5 (3 max), puis le max — ex. 9 s / 2 s donne 2,7 → 4,1 → 6,1 → 9,0 s. La montée en charge redémarre après Effacer les voix et les réinitialisations automatiques. Les segments terminés par une pause ne changent pas. S'applique au prochain doublage."),
-    "de": ("Sanfter Start", "Neue Dubs starten mit kürzeren Maximalblöcken für schnelleren ersten Ton, angepasst an Max. Block und Stille-Pause: ~30 % des Maximums, dann ×1,5-Schritte (max. 3), dann das Maximum — z. B. 9 s / 2 s ergibt 2,7 → 4,1 → 6,1 → 9,0 s. Der Sanftstart beginnt nach Stimmen löschen und automatischen Zurücksetzungen von vorn. Durch Pausen beendete Blöcke bleiben unverändert. Gilt ab dem nächsten Dub."),
-    "it": ("Avvio progressivo", "I nuovi doppiaggi iniziano con blocchi massimi più corti per un primo suono più rapido, adattati a Blocco massimo e Pausa silenzio: ~30% del massimo, poi passi ×1,5 (max 3), poi il massimo — es. 9 s / 2 s dà 2,7 → 4,1 → 6,1 → 9,0 s. L'avvio progressivo riparte dopo Cancella voci e i riavvii automatici. I blocchi chiusi da pausa non cambiano. Si applica al prossimo doppiaggio."),
-    "pt": ("Aumento gradual", "Novas dublagens começam com blocos máximos mais curtos para o primeiro som sair antes, adaptados a Bloco máximo e Pausa de silêncio: ~30% do máximo, depois passos ×1,5 (máx. 3), depois o máximo — ex.: 9 s / 2 s gera 2,7 → 4,1 → 6,1 → 9,0 s. O aumento gradual recomeça após Limpar vozes e redefinições automáticas. Blocos encerrados por pausa não mudam. Aplica-se na próxima dublagem."),
-    "ru": ("Плавный разгон", "Новые дубляжи начинают с более коротких максимальных фрагментов для более быстрого первого звука, с учётом Макс. фрагмента и Паузы тишины: ~30 % максимума, затем шаги ×1,5 (не более 3), затем максимум — например, 9 с / 2 с даёт 2,7 → 4,1 → 6,1 → 9,0 с. Разгон начинается заново после Сбросить голоса и автосбросов. Фрагменты, завершённые паузой, не меняются. Применяется со следующего дубляжа."),
-    "ja": ("ランプアップ", "新しいダブでは最初の音を早く出すため、最大チャンクと無音ギャップに合わせて短い最大長から開始します：最大の約30%、次に×1.5刻み（最大3回）、その後は最大 — 例：9秒/2秒なら2.7→4.1→6.1→9.0秒。音声をクリアや自動リセットの後はランプアップが最初からやり直されます。無音で区切られたチャンクは変わりません。次回のダブから適用。"),
-    "ko": ("점진적 확대", "새 더빙은 첫 소리를 빠르게 내기 위해 최대 청크와 무음 간격에 맞춰 짧은 최대 길이로 시작합니다: 최대의 약 30%, 다음 ×1.5 단계(최대 3회), 그 후 최대 — 예: 9초/2초 → 2.7→4.1→6.1→9.0초. 음성 지우기 및 자동 초기화 후에는 점진적 확대가 다시 시작됩니다. 무음으로 끝난 청크는 그대로입니다. 다음 더빙부터 적용."),
-    "zh": ("渐进启动", "新配音会从较短的最大片段开始以便更快出声，并按最大片段与静音间隔自适应：约最大值的 30%，随后 ×1.5 递增（最多 3 次），然后到最大值——例如 9 秒 / 2 秒得到 2.7 → 4.1 → 6.1 → 9.0 秒。清除声音和自动重置后，渐进启动会重新开始。由停顿结束的片段不受影响。下次配音生效。"),
-    "ar": ("بدء تدريجي", "تبدأ الدبلجات الجديدة بمقاطع قصوى أقصر لظهور الصوت الأول أسرع، متكيفة مع الحد الأقصى للمقطع وفجوة الصمت: نحو 30% من الحد الأقصى، ثم خطوات ×1.5 (3 كحد أقصى)، ثم الحد الأقصى — مثلاً 9 ث / 2 ث تعطي 2.7 → 4.1 → 6.1 → 9.0 ث. يُعاد بدء التدريج بعد مسح الأصوات وإعادة التعيين التلقائية. المقاطع المنتهية بوقفة لا تتغير. يُطبق في الدبلجة التالية."),
+    "es": ("Arranque progresivo", "Los doblajes nuevos empiezan con fragmentos máximos más cortos para que el primer sonido llegue antes, adaptados a Fragmento máximo y Pausa de silencio: ~30 % del máximo, luego pasos ×1.5 (como máximo 3) y después el máximo — p. ej. 9 s / 2 s da 2.7 → 4.1 → 6.1 → 9.0 s. Los fragmentos cerrados por pausa no cambian. Se aplica en el próximo doblaje."),
+    "fr": ("Montée en charge", "Les nouveaux doublages commencent par des segments max plus courts pour un premier son plus rapide, adaptés à Segment max et Silence : ~30 % du max, puis paliers ×1,5 (3 max), puis le max — ex. 9 s / 2 s donne 2,7 → 4,1 → 6,1 → 9,0 s. Les segments terminés par une pause ne changent pas. S'applique au prochain doublage."),
+    "de": ("Sanfter Start", "Neue Dubs starten mit kürzeren Maximalblöcken für schnelleren ersten Ton, angepasst an Max. Block und Stille-Pause: ~30 % des Maximums, dann ×1,5-Schritte (max. 3), dann das Maximum — z. B. 9 s / 2 s ergibt 2,7 → 4,1 → 6,1 → 9,0 s. Durch Pausen beendete Blöcke bleiben unverändert. Gilt ab dem nächsten Dub."),
+    "it": ("Avvio progressivo", "I nuovi doppiaggi iniziano con blocchi massimi più corti per un primo suono più rapido, adattati a Blocco massimo e Pausa silenzio: ~30% del massimo, poi passi ×1,5 (max 3), poi il massimo — es. 9 s / 2 s dà 2,7 → 4,1 → 6,1 → 9,0 s. I blocchi chiusi da pausa non cambiano. Si applica al prossimo doppiaggio."),
+    "pt": ("Aumento gradual", "Novas dublagens começam com blocos máximos mais curtos para o primeiro som sair antes, adaptados a Bloco máximo e Pausa de silêncio: ~30% do máximo, depois passos ×1,5 (máx. 3), depois o máximo — ex.: 9 s / 2 s gera 2,7 → 4,1 → 6,1 → 9,0 s. Blocos encerrados por pausa não mudam. Aplica-se na próxima dublagem."),
+    "ru": ("Плавный разгон", "Новые дубляжи начинают с более коротких максимальных фрагментов для более быстрого первого звука, с учётом Макс. фрагмента и Паузы тишины: ~30 % максимума, затем шаги ×1,5 (не более 3), затем максимум — например, 9 с / 2 с даёт 2,7 → 4,1 → 6,1 → 9,0 с. Фрагменты, завершённые паузой, не меняются. Применяется со следующего дубляжа."),
+    "ja": ("ランプアップ", "新しいダブでは最初の音を早く出すため、最大チャンクと無音ギャップに合わせて短い最大長から開始します：最大の約30%、次に×1.5刻み（最大3回）、その後は最大 — 例：9秒/2秒なら2.7→4.1→6.1→9.0秒。無音で区切られたチャンクは変わりません。次回のダブから適用。"),
+    "ko": ("점진적 확대", "새 더빙은 첫 소리를 빠르게 내기 위해 최대 청크와 무음 간격에 맞춰 짧은 최대 길이로 시작합니다: 최대의 약 30%, 다음 ×1.5 단계(최대 3회), 그 후 최대 — 예: 9초/2초 → 2.7→4.1→6.1→9.0초. 무음으로 끝난 청크는 그대로입니다. 다음 더빙부터 적용."),
+    "zh": ("渐进启动", "新配音会从较短的最大片段开始以便更快出声，并按最大片段与静音间隔自适应：约最大值的 30%，随后 ×1.5 递增（最多 3 次），然后到最大值——例如 9 秒 / 2 秒得到 2.7 → 4.1 → 6.1 → 9.0 秒。由停顿结束的片段不受影响。下次配音生效。"),
+    "ar": ("بدء تدريجي", "تبدأ الدبلجات الجديدة بمقاطع قصوى أقصر لظهور الصوت الأول أسرع، متكيفة مع الحد الأقصى للمقطع وفجوة الصمت: نحو 30% من الحد الأقصى، ثم خطوات ×1.5 (3 كحد أقصى)، ثم الحد الأقصى — مثلاً 9 ث / 2 ث تعطي 2.7 → 4.1 → 6.1 → 9.0 ث. المقاطع المنتهية بوقفة لا تتغير. يُطبق في الدبلجة التالية."),
 }
 for _lang, (_lbl, _body) in _RAMPUP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Ramp up": _lbl, _RAMPUP_EN: _body})
@@ -1725,109 +1722,3 @@ _WARMUP_T = {
 }
 for _lang, (_lbl, _body) in _WARMUP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Warm up Whisper": _lbl, _WARMUP_EN: _body})
-
-# ---------- Record output checkbox ----------
-_RECORD_OUTPUT_T = {
-    "es": "Grabar salida",
-    "fr": "Enregistrer la sortie",
-    "de": "Ausgabe aufnehmen",
-    "it": "Registra uscita",
-    "pt": "Gravar saída",
-    "ru": "Записать выход",
-    "ja": "出力を録音",
-    "ko": "출력 녹음",
-    "zh": "录制输出",
-    "ar": "تسجيل الخرج",
-}
-for _lang, _txt in _RECORD_OUTPUT_T.items():
-    UI_STRINGS.setdefault(_lang, {})["Record output"] = _txt
-
-# ---------- English via Hy-MT3 option + target hint translations ----------
-TARGET_HINT_EN = "Auto = PC language · English + others: transcribe → Hy-MT3 (English direct translate if unchecked)"
-_TARGET_HINT_T = {
-    "es": "Auto = idioma del PC · Inglés y demás: transcripción → Hy-MT3 (inglés: traducción directa si se desmarca)",
-    "fr": "Auto = langue du PC · anglais et autres : transcription → Hy-MT3 (anglais : traduction directe si décoché)",
-    "de": "Auto = Sprache des PCs · Englisch u. a.: Transkription → Hy-MT3 (Englisch: direkte Übersetzung, wenn abgewählt)",
-    "it": "Auto = lingua del PC · inglese e altri: trascrizione → Hy-MT3 (inglese: traduzione diretta se deselezionato)",
-    "pt": "Auto = idioma do PC · inglês e outros: transcrição → Hy-MT3 (inglês: tradução direta se desmarcado)",
-    "ru": "Авто = язык ПК · английский и другие: транскрипция → Hy-MT3 (английский: прямой перевод, если снять флажок)",
-    "ja": "自動 = PC の言語 · 英語など：文字起こし → Hy-MT3（英語はチェックを外すと直接翻訳）",
-    "ko": "자동 = PC 언어 · 영어 및 기타: 전사 → Hy-MT3 (영어는 선택 해제 시 직접 번역)",
-    "zh": "自动 = 电脑语言 · 英语及其他：转写 → Hy-MT3（英语取消勾选时使用直接翻译）",
-    "ar": "تلقائي = لغة الكمبيوتر · الإنجليزية وغيرها: تفريغ → Hy-MT3 (الإنجليزية: ترجمة مباشرة عند إلغاء التحديد)",
-}
-_ENGLISH_MT_LABEL = "Hy-MT3 for English"
-_ENGLISH_MT_EN = (
-    "On (default): English uses Whisper transcribe → Hy-MT3 → Qwen3-TTS like the other targets, "
-    "preserving source wording before translation. Off: English uses Whisper's faster direct translate "
-    "task (no Hy-MT3 server: lower latency and ~2 GB less VRAM, but moderately less accurate; only recommended on low-VRAM/RAM setups). Applies to "
-    "English/Auto-English and switches live when Hy-MT3 is available; non-English targets always use Hy-MT3."
-)
-_ENGLISH_MT_T = {
-    "es": ("Hy-MT3 para inglés", "Activado (predeterminado): el inglés usa Whisper transcripción → Hy-MT3 → Qwen3-TTS como los demás destinos, conservando el texto original antes de traducir. Desactivado: el inglés usa la tarea de traducción directa de Whisper, más rápida (sin Hy-MT3: menor latencia y ~2 GB menos de VRAM, pero moderadamente menos precisa; solo recomendado en equipos con poca VRAM/RAM). Se aplica a inglés/Auto-inglés y cambia en vivo cuando Hy-MT3 está disponible; los destinos no ingleses siempre usan Hy-MT3."),
-    "fr": ("Hy-MT3 pour l'anglais", "Activé (par défaut) : l'anglais utilise Whisper transcription → Hy-MT3 → Qwen3-TTS comme les autres cibles, en conservant le texte source avant traduction. Désactivé : l'anglais utilise la tâche de traduction directe de Whisper, plus rapide (sans Hy-MT3 : latence plus faible et ~2 Go de VRAM en moins, mais modérément moins précise ; recommandé uniquement sur les configurations à faible VRAM/RAM). S'applique à l'anglais/Auto-anglais et se change en direct quand Hy-MT3 est disponible ; les cibles non anglaises utilisent toujours Hy-MT3."),
-    "de": ("Hy-MT3 für Englisch", "Ein (Standard): Englisch nutzt Whisper Transkription → Hy-MT3 → Qwen3-TTS wie die anderen Ziele und bewahrt den Quelltext vor der Übersetzung. Aus: Englisch nutzt Whispers schnellere direkte Übersetzung (ohne Hy-MT3: geringere Latenz und ~2 GB weniger VRAM, aber mäßig weniger genau; nur für Systeme mit wenig VRAM/RAM empfohlen). Gilt für Englisch/Auto-Englisch und wechselt live, wenn Hy-MT3 verfügbar ist; nicht-englische Ziele nutzen immer Hy-MT3."),
-    "it": ("Hy-MT3 per l'inglese", "Attivo (predefinito): l'inglese usa Whisper trascrizione → Hy-MT3 → Qwen3-TTS come gli altri target, preservando il testo originale prima della traduzione. Disattivo: l'inglese usa la traduzione diretta di Whisper, più veloce (senza Hy-MT3: latenza minore e ~2 GB di VRAM in meno, ma moderatamente meno accurata; consigliato solo su sistemi con VRAM/RAM ridotte). Si applica a inglese/Auto-inglese e cambia in diretta quando Hy-MT3 è disponibile; i target non inglesi usano sempre Hy-MT3."),
-    "pt": ("Hy-MT3 para inglês", "Ligado (padrão): o inglês usa Whisper transcrição → Hy-MT3 → Qwen3-TTS como os outros destinos, preservando o texto original antes da tradução. Desligado: o inglês usa a tradução direta do Whisper, mais rápida (sem Hy-MT3: menor latência e ~2 GB menos VRAM, mas moderadamente menos precisa; recomendado apenas em sistemas com pouca VRAM/RAM). Aplica-se a inglês/Auto-inglês e muda ao vivo quando Hy-MT3 está disponível; destinos não ingleses sempre usam Hy-MT3."),
-    "ru": ("Hy-MT3 для английского", "Вкл. (по умолчанию): английский использует Whisper транскрипция → Hy-MT3 → Qwen3-TTS, как другие цели, сохраняя исходный текст перед переводом. Выкл.: английский использует более быстрый прямой перевод Whisper (без Hy-MT3: меньше задержка и ~2 ГБ VRAM, но умеренно менее точно; рекомендуется только для систем с малым объёмом VRAM/RAM). Применяется к английскому/Авто-английскому и переключается на лету, когда Hy-MT3 доступен; другие цели всегда используют Hy-MT3."),
-    "ja": ("英語用 Hy-MT3", "オン（既定）：英語も他の言語と同様に Whisper 文字起こし → Hy-MT3 → Qwen3-TTS を使い、翻訳前に元の文言を保持します。オフ：英語は Whisper の直接翻訳を使い高速化（Hy-MT3 なし：低レイテンシ・VRAM 約 2 GB 節約、ただし正確さは中程度に低下；VRAM/RAM の少ない環境でのみ推奨）。英語/Auto-英語に適用し、Hy-MT3 が利用可能ならライブ切替。英語以外は常に Hy-MT3。"),
-    "ko": ("영어용 Hy-MT3", "켜짐(기본): 영어도 다른 대상처럼 Whisper 전사 → Hy-MT3 → Qwen3-TTS를 사용해 번역 전 원문을 보존합니다. 꺼짐: 영어는 더 빠른 Whisper 직접 번역을 사용합니다(Hy-MT3 없음: 지연과 VRAM 약 2GB 절약, 정확도는 다소 낮음; VRAM/RAM이 적은 환경에서만 권장). 영어/Auto-영어에 적용되며 Hy-MT3가 준비되면 라이브 전환; 비영어 대상은 항상 Hy-MT3."),
-    "zh": ("英语：Hy-MT3", "开启（默认）：英语与其他目标一样使用 Whisper 转写 → Hy-MT3 → Qwen3-TTS，在翻译前保留原文。关闭：英语使用更快的 Whisper 直接翻译（无需 Hy-MT3：延迟更低、节省约 2 GB 显存，但准确性中等程度下降；仅推荐用于低显存/内存配置）。适用于英语/Auto-英语，Hy-MT3 可用时实时切换；非英语目标始终使用 Hy-MT3。"),
-    "ar": ("Hy-MT3 للإنجليزية", "تشغيل (افتراضي): تستخدم الإنجليزية Whisper تفريغ → Hy-MT3 → Qwen3-TTS مثل الأهداف الأخرى مع الحفاظ على النص الأصلي قبل الترجمة. إيقاف: تستخدم الإنجليزية ترجمة Whisper المباشرة الأسرع (بدون Hy-MT3: زمن استجابة أقل و~2 غ.ب VRAM أقل، لكن أقل دقة إلى حد ما؛ يُنصح به فقط في الأجهزة ذات VRAM/RAM المنخفضة). يُطبق على الإنجليزية/التلقائي-الإنجليزية ويُبدّل مباشرة عند توفر Hy-MT3؛ الأهداف غير الإنجليزية تستخدم Hy-MT3 دائمًا."),
-}
-_TARGET_INFO_T = {
-    "es": "Idioma que oirás en el doblaje. Auto = idioma de tu PC (inglés si no tiene voz). Inglés usa por defecto whisper transcripción → Hy-MT3 → Qwen3-TTS como otros destinos; desmarca «Hy-MT3 para inglés» para usar la traducción directa más rápida de Whisper. Los destinos no ingleses siempre usan whisper transcripción → Hy-MT3 → Qwen3-TTS. Cambia en vivo.",
-    "fr": "Langue entendue dans le doublage. Auto = langue du PC (anglais si non doublée). L'anglais utilise par défaut whisper transcription → Hy-MT3 → Qwen3-TTS comme les autres cibles ; décochez « Hy-MT3 pour l'anglais » pour utiliser la traduction directe plus rapide de Whisper. Les cibles non anglaises utilisent toujours whisper transcription → Hy-MT3 → Qwen3-TTS. Changement en direct.",
-    "de": "Sprache, die im Dub zu hören ist. Auto = Sprache deines PCs (Englisch, falls nicht vertont). Englisch nutzt standardmäßig whisper Transkription → Hy-MT3 → Qwen3-TTS wie andere Ziele; deaktiviere „Hy-MT3 für Englisch“, um Whispers schnellere direkte Übersetzung zu nutzen. Nicht-englische Ziele nutzen immer whisper Transkription → Hy-MT3 → Qwen3-TTS. Wechselt live.",
-    "it": "Lingua che senti nel doppiaggio. Auto = lingua del PC (inglese se non doppiata). L'inglese usa per impostazione predefinita whisper trascrizione → Hy-MT3 → Qwen3-TTS come gli altri target; deseleziona «Hy-MT3 per l'inglese» per usare la traduzione diretta più veloce di Whisper. I target non inglesi usano sempre whisper trascrizione → Hy-MT3 → Qwen3-TTS. Cambia in diretta.",
-    "pt": "Idioma que você ouve na dublagem. Auto = idioma do PC (inglês se não houver voz). Inglês usa por padrão whisper transcrição → Hy-MT3 → Qwen3-TTS como outros destinos; desmarque «Hy-MT3 para inglês» para usar a tradução direta mais rápida do Whisper. Destinos não ingleses sempre usam whisper transcrição → Hy-MT3 → Qwen3-TTS. Muda ao vivo.",
-    "ru": "Язык, который вы слышите в дубляже. Auto = язык ПК (английский, если озвучка недоступна). Английский по умолчанию использует whisper транскрипция → Hy-MT3 → Qwen3-TTS, как и другие цели; снимите «Hy-MT3 для английского», чтобы использовать более быстрый прямой перевод Whisper. Неанглийские цели всегда используют whisper транскрипция → Hy-MT3 → Qwen3-TTS. Переключается на лету.",
-    "ja": "ダブで聞こえる言語。Auto = PC の言語（未対応なら英語）。英語は既定で他の言語と同様に whisper 文字起こし → Hy-MT3 → Qwen3-TTS を使用；「英語用 Hy-MT3」を外すと Whisper の高速な直接翻訳になります。英語以外は常に whisper 文字起こし → Hy-MT3 → Qwen3-TTS。ライブ切替可能。",
-    "ko": "더빙에서 들리는 언어. Auto = PC 언어(지원 안 되면 영어). 영어는 기본적으로 다른 대상처럼 whisper 전사 → Hy-MT3 → Qwen3-TTS를 사용하며, '영어용 Hy-MT3'을 끄면 Whisper의 더 빠른 직접 번역을 사용합니다. 비영어 대상은 항상 whisper 전사 → Hy-MT3 → Qwen3-TTS를 사용합니다. 실시간 전환.",
-    "zh": "配音中听到的语言。Auto = 你的电脑语言（不支持时用英语）。英语默认像其他目标一样使用 whisper 转写 → Hy-MT3 → Qwen3-TTS；取消勾选“英语：Hy-MT3”即可使用更快的 Whisper 直接翻译。非英语目标始终使用 whisper 转写 → Hy-MT3 → Qwen3-TTS。可实时切换。",
-    "ar": "اللغة التي تسمعها في الدبلجة. Auto = لغة حاسوبك (الإنجليزية إن لم تكن مدعومة صوتياً). الإنجليزية افتراضيًا تستخدم whisper تفريغ → Hy-MT3 → Qwen3-TTS مثل الأهداف الأخرى؛ ألغِ تحديد «Hy-MT3 للإنجليزية» لاستخدام ترجمة Whisper المباشرة الأسرع. الأهداف غير الإنجليزية تستخدم دائمًا whisper تفريغ → Hy-MT3 → Qwen3-TTS. تُبدَّل مباشرة.",
-}
-for _lang, _hint in _TARGET_HINT_T.items():
-    UI_STRINGS.setdefault(_lang, {})[TARGET_HINT_EN] = _hint
-for _lang, (_lbl, _body) in _ENGLISH_MT_T.items():
-    UI_STRINGS.setdefault(_lang, {}).update({_ENGLISH_MT_LABEL: _lbl, _ENGLISH_MT_EN: _body})
-for _lang, _body in _TARGET_INFO_T.items():
-    UI_STRINGS.setdefault(_lang, {})[_INFO_EN[9]] = _body
-
-# ---------- canonical click-only (i) info-card text ----------
-# Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
-INFO_TIPS = {
-    "wmodel": (_INFO_EN[0], _INFO_EN[3]),
-    "srclang": ("Source language:", _INFO_EN[4]),
-    "lock": (_INFO_EN[1], _INFO_EN[5]),
-    "maxseg": ("Max chunk (s):", _INFO_EN[6]),
-    "rampup": ("Ramp up", _RAMPUP_EN),
-    "overlap": ("Overlap (s):", _OVERLAP_EN),
-    "vad": ("VAD floor:", _INFO_EN[7]),
-    "silence": ("Silence gap (s):", _INFO_EN[8]),
-    "target": ("Target language:", _INFO_EN[9]),
-    "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
-    "warmup": ("Warm up Whisper", _WARMUP_EN),
-    "collapse": ("Collapse repeated text (Whisper loop guard)", _INFO_EN[10]),
-    "capture": ("Capture mode:", _INFO_EN[41]),
-    "micdev": (_INFO_EN[37], _INFO_EN[38]),
-    "micguard": (_INFO_EN[39], _INFO_EN[40]),
-    "loopdev": ("Loopback device:", _INFO_EN[12]),
-    "appcap": ("App to capture:", _INFO_EN[13]),
-    "dubout": ("Play dub to:", _INFO_EN[14]),
-    "bg": ("Keep background music/noise (voices removed — App mode)", _INFO_EN[15]),
-    "voice": ("Voice:", _TIPS_FULL_EN["voice"]),
-    "gender": ("Match voice to speaker gender", _TIPS_FULL_EN["gender"]),
-    "diar": ("Different voice per speaker (diarization)", _TIPS_FULL_EN["diar"]),
-    "clearvoices": ("Clear voices", _CLEAR_VOICES_EN),
-    "autoreset": ("Auto-reset voices every", _AUTO_RESET_EN),
-    "autoresetgraceful": ("Graceful reset", _GRACEFUL_RESET_EN),
-    "customref": (_INFO_EN[2], _INFO_EN[19]),
-    "vol": ("Vol", _INFO_EN[20]),
-    "bgvol": ("Bg", _INFO_EN[21]),
-    "uilang": ("UI:", _INFO_EN[22]),
-    "autostart": ("auto-start server", _INFO_EN[23]),
-    "dark": ("Dark mode", _INFO_EN[24]),
-    "logfile": ("Log to file", _LOGFILE_EN),
-    "updates": (_INFO_EN[25], _UPDATES_TIP_EN),
-}

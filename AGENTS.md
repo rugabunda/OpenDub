@@ -1,6 +1,6 @@
 # AGENTS.md — OpenDub
 
-Project rules for agents working in this repository. See also `docs/UPDATER.md` (release workflow, manifest, portable runtime), `docs/RELEASE-NOTES-DRAFT.md` (draft notes for the next release), and `docs/REFINEMENT-NOTES-*.md` (dated refinement logs, benchmark results, thresholds, and residual issues).
+Project rules for agents working in this repository. See also `docs/UPDATER.md` (release workflow, manifest, portable runtime) and `docs/RELEASE-NOTES-DRAFT.md` (draft notes for the next release).
 
 ## Branches, versions, and releases
 
@@ -43,9 +43,6 @@ Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, an
 ## Documentation
 
 - User-facing behavior/commands belong in `README.md`; updater/release architecture and the release checklist belong in `docs/UPDATER.md`; next-release notes belong in `docs/RELEASE-NOTES-DRAFT.md` (reset it for each release; no H1 in the body).
-- Refinement work and tuning results belong in `docs/REFINEMENT-NOTES-*.md` (dated files): read the latest notes before refining Whisper/VAD/recording behavior, maintain a baseline registry (ID, date, exact settings, dataset, results, status, commit ref), keep older baseline rows for comparison/switching, and record new benchmark results, per-model validation, and residual issues there for future agents.
-- Always save padded review clips of flagged/suspicious audio sections (retry rejected/low-confidence, repetition collapse, overlap/duplicate flags, suspicious sign-off/hallucination, user-reported missing text) under untracked `recordings/...` with metadata using `scripts/review_clips.py` (or `replay_capture.py`), while keeping full capture segments intact for re-extraction and benchmarks.
-- While live dubbing continues, keep a rolling capture running and **always** schedule an automation timer for its end analysis immediately when the capture starts (and before ending any turn that starts a new capture). After analyzing a capture, start the next capture and schedule its timer before finishing; never leave live capture without a scheduled analysis timer. Timers/automation IDs go in the status snapshot.
 - When a release mistake happens, update the relevant doc **and** this file's checklist in the same fix so it cannot recur.
 
 ## Release notes style

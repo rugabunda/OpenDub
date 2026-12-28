@@ -70,25 +70,6 @@ def _skip(rel: str) -> bool:
     return low.endswith((".pyc", ".pyo", ".log"))
 
 
-# Synced files whose changes do not alter app behavior; they should not by themselves make the
-# updater report "update available" (they still ride along when an actual app update applies).
-_NON_RUNTIME_FILES = {"readme.md", ".gitignore", "license", "notice"}
-_NON_RUNTIME_PREFIXES = ("docs/",)
-_NON_RUNTIME_DEV_SCRIPTS = {
-    "scripts/dub-file.py", "scripts/live-dub.py", "scripts/make_splash_gif.py",
-    "scripts/release_manifest.py", "scripts/test-audio-routing.py", "scripts/test-whisper-ar.py",
-    "scripts/test-whisper-quality.py", "scripts/win-clip-recorder.pyw",
-}
-
-
-def is_runtime_file(rel: str) -> bool:
-    """True when a changed file counts as an app update (false for docs, notes, and dev tools)."""
-    low = str(rel or "").replace("\\", "/").strip("/").lower()
-    if not low or low in _NON_RUNTIME_FILES or low in _NON_RUNTIME_DEV_SCRIPTS:
-        return False
-    return not any(low.startswith(pref) for pref in _NON_RUNTIME_PREFIXES)
-
-
 def _list_repo_files(repo: Path) -> list[str]:
     """Tracked + untracked non-ignored files from git; fallback to the app dirs."""
     try:
