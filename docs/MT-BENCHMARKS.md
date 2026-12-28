@@ -45,6 +45,16 @@ All three miss the undiacritized `مسيرات` (drones vs marches); direct Whis
   - Q4: “Ideas clashing, interests crystallizing, balances shifting, decisions maturing” (fragmentary)
   - 1.25bit: “Ideas that clash with interests crystallize shifting balances and decisions that simmer.” (understandable but less crisp)
 
+## Vs Whisper direct English translation
+
+In our captured hard-case checks, **Hy-MT3 1.25bit STQ1_0 (transcribe → Hy-MT3) is superior to Whisper's direct English `translate` task**:
+
+- **19:56 headlines chunk:** Whisper direct `translate` truncated the sentence after “when they reach the” and dropped the second sentence; STQ1_0 preserved the full thought (“…don’t begin until you reach those titles. There’s always something moving deep within them.”), though it still missed “headlines”.
+- **Russian ship / drones:** direct Whisper `translate` mangled `مسيرات` into “cars/vehicles” (medium and large-v3); STQ1_0 missed it as “patrols” — still wrong, but the overall two-stage path remains materially more faithful to the source than direct translation.
+- **Live 19:56 direct-translate errors:** direct translation also rendered a chunk as “He is a murderer / The hidden traitor…” where transcribe-first preserved the actual phrase.
+
+Caveat: this is qualitative evidence from recorded hard cases, not a large blind head-to-head; a full Whisper-direct-translate quality run on all 27 benchmark inputs was not performed.
+
 ## Positioning
 
 - **Q8_0:** default; highest confidence / safest quality; ~2.2 GB VRAM.
