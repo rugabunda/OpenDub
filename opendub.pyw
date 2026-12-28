@@ -7112,7 +7112,7 @@ class OpenDubApp(_TkStub):
             outer = tk.Frame(top, bg=P["bg"], padx=14, pady=10)
             tk.Label(outer, text="Setup / Models", bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 11, "bold"), anchor="w").pack(fill="x")
-            tk.Label(outer, text="One line per item. Use the Qwen3-TTS / Whisper / Hy-MT3 dropdowns to choose "
+            tk.Label(outer, text="Use the Qwen3-TTS / Whisper / Hy-MT3 dropdowns to choose "
                                   "models and quants; Delete removes files on disk (they can be downloaded again).",
                      bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8), justify="left",
                      wraplength=640, anchor="w").pack(fill="x", pady=(2, 8))
