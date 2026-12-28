@@ -267,6 +267,11 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 - Voice dropdown, custom clip/transcript, Whisper model size, explicit Source language
 - VAD floor, Max chunk, and Silence gap
 
+### Mouse and keyboard controls
+
+- **Click any slider once** (VAD floor, Vol, Bg) to select it, then use **Left/Down** to decrease and **Right/Up** to increase by its smallest step: VAD floor **0.001** (Shift: **0.005**), Vol/Bg **1%** (Shift: **5%**).
+- **Clicking empty interior background** (frames/labels, not controls or the log text) closes an open dropdown, clears focus and selection from comboboxes/text fields/number spinboxes, and removes log text selection. Clicking inside the log still lets you select/copy text.
+
 ### Engine controls
 
 | Control | Default | How it works |

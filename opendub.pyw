@@ -3910,6 +3910,93 @@ class OpenDubApp(_TkStub):
             self._info_hide()
         except Exception:
             pass
+        try:
+            if not self._is_interactive_widget(event.widget):
+                self._clear_input_selection()
+        except Exception:
+            pass
+
+    def _is_interactive_widget(self, w) -> bool:
+        """True for controls whose own click handling should keep/acquire focus."""
+        kinds = (
+            ttk.Button, tk.Button, ttk.Checkbutton, tk.Checkbutton, ttk.Radiobutton, tk.Radiobutton,
+            ttk.Combobox, ttk.Entry, tk.Entry, ttk.Spinbox, tk.Spinbox, ttk.Scale, tk.Scale,
+            ttk.Scrollbar, tk.Scrollbar, tk.Text, tk.Listbox, ttk.Treeview, ttk.Notebook,
+        )
+        while w is not None:
+            if isinstance(w, kinds):
+                return True
+            w = getattr(w, "master", None)
+        return False
+
+    def _clear_input_selection(self):
+        """Background click: close selector dropdown, clear text/number selection and focus."""
+        f = None
+        try:
+            f = self.focus_get()
+        except Exception:
+            pass
+        if f is not None:
+            try:
+                if isinstance(f, ttk.Combobox):
+                    f.event_generate("<Escape>")
+            except Exception:
+                pass
+            try:
+                if hasattr(f, "selection_clear"):
+                    f.selection_clear()
+            except Exception:
+                pass
+        try:
+            self.txt.tag_remove("sel", "1.0", "end")
+        except Exception:
+            pass
+        try:
+            self.focus_set()
+        except Exception:
+            pass
+
+    def _bind_scale_keyboard(self, scale, step, var, callback, decimals=2):
+        """Click-to-select slider + Left/Down and Right/Up steps (Shift = x5)."""
+        try:
+            scale.configure(takefocus=True)
+        except Exception:
+            pass
+
+        def on_click(_e, s=scale):
+            try:
+                s.focus_set()
+            except Exception:
+                pass
+
+        def on_key(e, s=scale, st=step, v=var, cb=callback, d=decimals):
+            try:
+                key = e.keysym
+                if key in ("Right", "Up"):
+                    direction = 1.0
+                elif key in ("Left", "Down"):
+                    direction = -1.0
+                else:
+                    return None
+                mult = 5.0 if (int(getattr(e, "state", 0)) & 0x0001) else 1.0
+                lo = float(s.cget("from"))
+                hi = float(s.cget("to"))
+                try:
+                    cur = float(v.get())
+                except Exception:
+                    cur = lo
+                # Snap to the slider's own step so arrows move uniformly.
+                cur = round(cur / st) * st
+                new = max(lo, min(hi, cur + direction * st * mult))
+                v.set(round(new, int(d)))
+                cb()
+                return "break"
+            except Exception:
+                return None
+
+        scale.bind("<Button-1>", on_click, add="+")
+        for seq in ("<Left>", "<Right>", "<Up>", "<Down>"):
+            scale.bind(seq, on_key, add="+")
 
     def _info_root_configure(self, event):
         try:
@@ -4626,7 +4713,10 @@ class OpenDubApp(_TkStub):
         lr1.pack(anchor="w", pady=(2, 0))
         self._lbl_info(lr1, "VAD floor:", *INFO_TIPS["vad"]).pack(side="left")
         self.v_thr = tk.DoubleVar(value=float(self.cfg["threshold"]))
-        ttk.Scale(lr1, from_=0.001, to=0.03, variable=self.v_thr, length=170, command=lambda *_: self._thr_label()).pack(side="left", padx=4)
+        self.sc_thr = ttk.Scale(lr1, from_=0.001, to=0.03, variable=self.v_thr, length=170,
+                                command=lambda *_: self._thr_label())
+        self.sc_thr.pack(side="left", padx=4)
+        self._bind_scale_keyboard(self.sc_thr, 0.001, self.v_thr, self._thr_label, decimals=4)
         self.lbl_thr = ttk.Label(lr1, text="")
         self.lbl_thr.pack(side="left")
         self._thr_label()
@@ -4724,8 +4814,10 @@ class OpenDubApp(_TkStub):
         self.lbl_volume = ttk.Label(txt, text="", width=5, anchor="e")
         self.lbl_volume.pack(side="left", padx=(4, 0))
         self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
-        ttk.Scale(right, from_=0, to=100, variable=self.v_volume, length=1,
-                  command=self._on_volume).grid(row=1, column=1, sticky="we", pady=(2, 0))
+        self.sc_vol = ttk.Scale(right, from_=0, to=100, variable=self.v_volume, length=1,
+                                command=self._on_volume)
+        self.sc_vol.grid(row=1, column=1, sticky="we", pady=(2, 0))
+        self._bind_scale_keyboard(self.sc_vol, 1.0, self.v_volume, self._on_volume, decimals=0)
         txt_bg = ttk.Frame(right)
         txt_bg.grid(row=2, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt_bg, text=_t("Bg"), style="Hint.TLabel").pack(side="left")
@@ -4733,8 +4825,10 @@ class OpenDubApp(_TkStub):
         self.lbl_bgvol = ttk.Label(txt_bg, text="", width=5, anchor="e")
         self.lbl_bgvol.pack(side="left", padx=(4, 0))
         self.v_bgvol = tk.DoubleVar(value=float(self.cfg.get("background_volume", 100)))
-        ttk.Scale(right, from_=0, to=100, variable=self.v_bgvol, length=1,
-                  command=self._on_bg_volume).grid(row=2, column=1, sticky="we", pady=(2, 0))
+        self.sc_bgvol = ttk.Scale(right, from_=0, to=100, variable=self.v_bgvol, length=1,
+                                  command=self._on_bg_volume)
+        self.sc_bgvol.grid(row=2, column=1, sticky="we", pady=(2, 0))
+        self._bind_scale_keyboard(self.sc_bgvol, 1.0, self.v_bgvol, self._on_bg_volume, decimals=0)
         txt_sp = ttk.Frame(right)
         txt_sp.grid(row=3, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt_sp, text=_t("Speed"), style="Hint.TLabel").pack(side="left")
