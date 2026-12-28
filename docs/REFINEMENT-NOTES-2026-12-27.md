@@ -1,6 +1,6 @@
 # Whisper refinement notes — 2026-12-27
 
-## Status snapshot (2026-12-27 ~17:40; historical sections below are preserved verbatim)
+## Status snapshot (2026-12-27 ~18:12; historical sections below are preserved verbatim)
 
 - **Active baseline: B4.** `ACTIVE_BASELINE = "B4"`; B0 original/legacy, B1/B2/B3 frozen snapshots in `scripts/transcribe_policy.py`; C1 rejected. B4 = B3 VAD filter + base-audio Silero VAD precheck (`min_speech_s=1.0`) + duration-scaled retry + last-3 duplicate guard + looser per-model confidence floors (`small -1.65`, `medium -1.40`, `large-v3 -1.35`; `no_speech_cut=0.90`, `logprob_cut -0.9` small / `-1.0` medium+large).
 - **Completed:**
@@ -10,7 +10,9 @@
   - Phase 2/3 live + replay: 1 h live capture (`debug-live-20261227-1536`) and 40-min live2 capture (`debug-live2-20261227-1649`); full exact sequence replays for B3/B4; 140-clip actual runs for B0(medium)/B1/B2/B3/B4; live flags logged; 58/58 tests pass.
   - Phase 3 partial: overlap 0.3 vs 0 A/B (preliminary; Whisper temp fallback noise); duplicate/repetition checks in live replays (no consecutive emitted near-dupes; outro loop caught; short-block repeat artifact noted); ear-review ground truth on 4 saved music-laden clips; B4 > B3 on live2 holdout speech retention with same 1 suspicious output.
   - Phase 4 partial: two live captures validated normal dubbing/0 real errors/0 overload drops; volume 50→100% handled; app restarted onto B4 at 17:33:42; B4 live session started 17:33:54 and ran continuous live dubbing (new log `OpenDub-v0.1.28-20261227-173354.log`); capture 3 started 18:05:34 for 30 min (`recordings/debug-live3-20261227-1805/`).
-  - **B4 live result so far:** ~31 min (17:34–18:05): 212 emitted, 1 low-confidence skip, 12 overlap removals, 3 repetition collapses, 0 duplicates, 0 errors. The single skip at **18:00:41** (`no-speech gate hit … retry rejected (low_confidence) | “In the past, there have been explosions inside the fishing port.”`) was **user-confirmed real speech** discussing the Beirut port explosions → **false rejection / missing text under B4**. Logged as a residual false-negative case; B4 reduced but did not eliminate missing-text drops.
+  - **B4 live result so far:** through 18:12 (564 log lines): **255 emitted**, 17 retries recovered, 1 retry rejected (the 18:00:41 case), 13 overlap removals, 0 duplicates, 0 errors/overload. The single skip at **18:00:41** (`no-speech gate hit … retry rejected (low_confidence) | “In the past, there have been explosions inside the fishing port.”`) was **user-confirmed real speech** discussing the Beirut port explosions → **false rejection / missing text under B4**. Logged as a residual false-negative case; B4 reduced but did not eliminate missing-text drops.
+  - **Capture 3 status (18:11):** recording; elapsed 336 s, audio 336.04 s, ratio 0.9999, 1 open segment, 78 events (`no_speech_gate=3`, `overlap_removed=1`); ends 18:35:34.
+  - **Active timed continuation automations:** `aut_2ba33f985001UZstg57g0WtBcU` — B4 live/capture3 checkpoint 1 at 18:21:38; `aut_2ba33f9870014zSl1aHEpsOqZ5` — capture3 end analysis at 18:37:38; `aut_2ba33f988001x2rt8996pUPm4I` — Phase 4 continuation at 19:01:38. (Old capture timers are done; no stale ones active.)
   - Phase 5: baseline registry maintained; B4 current. Installed copy synced with B4 code.
 - **Still open (see per-phase execution logs below and earlier plan sections kept as historical):**
   - CPU `small` `int8` B4 validation; VAD parameter grid (`VadOptions`); retry evidence scaled by VAD speech duration.
