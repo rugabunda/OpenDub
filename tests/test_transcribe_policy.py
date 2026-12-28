@@ -27,9 +27,9 @@ def seg(text, ns=0.0, lp=0.0):
 
 
 class TranscribePolicyTests(unittest.TestCase):
-    def test_active_policy_is_b5(self):
-        self.assertEqual(get_whisper_policy().policy_id, "B5")
-        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3", "B4", "B5"})
+    def test_active_policy_is_b6(self):
+        self.assertEqual(get_whisper_policy().policy_id, "B6")
+        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3", "B4", "B5", "B6"})
         with self.assertRaises(KeyError):
             get_whisper_policy("nope")
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B1"))["logprob_floor"], -1.07)
@@ -45,6 +45,9 @@ class TranscribePolicyTests(unittest.TestCase):
         self.assertEqual(BASELINE_POLICIES["B4"].duplicate_substring_coverage_cut, 0.0)
         self.assertEqual(BASELINE_POLICIES["B5"].duplicate_substring_coverage_cut, 0.5)
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B5"))["logprob_floor"], -1.40)
+        self.assertFalse(BASELINE_POLICIES["B5"].repetition_refinement)
+        self.assertTrue(BASELINE_POLICIES["B6"].repetition_refinement)
+        self.assertEqual(BASELINE_POLICIES["B6"].duplicate_substring_coverage_cut, 0.5)
 
     def test_b3_low_speech_precheck_skips_before_transcribe(self):
         wm = FakeWhisper([])

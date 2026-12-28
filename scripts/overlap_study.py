@@ -79,12 +79,13 @@ def _norm(text: str) -> str:
     return "".join(ch for ch in (text or "").lower() if ch.isalnum())
 
 
-def trim_overlap_text(prev_text: str, raw_text: str, overlap_s: float) -> tuple[str, int, str]:
+def trim_overlap_text(prev_text: str, raw_text: str, overlap_s: float,
+                      refined: bool = False) -> tuple[str, int, str]:
     """Apply collapse + overlap-prefix stripping like the live sequence path."""
     txt = (raw_text or "").strip()
     nrep = 0
     if txt:
-        txt, nrep = collapse_repeats(txt)
+        txt, nrep = collapse_repeats(txt, refined=refined)
     removed = ""
     if overlap_s > 0 and prev_text and txt:
         txt, removed = strip_overlap_prefix(prev_text, txt)
@@ -145,6 +146,7 @@ def run_study(capture_dirs: list[str], *, model: str, device: str, compute_type:
         })
     selected = select_boundaries(all_candidates, int(boundaries))
     base_policy = get_whisper_policy(policy_id)
+    refined_rep = bool(getattr(base_policy, "repetition_refinement", False))
     det_policy = replace(base_policy, decode_temperature=0.0)
     ref_policy = replace(base_policy, decode_temperature=0.0, confidence_gate=False,
                          min_speech_s=0.0, emit_guard_logs=False)
@@ -167,7 +169,8 @@ def run_study(capture_dirs: list[str], *, model: str, device: str, compute_type:
             prev_res = transcribe_with_policy(
                 wm, prev_audio, task=task, language=language, model_name=model,
                 policy=det_policy, base_audio=prev_audio)
-            prev_text = collapse_repeats(prev_res.text)[0] if prev_res.text else ""
+            prev_text = (collapse_repeats(prev_res.text, refined=refined_rep)[0]
+                         if prev_res.text else "")
             if not prev_text:
                 skipped.append({"boundary": idx, "reason": "prev_empty", **b})
                 continue
@@ -180,7 +183,8 @@ def run_study(capture_dirs: list[str], *, model: str, device: str, compute_type:
                 ref_wm, wide_audio, task=task, language=language, model_name=ref_model,
                 policy=ref_policy, base_audio=next_audio)
             ref_elapsed = time.time() - t_ref
-            ref_text, ref_nrep, ref_removed = trim_overlap_text(prev_text, ref_res.text, wide_overlap)
+            ref_text, ref_nrep, ref_removed = trim_overlap_text(
+                prev_text, ref_res.text, wide_overlap, refined=refined_rep)
             if not ref_text and ref_res.text:
                 ref_text = ref_res.text.strip()
             if not ref_text:
@@ -197,7 +201,7 @@ def run_study(capture_dirs: list[str], *, model: str, device: str, compute_type:
                     wm, audio, task=task, language=language, model_name=model,
                     policy=det_policy, base_audio=next_audio)
                 elapsed = time.time() - t0
-                text, nrep, removed = trim_overlap_text(prev_text, res.text, ov)
+                text, nrep, removed = trim_overlap_text(prev_text, res.text, ov, refined=refined_rep)
                 sc = score_boundary_text(ref_text, text)
                 variants.append({
                     "overlap_s": ov, "text": text, "raw_text": res.text,

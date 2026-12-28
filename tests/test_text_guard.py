@@ -39,6 +39,41 @@ class TextGuardTests(unittest.TestCase):
         self.assertEqual(collapse_repeats("Wait wait wait wait."), ("Wait.", 3))
         self.assertEqual(collapse_repeats("no no no no no"), ("no", 4))
 
+    def test_refined_short_block_loops(self):
+        text = ("Between oil and natural gas, an economic identity is drawn "
+                "And between cars and cars and cars and cars")
+        self.assertEqual(collapse_repeats(text, refined=True),
+                         ("Between oil and natural gas, an economic identity is drawn "
+                          "And between cars and cars", 2))
+        text2 = "direct contact with the Iranians to meet to meet to meet to meet to meet to meet"
+        self.assertEqual(collapse_repeats(text2, refined=True),
+                         ("direct contact with the Iranians to meet", 5))
+        # Short block only 3 reps (no trailing partial) stays natural emphasis.
+        self.assertEqual(collapse_repeats("Come on, come on, come on. God bless you.", refined=True),
+                         ("Come on, come on, come on. God bless you.", 0))
+        self.assertEqual(collapse_repeats("Go away, go away, go away!"),
+                         ("Go away!", 2))
+
+    def test_refined_preserves_natural_poem_and_discards_degenerate(self):
+        poem = ("The youth will not tire of wanting to be independent. "
+                "We don't want to, we don't want to, all of us, love and humanization.")
+        self.assertEqual(collapse_repeats(poem, refined=True), (poem, 0))
+        long_twice = ("This is happening through unknown sources, so we can't trust anyone, "
+                      "we can't trust anyone, we were in the past.")
+        self.assertEqual(collapse_repeats(long_twice, refined=True), (long_twice, 0))
+        # Three repeats of a longer phrase still collapse.
+        long_three = ("Iran has not been able to do anything about the situation in Syria. " * 3)
+        cleaned, n = collapse_repeats(long_three, refined=True)
+        self.assertEqual(cleaned, "Iran has not been able to do anything about the situation in Syria.")
+        self.assertEqual(n, 2)
+        # Degenerate 110-repeat fragment is discarded, not emitted as "a long,".
+        cleaned, n = collapse_repeats("a " + "long, "*110, refined=True)
+        self.assertEqual(cleaned, "")
+        self.assertGreaterEqual(n, 8)
+        # The chant line is preserved.
+        chant = "Al-Jalal, Al-Jamal, Al-Salaam, Al-Baha'a, Al-Ruba"
+        self.assertEqual(collapse_repeats(chant, refined=True), (chant, 0))
+
     def test_overlap_prefix_words(self):
         rest, removed = strip_overlap_prefix("the cat sat on the mat", "on the mat silently")
         self.assertEqual((rest, removed), ("silently", "on the mat"))

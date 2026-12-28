@@ -110,13 +110,16 @@ def is_near_duplicate(norm_a: str, norm_b: str, threshold: float = 0.86,
     return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
-def collapse_repeats(text: str):
+def collapse_repeats(text: str, refined: bool = False):
     """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
     model loops the same sentence 13x). Returns (cleaned_text, removed_count).
       - periodic sentence loop: 'A. B. A. B.' / 'A. B. A. B. A. B.' -> 'A. B.' (unit repeated >= 2x)
       - consecutive identical sentences: 'A. A.' / 'A. A. A.' -> 'A.'
       - word-level loop without punctuation: 'thank you thank you' -> 'thank you'
         (repeated >= 2x; a single word needs >= 4x so emphasis like 'no no' survives)
+      - refined=True (B6): also catches short 2-3-word phrase loops with >=4 units, protects
+        modest 4-5-word 2x natural repetitions (poems/songs), and discards degenerate loops
+        that collapse to <=3 words after >=8 repeats.
     """
     t = (text or "").strip()
     if not t:
@@ -137,7 +140,7 @@ def collapse_repeats(text: str):
                 kept = list(words[:u])
                 m = re.search(r"[.!?…؟۔。！？]+$", words[-1])
                 if m and not re.search(r"[.!?…؟۔。！？]$", kept[-1]):
-                    kept[-1] += m.group(0)
+                    kept[-1] = kept[-1].rstrip(",;:،؛") + m.group(0)
                 t = " ".join(kept)
                 removed += k - 1
                 break
@@ -191,8 +194,11 @@ def collapse_repeats(text: str):
         prev = key
     out_text = " ".join(out).strip()
     out_text, n_word = _collapse_single_word_loops(out_text)
-    out_text, n_phrase = _collapse_phrase_loops(out_text)
-    return out_text, removed + n_word + n_phrase
+    out_text, n_phrase = _collapse_phrase_loops(out_text, refined=refined)
+    total_removed = removed + n_word + n_phrase
+    if refined and total_removed >= 8 and len(out_text.split()) <= 3:
+        return "", total_removed
+    return out_text, total_removed
 
 
 def _collapse_single_word_loops(text: str, min_reps: int = 4):
@@ -213,7 +219,7 @@ def _collapse_single_word_loops(text: str, min_reps: int = 4):
             keep = words[i]
             m = re.search(r"[.!?…؟۔。！？]+$", words[j - 1])
             if m and not re.search(r"[.!?…؟۔。！？]$", keep):
-                keep += m.group(0)
+                keep = keep.rstrip(",;:،؛") + m.group(0)
             out.append(keep)
             removed += run - 1
             i = j
@@ -223,18 +229,24 @@ def _collapse_single_word_loops(text: str, min_reps: int = 4):
     return " ".join(out).strip(), removed
 
 
-def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):
+def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24,
+                           refined: bool = False, short_min_units: int = 4,
+                           two_rep_min_words: int = 6):
     """Collapse consecutive repeated multi-word blocks anywhere (including comma-separated
     phrases with no sentence punctuation), and a trailing partial repeat of the block.
-    Returns (cleaned_text, removed_repeat_count)."""
+    Returns (cleaned_text, removed_repeat_count).
+
+    refined=True (B6) also handles 2-3-word blocks, but only with >=4 repeated units; it also
+    protects 4-5-word blocks repeated exactly twice (natural poems/songs/emphasis)."""
     words = (text or "").split()
     removed = 0
     changed = True
-    while changed and len(words) >= 2 * min_words:
+    start_u = 2 if refined else min_words
+    while changed and len(words) >= (4 if refined else 2 * min_words):
         changed = False
         keys = [_alnum_key(w) for w in words]
         n = len(keys)
-        for u in range(min_words, min(max_block, n // 2) + 1):
+        for u in range(start_u, min(max_block, n // 2) + 1):
             for i in range(0, n - 2 * u + 1):
                 block = keys[i:i + u]
                 if not all(block) or keys[i + u:i + 2 * u] != block:
@@ -247,6 +259,15 @@ def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):
                 prefix = 0
                 while prefix < min(len(tail), u) and tail[prefix] == block[prefix]:
                     prefix += 1
+                if refined:
+                    if u < min_words:
+                        # Short block (2-3 words): require strong evidence, counting a trailing
+                        # partial repeat as one unit (e.g. "cars and cars and cars and cars" = 4).
+                        if reps + (1 if prefix >= 1 else 0) < short_min_units:
+                            continue
+                    elif reps == 2 and u < two_rep_min_words:
+                        # Protect natural one-off repeats of 4-5 word phrases (poem/song phrasing).
+                        continue
                 drop_prefix = prefix if prefix >= max(2, u // 2) else 0
                 words = words[:i + u] + words[end + drop_prefix:]
                 removed += (reps - 1) + (1 if drop_prefix else 0)

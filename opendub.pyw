@@ -2681,9 +2681,15 @@ class DubEngine:
                 self.log(f"in {dur:.1f}s → no speech detected (skipped)")
                 continue
             if self.cfg.get("collapse_repeats", True):
-                text, n_rep = collapse_repeats(text)     # Whisper loop hallucination on music/noisy chunks
+                refined_rep = getattr(whisper_policy, "repetition_refinement", False)
+                text, n_rep = collapse_repeats(text, refined=refined_rep)  # Whisper loop hallucination
                 if n_rep:
-                    self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
+                    if text:
+                        self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
+                    else:
+                        self.log(f"whisper repetition loop discarded ({n_rep} repeated) — skipped")
+                if not text:
+                    continue
             if overlap_s > 0.0 and overlap_prev_text and text:
                 text, removed = strip_overlap_prefix(overlap_prev_text, text)
                 if removed:

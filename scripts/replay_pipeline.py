@@ -669,10 +669,16 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                 counts["empty"] += 1
                 outputs.append(rec)
                 continue
-            text, n_rep = collapse_repeats(text) if text else ("", 0)
+            refined_rep = getattr(policy, "repetition_refinement", False)
+            text, n_rep = collapse_repeats(text, refined=refined_rep) if text else ("", 0)
             rec["collapsed"] = n_rep
             if n_rep:
                 counts["repetition_collapsed"] += 1
+            if not text:
+                rec["status"] = "empty"
+                counts["empty"] += 1
+                outputs.append(rec)
+                continue
             if overlap_n > 0 and overlap_prev_text and text:
                 text, removed = strip_overlap_prefix(overlap_prev_text, text)
                 rec["removed_overlap"] = removed
@@ -794,7 +800,8 @@ def run_manifest(manifest_path: Path, *, policy_id: str, model: str, device: str
             collapsed = text
             n_rep = 0
             if use_collapse and text:
-                collapsed, n_rep = collapse_repeats(text)
+                collapsed, n_rep = collapse_repeats(
+                    text, refined=getattr(policy, "repetition_refinement", False))
             ref = c.get("reference") or ""
             sc = token_scores(ref, collapsed) if ref else None
             rec = {
