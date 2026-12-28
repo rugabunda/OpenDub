@@ -112,7 +112,7 @@ if _env_llama_dir:
     LLAMA_DIRS.insert(0, Path(_env_llama_dir).expanduser())
 MODELS_DIR = ROOT / "models"
 ASSETS_DIR = ROOT / "assets"
-TTS_MODEL = MODELS_DIR / "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
+TTS_MODEL = MODELS_DIR / "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"   # default Q8_0 path (use tts_model_path for selection)
 TTS_MMPROJ = MODELS_DIR / "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
 DEFAULT_REF = MODELS_DIR / "zen-default-voice-ref.wav"
 DEFAULT_REF_ASSET = ASSETS_DIR / "zen-default-voice-ref.wav"     # bundled fallback copy (git-tracked)
@@ -147,6 +147,11 @@ from config_store import (  # noqa: E402
 from mt_models import (  # noqa: E402
     MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, format_size as format_mt_size,
 )
+from tts_models import (  # noqa: E402
+    TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
+    tts_quant_key, tts_model_meta, is_blackwell,
+)
+from model_recommend import recommend_models, describe_recommendation  # noqa: E402
 from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from voice_book import (  # noqa: E402
@@ -623,9 +628,8 @@ def detect_llama_build() -> str:
     except Exception:
         pass
     return "vulkan" if _has_display_gpu() else "cpu"
-TTS_REPO = "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
-TTS_FILES = {"tts_model": TTS_MODEL, "tts_mmproj": TTS_MMPROJ}
-EXPECTED_SIZES = {TTS_MODEL.name: 1847874400, TTS_MMPROJ.name: 446422912, DEFAULT_REF.name: 364844}
+TTS_REPO = TTS_MMPROJ_REPO
+EXPECTED_SIZES = {TTS_MMPROJ.name: TTS_MMPROJ_SIZE, DEFAULT_REF.name: 364844}
 WHISPER_REPOS = {"large-v3": "Systran/faster-whisper-large-v3",
                  "medium": "Systran/faster-whisper-medium",
                  "small": "Systran/faster-whisper-small"}
@@ -634,6 +638,18 @@ WHISPER_INFO = {
     "medium":   {"dl": "~1.5 GB", "vram": 7 * 1024, "note": "balanced"},
     "small":    {"dl": "~0.5 GB", "vram": 6 * 1024, "note": "fastest, lower quality"},
 }
+
+
+def detect_gpu_compute_cap():
+    """NVIDIA compute capability string from nvidia-smi (e.g. '8.6', '12.0'), or None."""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+                           capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip().splitlines()[0].strip()
+    except Exception:
+        pass
+    return None
 
 
 def detect_hardware():
@@ -711,6 +727,20 @@ def mt_model_spec(key=None) -> dict:
 
 def mt_model_path(key=None) -> Path:
     return mt_model_spec(key)["path"]
+
+
+def tts_model_spec(key=None) -> dict:
+    """Selected Qwen3-TTS quant metadata plus resolved path and Hugging Face URL."""
+    k = tts_quant_key(key)
+    spec = tts_model_meta(k)
+    spec["key"] = k
+    spec["path"] = MODELS_DIR / spec["file"]
+    spec["url"] = f"https://huggingface.co/{spec['repo']}/resolve/main/{spec['file']}"
+    return spec
+
+
+def tts_model_path(key=None) -> Path:
+    return tts_model_spec(key)["path"]
 MT_PORT = int(os.environ.get("OPENDUB_MT_PORT") or (TTS_PORT + 1))
 MT_URL = f"http://{TTS_HOST}:{MT_PORT}"
 
@@ -757,6 +787,7 @@ DEFAULTS = {
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_model": "Q8_0",        # Hy-MT3 translator quant key (Q8_0 default | Q4_K_M); selectable in Setup / Models
+    "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
@@ -964,11 +995,21 @@ def resolve_default_ref():
 CORE_COMPONENTS = ("llama", "tts_model", "tts_mmproj", "voice_ref", "whisper")
 
 
-def components_status(model: str) -> dict:
+def tts_model_ok(key=None) -> bool:
+    spec = tts_model_spec(key)
+    return _file_ok(spec["path"], spec["size"])
+
+
+def tts_mmproj_ok() -> bool:
+    return _file_ok(TTS_MMPROJ, TTS_MMPROJ_SIZE)
+
+
+def components_status(model: str, tts_quant=None) -> dict:
+    tts_key = tts_quant_key(tts_quant)
     return {
         "llama": find_llama_dir() is not None,
-        "tts_model": _file_ok(TTS_MODEL, EXPECTED_SIZES[TTS_MODEL.name]),
-        "tts_mmproj": _file_ok(TTS_MMPROJ, EXPECTED_SIZES[TTS_MMPROJ.name]),
+        "tts_model": tts_model_ok(tts_key),
+        "tts_mmproj": tts_mmproj_ok(),
         "voice_ref": resolve_default_ref() is not None,
         "whisper": whisper_cached(model),
         "gender": _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE),
@@ -979,7 +1020,7 @@ def components_status(model: str) -> dict:
 
 COMPONENT_NAMES = {
     "llama": f"llama.cpp runtime ({LLAMA_BIN} — auto: CUDA 13.5 / 12.4 · Vulkan · CPU)",
-    "tts_model": "Qwen3-TTS-12Hz-1.7B-Base Q8_0 backbone (1.72 GB)",
+    "tts_model": "Qwen3-TTS-(selected quant) backbone",
     "tts_mmproj": "Qwen3-TTS mmproj Q8_0 (0.42 GB)",
     "voice_ref": "default voice reference clip (bundled assets)",
     "whisper": "whisper model (Hugging Face cache)",
@@ -1098,7 +1139,48 @@ def download_whisper_model(model: str, log, cancel=None) -> bool:
     return ok
 
 
-def download_component(key: str, model: str, log, cancel=None) -> bool:
+def download_tts_model(log, cancel=None, key=None) -> bool:
+    """Download the selected Qwen3-TTS backbone quant into models/ (resumable)."""
+    k = tts_quant_key(key)
+    spec = tts_model_spec(k)
+    if tts_model_ok(k):
+        return True
+    MODELS_DIR.mkdir(exist_ok=True)
+    log(f"setup: downloading {spec['file']} ({spec['dl']})…")
+    try:
+        _with_retries("TTS backbone download",
+                      lambda: _download_file(spec["url"], spec["path"], log, spec["label"], cancel),
+                      log, cancel=cancel)
+    except Exception as e:
+        if not (cancel is not None and cancel.is_set()):
+            log(f"setup: TTS backbone download failed: {_short_err(e)}")
+        return False
+    ok = tts_model_ok(k)
+    log(f"setup: Qwen3-TTS {k} backbone ready ✓" if ok else "setup: Qwen3-TTS backbone incomplete")
+    return ok
+
+
+def download_tts_mmproj(log, cancel=None) -> bool:
+    """Download the shared Qwen3-TTS Q8_0 mmproj companion into models/ (resumable)."""
+    if tts_mmproj_ok():
+        return True
+    MODELS_DIR.mkdir(exist_ok=True)
+    url = f"https://huggingface.co/{TTS_MMPROJ_REPO}/resolve/main/{TTS_MMPROJ_FILE}"
+    log(f"setup: downloading {TTS_MMPROJ_FILE} (0.42 GB)…")
+    try:
+        _with_retries("TTS mmproj download",
+                      lambda: _download_file(url, TTS_MMPROJ, log, "TTS mmproj", cancel),
+                      log, cancel=cancel)
+    except Exception as e:
+        if not (cancel is not None and cancel.is_set()):
+            log(f"setup: TTS mmproj download failed: {_short_err(e)}")
+        return False
+    ok = tts_mmproj_ok()
+    log("setup: Qwen3-TTS mmproj ready ✓" if ok else "setup: Qwen3-TTS mmproj incomplete")
+    return ok
+
+
+def download_component(key: str, model: str, log, cancel=None, tts_quant=None) -> bool:
     """Download one missing Setup / Models component (per-row Download button)."""
     def cancelled():
         return cancel is not None and cancel.is_set()
@@ -1156,23 +1238,10 @@ def download_component(key: str, model: str, log, cancel=None) -> bool:
         ok = find_llama_dir() is not None
         log("setup: llama.cpp runtime ready ✓" if ok else "setup: llama.cpp runtime incomplete")
         return ok
-    if key in ("tts_model", "tts_mmproj"):
-        path = TTS_MODEL if key == "tts_model" else TTS_MMPROJ
-        if _file_ok(path, EXPECTED_SIZES.get(path.name)):
-            return True
-        log(f"setup: downloading {path.name} (~{EXPECTED_SIZES[path.name] / 1073741824:.2f} GB)…")
-        try:
-            def _hf():
-                from huggingface_hub import hf_hub_download
-                return hf_hub_download(repo_id=TTS_REPO, filename=path.name, local_dir=str(MODELS_DIR))
-            _with_retries(f"TTS download ({path.name})", _hf, log, cancel=cancel)
-        except Exception as e:
-            if not cancelled():
-                log(f"setup: download failed: {_short_err(e)}")
-            return False
-        ok = _file_ok(path, EXPECTED_SIZES.get(path.name))
-        log(f"setup: {path.name} ready ✓" if ok else f"setup: {path.name} incomplete")
-        return ok
+    if key == "tts_model":
+        return download_tts_model(log, cancel=cancel, key=tts_quant)
+    if key == "tts_mmproj":
+        return download_tts_mmproj(log, cancel=cancel)
     if key == "voice_ref":
         if resolve_default_ref() is not None:
             return True
@@ -1240,9 +1309,9 @@ def download_component(key: str, model: str, log, cancel=None) -> bool:
     return False
 
 
-def setup_missing(model: str, log, cancel=None) -> bool:
+def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional=True) -> bool:
     """Download everything the app needs that is missing (retries each item, resumable).
-    Returns True when all present."""
+    Returns True when all required items are present."""
     MODELS_DIR.mkdir(exist_ok=True)
     # HF Hub: keep per-request timeouts short so a blocked/firewalled connection fails fast and retries
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "15")
@@ -1295,21 +1364,11 @@ def setup_missing(model: str, log, cancel=None) -> bool:
                 except Exception as e:
                     if not _cancelled():
                         log(f"setup: {comp} download failed: {_short_err(e)}")
-    for key, path in TTS_FILES.items():
-        if _cancelled():
-            break
-        if not _file_ok(path, EXPECTED_SIZES.get(path.name)):
-            log(f"setup: downloading {path.name} (~{EXPECTED_SIZES[path.name] / 1073741824:.2f} GB)…")
-
-            def _hf(a=path.name):
-                from huggingface_hub import hf_hub_download
-                return hf_hub_download(repo_id=TTS_REPO, filename=a, local_dir=str(MODELS_DIR))
-
-            try:
-                _with_retries(f"TTS download ({path.name})", _hf, log, cancel=cancel)
-            except Exception as e:
-                if not _cancelled():
-                    log(f"setup: download failed: {_short_err(e)}")
+    tts_key = tts_quant_key(tts_quant)
+    if not _cancelled() and not tts_model_ok(tts_key):
+        download_tts_model(log, cancel=cancel, key=tts_key)
+    if not _cancelled() and not tts_mmproj_ok():
+        download_tts_mmproj(log, cancel=cancel)
     if not _file_ok(DEFAULT_REF) and not _cancelled():
         src = DEFAULT_REF_ASSET
         if src.is_file():
@@ -1330,7 +1389,7 @@ def setup_missing(model: str, log, cancel=None) -> bool:
         except Exception as e:
             if not _cancelled():
                 log(f"setup: whisper download failed: {_short_err(e)}")
-    if not _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE) and not _cancelled():
+    if include_optional and not _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE) and not _cancelled():
         log("setup: downloading gender voice classifier (~0.64 MB)…")
         try:
             _with_retries("gender classifier download",
@@ -1341,7 +1400,7 @@ def setup_missing(model: str, log, cancel=None) -> bool:
                 log(f"setup: gender classifier download failed: {_short_err(e)}")
         if _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE):
             log("setup: gender voice classifier ready ✓")
-    if not diarize_models_ok() and not _cancelled():
+    if include_optional and not diarize_models_ok() and not _cancelled():
         try:
             import polyvoice as _pv  # noqa: F401
             pv_ok = True
@@ -1361,7 +1420,7 @@ def setup_missing(model: str, log, cancel=None) -> bool:
                     log(f"setup: diarization models download failed: {_short_err(e)}")
             if diarize_models_ok():
                 log("setup: speaker diarization models ready ✓")
-    if not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE) and not _cancelled():
+    if include_optional and not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE) and not _cancelled():
         log("setup: downloading background voice remover (demucs vocals, ~158 MB)…")
         try:
             _with_retries("background voice remover download",
@@ -1372,9 +1431,10 @@ def setup_missing(model: str, log, cancel=None) -> bool:
                 log(f"setup: background voice remover download failed: {_short_err(e)}")
         if _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
             log("setup: background voice remover ready ✓")
-    st = components_status(model)
+    st = components_status(model, tts_key)
     miss = [COMPONENT_NAMES.get(k, k) for k in CORE_COMPONENTS if not st.get(k)]
-    opt = [COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok and k not in CORE_COMPONENTS]
+    opt = ([COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok and k not in CORE_COMPONENTS]
+           if include_optional else [])
     if _cancelled():
         log("setup: download cancelled — click 'Setup / Models…' to resume (partial files are kept).")
         return False
@@ -1712,13 +1772,38 @@ class TTSServer(_LlamaServer):
     PORT = TTS_PORT
     LABEL = "starting TTS server (llama-server · Qwen3-TTS 1.7B)…"
 
+    def __init__(self):
+        super().__init__()
+        self.model_key = DEFAULT_TTS_QUANT
+        self.model_path = tts_model_path(DEFAULT_TTS_QUANT)
+        self.loaded_key = None
+
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return tts_healthy(timeout)
+
+    def ensure(self, log=print, model_key=None) -> bool:
+        key = tts_quant_key(model_key or self.model_key)
+        spec = tts_model_spec(key)
+        self.model_key = key
+        self.model_path = spec["path"]
+        if self.HEALTH():
+            if self.loaded_key is None or self.loaded_key == key:
+                self.loaded_key = key
+                return True
+            log(f"TTS model → {spec['label']} — restarting TTS server…")
+            self.stop(log, own_only=True)
+        if not tts_model_ok(key):
+            log(f"Qwen3-TTS {key} model missing ({spec['file']}) — press Start dubbing or use Setup / Models to download it")
+            return False
+        ok = super().ensure(log)
+        if ok:
+            self.loaded_key = key
+        return ok
 
     def _args(self, ldir: Path) -> list:
         exe = ldir / LLAMA_BIN
         build = detect_llama_build()
-        args = [str(exe), "-m", str(TTS_MODEL), "--mmproj", str(TTS_MMPROJ),
+        args = [str(exe), "-m", str(self.model_path), "--mmproj", str(TTS_MMPROJ),
                 "-ngl", "99", "-c", "2048" if build == "cpu" else "4096", "-np", "1",
                 "--host", TTS_BIND_HOST, "--port", str(TTS_PORT)]
         if build == "cpu":      # CPU-only build: use all cores, smaller context to save RAM
@@ -3605,6 +3690,7 @@ class OpenDubApp(_TkStub):
     def __init__(self):
         super().__init__()
         self.withdraw()
+        self._had_config = CONFIG_FILE.exists()
         self.cfg = self._load_cfg()
         self._ui_lang = set_ui_lang(self.cfg.get("ui_lang", "auto"))
         self.title("OpenDub — " + _t("Realtime Local Translation & Dubbing"))
@@ -3631,6 +3717,7 @@ class OpenDubApp(_TkStub):
         self._setup_thread = None
         self._setup_cancel = None
         self.ui_q = queue.Queue()
+        self._tts_setup_downloading = None
         self._output_recorder = OutputRecorder(RECORDINGS_DIR, preroll_seconds=15.0, log=self._ui_log)
         self._session_log = []
         self._log_fh = None
@@ -3641,8 +3728,17 @@ class OpenDubApp(_TkStub):
         self.app_map = {}
         self.mic_map = {}
         self.hw = detect_hardware()
+        self.gpu_cc = detect_gpu_compute_cap()
+        self._fresh_recommendation = None
         self._cpu_auto_small = False
-        if self.hw and self.hw[0] is None and self.cfg.get("model") == "large-v3" and not whisper_cached("large-v3"):
+        if not self._had_config:
+            rec = recommend_models(self.hw[0], self.hw[1], self.gpu_cc)
+            self._fresh_recommendation = rec
+            self.cfg["model"] = rec["whisper"]
+            self.cfg["tts_quant"] = rec["tts_quant"]
+            self.cfg["mt_model"] = rec["mt_model"]
+            self._cpu_auto_small = self.hw[0] is None and rec["whisper"] == "small"
+        elif self.hw and self.hw[0] is None and self.cfg.get("model") == "large-v3" and not whisper_cached("large-v3"):
             # CPU-only / VM: large-v3 is too heavy -> start with whisper small automatically
             self.cfg["model"] = "small"
             self._cpu_auto_small = True
@@ -3658,7 +3754,13 @@ class OpenDubApp(_TkStub):
         self.bind("<Escape>", lambda _e: self._info_hide(), add="+")
         self.bind("<Configure>", self._info_root_configure, add="+")
         self._build_ui()
-        if self._cpu_auto_small:
+        if self._fresh_recommendation:
+            rec = self._fresh_recommendation
+            hwdesc = self._hardware_summary()
+            self._ui_log(f"first-run recommendation ({hwdesc}): {describe_recommendation(rec)}")
+            for note in rec.get("notes") or []:
+                self._ui_log(note)
+        elif self._cpu_auto_small:
             self._ui_log("no NVIDIA GPU detected — whisper auto-selected: small (CPU-friendly)")
         self._apply_theme()
         self._make_frameless()
@@ -4210,6 +4312,7 @@ class OpenDubApp(_TkStub):
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
+            "tts_quant": self._tts_quant_key(),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": fnum(self.v_silence, 2.0),
             "maxseg": fnum(self.v_maxseg, 9.0),
@@ -5082,6 +5185,16 @@ class OpenDubApp(_TkStub):
                 self._dialog("OpenDub — download failed",
                              f"Whisper model '{key}' did not finish downloading.\n\nPartial files are kept — try again.")
             self._refresh_mt_manager()
+        elif kind == "tts_manager_done":
+            self._tts_setup_downloading = None
+            key, ok = val
+            spec = tts_model_spec(key)
+            if ok:
+                self._ui_log(f"Qwen3-TTS {key} model ready ✓ ({spec['label']})")
+            else:
+                self._dialog("OpenDub — download failed",
+                             f"{spec['file']} did not finish downloading.\n\nPartial files are kept — try again.")
+            self._refresh_mt_manager()
         elif kind == "component_manager_done":
             self._component_setup_downloading = None
             key, ok = val
@@ -5900,10 +6013,27 @@ class OpenDubApp(_TkStub):
         if fn:
             self.v_ref.set(fn)
 
+    def _tts_quant_key(self) -> str:
+        return tts_quant_key(self.cfg.get("tts_quant"))
+
+    def _hardware_summary(self) -> str:
+        vram, ram = getattr(self, "hw", (None, None)) or (None, None)
+        parts = [f"GPU {vram / 1024:.0f} GB VRAM" if vram else "no NVIDIA GPU detected"]
+        if ram:
+            parts.append(f"RAM {ram / 1024:.0f} GB")
+        cc = getattr(self, "gpu_cc", None)
+        if is_blackwell(cc):
+            parts.append(f"Blackwell sm_{cc}")
+        return " · ".join(parts)
+
+    def _recommended_models(self) -> dict:
+        vram, ram = getattr(self, "hw", (None, None)) or (None, None)
+        return recommend_models(vram, ram, getattr(self, "gpu_cc", None))
+
     def _tts_components_ready(self) -> bool:
-        """True when the llama.cpp runtime + TTS model files are present (auto-start/watchdog only then)."""
+        """True when the llama.cpp runtime + selected TTS model files are present (auto-start/watchdog only then)."""
         try:
-            st = components_status(self.cfg.get("model") or "large-v3")
+            st = components_status(self.cfg.get("model") or "large-v3", self._tts_quant_key())
             return bool(st.get("llama") and st.get("tts_model") and st.get("tts_mmproj"))
         except Exception:
             return False
@@ -5933,14 +6063,21 @@ class OpenDubApp(_TkStub):
         self._autostart_server()
 
     def _ensure_server(self) -> bool:
-        """server.ensure() with a yellow 'loading' state shown in the UI (serialized across threads)."""
+        """server.ensure() for the selected TTS quant, with yellow 'loading' state (serialized)."""
         with self._server_lock:
-            if tts_healthy():
+            key = self._tts_quant_key()
+            if tts_healthy() and getattr(self.server, "loaded_key", None) == key:
+                return True
+            if tts_healthy() and getattr(self.server, "loaded_key", None) is None:
+                spec = tts_model_spec(key)
+                self.server.model_key = key
+                self.server.model_path = spec["path"]
+                self.server.loaded_key = key
                 return True
             self._server_starting = True
             self.ui_q.put(("server", None))
             try:
-                return self.server.ensure(self._ui_log)
+                return self.server.ensure(self._ui_log, model_key=key)
             finally:
                 self._server_starting = False
                 self.ui_q.put(("server", tts_healthy()))
@@ -6068,23 +6205,44 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         try:
-            st = components_status(self.v_model.get())
-            miss = [k for k, ok in st.items() if not ok]
-            if not miss:
-                return
-            self._append_log("missing components: " + ", ".join(miss) +
-                             " — click 'Setup / Models…' to download them")
             model = self.v_model.get()
-            mt_spec = mt_model_spec(self._mt_model_key())
-            lines = ["✗ " + COMPONENT_NAMES.get(k, k) for k in miss]
-            if self._dialog(
-                    "OpenDub — first-run setup",
-                    "Some components are missing:\n\n" + "\n".join(lines) +
-                    "\n\nRecommended defaults: download the full recommended setup now (runtime, TTS, "
-                    f"Whisper {model}, optional features, and Hy-MT3 {mt_spec['label']}).\n\n"
-                    "Customize: open Setup / Models to choose the Whisper size, Hy-MT3 quant, and "
-                    "exactly which items to download.",
-                    yesno=True, ok_text="Recommended defaults", cancel_text="Customize"):
+            tts_key = self._tts_quant_key()
+            tts_spec = tts_model_spec(tts_key)
+            mt_key = self._mt_model_key()
+            mt_spec = mt_model_spec(mt_key)
+            st = components_status(model, tts_key)
+            mt_need = (target_uses_mt(resolve_target_code(self.cfg.get("target_lang")), self.cfg)
+                       and not mt_model_ok(mt_key))
+            missing_core = [k for k in CORE_COMPONENTS if not st.get(k)]
+            if not missing_core and not mt_need:
+                return
+            self._append_log("missing components: " + ", ".join(missing_core + (["mt"] if mt_need else [])) +
+                             " — click 'Setup / Models…' to download them")
+            lines = []
+            for k in ("llama", "tts_model", "tts_mmproj", "voice_ref", "whisper"):
+                if st.get(k):
+                    continue
+                if k == "tts_model":
+                    lines.append(f"✗ Qwen3-TTS {tts_key} backbone ({tts_spec['dl']})")
+                elif k == "whisper":
+                    lines.append(f"✗ Whisper {model} ({WHISPER_INFO.get(model, {}).get('dl', '')})")
+                else:
+                    lines.append("✗ " + COMPONENT_NAMES.get(k, k))
+            if mt_need:
+                lines.append(f"✗ Hy-MT3 translator {mt_spec['label']} ({mt_spec['dl']})")
+            rec = self._recommended_models()
+            rec_text = describe_recommendation(rec)
+            notes = ("\n" + "\n".join(rec.get("notes") or [])) if rec.get("notes") else ""
+            msg = (
+                "Some components are missing:\n\n" + "\n".join(lines) +
+                f"\n\nDetected: {self._hardware_summary()}\n"
+                f"Recommended for this system: {rec_text}.{notes}\n\n"
+                "Recommended defaults: apply these settings and download the recommended setup now.\n\n"
+                "Customize: open Setup / Models to choose Whisper size, Qwen3-TTS quant, Hy-MT3 quant, "
+                "and exactly which items to download."
+            )
+            if self._dialog("OpenDub — first-run setup", msg, yesno=True,
+                            ok_text="Recommended defaults", cancel_text="Customize"):
                 self._download_recommended_defaults()
             else:
                 self._mt_model_manager()
@@ -6098,20 +6256,42 @@ class OpenDubApp(_TkStub):
         self._download_missing_components(confirm=False)
 
     def _download_recommended_defaults(self):
-        """First-run 'Recommended defaults': download all missing core/optional items + selected translator quant."""
-        self._download_missing_components(confirm=False, include_mt=True)
+        """First-run 'Recommended defaults': apply hardware-aware choices and download them."""
+        rec = self._recommended_models()
+        try:
+            self.v_model.set(rec["whisper"])
+            self.cfg["model"] = rec["whisper"]
+            self.cfg["tts_quant"] = rec["tts_quant"]
+            self.cfg["mt_model"] = rec["mt_model"]
+            self._save_cfg()
+            self._update_fit()
+        except Exception:
+            pass
+        self._ui_log(f"recommended defaults applied: {describe_recommendation(rec)}")
+        self._download_missing_components(confirm=False, include_mt=True,
+                                          include_optional=bool(rec.get("include_optional", True)))
 
-    def _download_missing_components(self, confirm=True, include_mt=None):
+    def _download_missing_components(self, confirm=True, include_mt=None, include_optional=True):
         model = self.v_model.get()
-        st = components_status(model)
+        tts_key = self._tts_quant_key()
+        tts_spec = tts_model_spec(tts_key)
+        st = components_status(model, tts_key)
         mt_key = self._mt_model_key()
         mt_spec = mt_model_spec(mt_key)
         mt_need = not mt_model_ok(mt_key)
-        lines = [("✓ " if ok else "✗ ") + COMPONENT_NAMES.get(k, k) + (f" [{model}]" if k == "whisper" else "")
-                 for k, ok in st.items()]
+        tts_need = not tts_model_ok(tts_key)
+        core_missing = [k for k in CORE_COMPONENTS if not st.get(k)]
+        optional_missing = [k for k in ("gender", "diarize", "background") if not st.get(k)]
+        lines = []
+        for k, ok in st.items():
+            label = (f"Qwen3-TTS {tts_key} backbone ({tts_spec['dl']})" if k == "tts_model"
+                     else COMPONENT_NAMES.get(k, k) + (f" [{model}]" if k == "whisper" else ""))
+            lines.append(("✓ " if ok else "✗ ") + label)
         if mt_need:
             lines.append(f"✗ Hy-MT3 translator [{mt_spec['label']} ({mt_spec['dl']})]")
-        if all(st.values()) and not mt_need:
+        needed_optional_missing = optional_missing if include_optional else []
+        if (not core_missing and not tts_need and not mt_need
+                and (include_mt is False or not mt_need) and not needed_optional_missing):
             if confirm:
                 self._dialog("OpenDub — models", "All components present:\n\n" + "\n".join(lines))
             return
@@ -6136,19 +6316,20 @@ class OpenDubApp(_TkStub):
             if not st.get("llama"):
                 parts.append(f"llama.cpp runtime ({lsize.get(detect_llama_build(), '~0.2 GB')})")
             if not st.get("tts_model"):
-                parts.append("Qwen3-TTS backbone (1.72 GB)")
+                parts.append(f"Qwen3-TTS backbone {tts_spec['label']} ({tts_spec['dl']})")
             if not st.get("tts_mmproj"):
                 parts.append("mmproj (0.42 GB)")
             if not st.get("voice_ref"):
                 parts.append("voice reference (copied from bundled assets)")
             if not st.get("whisper"):
                 parts.append(f"whisper {model} ({info['dl']})")
-            if not st.get("gender"):
-                parts.append("gender voice classifier (~0.6 MB)")
-            if not st.get("diarize"):
-                parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
-            if not st.get("background"):
-                parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
+            if include_optional:
+                if not st.get("gender"):
+                    parts.append("gender voice classifier (~0.6 MB)")
+                if not st.get("diarize"):
+                    parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
+                if not st.get("background"):
+                    parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
             if mt_need:
                 parts.append(f"translator model {mt_spec['label']} ({mt_spec['dl']})")
             ans = self._dialog(
@@ -6169,7 +6350,8 @@ class OpenDubApp(_TkStub):
         def run():
             ok = False
             try:
-                ok = setup_missing(model, self._ui_log, cancel=cancel)
+                ok = setup_missing(model, self._ui_log, cancel=cancel, tts_quant=tts_key,
+                                   include_optional=include_optional)
                 if ok and download_mt_too and not cancel.is_set() and not mt_model_ok(mt_key):
                     ok = download_mt_model(self._ui_log, cancel=cancel, key=mt_key)
             except Exception as e:
@@ -6202,6 +6384,28 @@ class OpenDubApp(_TkStub):
                 self._ui_log(f"translator model → {spec['label']} ({spec['file']})")
         self._refresh_mt_manager()
 
+    def _select_tts_quant(self, key):
+        key = tts_quant_key(key)
+        if key == "IQ4_XS" and is_blackwell(getattr(self, "gpu_cc", None)):
+            use_safe = self._dialog(
+                "OpenDub — Qwen3-TTS quant",
+                "IQ4_XS is not recommended on NVIDIA Blackwell (RTX 50-series / sm_120): "
+                "IQ4_XS CUDA kernels have known issues there, so llama.cpp falls back to slower paths.\n\n"
+                "Use Q4_K_M instead?",
+                yesno=True, ok_text="Use Q4_K_M", cancel_text="Keep IQ4_XS")
+            if use_safe:
+                key = "Q4_K_M"
+        spec = tts_model_spec(key)
+        changed = (key != self._tts_quant_key()) or (self.cfg.get("tts_quant") != key)
+        self.cfg["tts_quant"] = key
+        self._save_cfg()
+        if changed:
+            if self.engine is not None:
+                self._ui_log(f"TTS model → {spec['label']} ({spec['file']}) — stop and start dubbing to apply")
+            else:
+                self._ui_log(f"TTS model → {spec['label']} ({spec['file']})")
+        self._refresh_mt_manager()
+
     def _select_whisper_model(self, key):
         key = key if key in WHISPER_INFO else "large-v3"
         changed = (self.v_model.get() != key) or (self.cfg.get("model") != key)
@@ -6218,16 +6422,18 @@ class OpenDubApp(_TkStub):
     def _component_manager_download(self, key):
         if getattr(self, "_component_setup_downloading", None):
             return
-        if getattr(self, "_mt_setup_downloading", None) or getattr(self, "_whisper_setup_downloading", None):
+        if (getattr(self, "_mt_setup_downloading", None) or getattr(self, "_whisper_setup_downloading", None)
+                or getattr(self, "_tts_setup_downloading", None)):
             return
         self._component_setup_downloading = key
         self._refresh_mt_manager()
         model = self.v_model.get()
+        tts_key = self._tts_quant_key()
 
         def work():
             ok = False
             try:
-                ok = download_component(key, model, self._ui_log)
+                ok = download_component(key, model, self._ui_log, tts_quant=tts_key)
             except Exception as e:
                 self._ui_log(f"setup: {key} download failed: {_short_err(e)}")
             finally:
@@ -6235,9 +6441,33 @@ class OpenDubApp(_TkStub):
 
         threading.Thread(target=work, daemon=True, name="opendub-component-download").start()
 
+    def _tts_manager_download(self, key):
+        key = tts_quant_key(key)
+        if getattr(self, "_tts_setup_downloading", None):
+            return
+        if (getattr(self, "_mt_setup_downloading", None) or getattr(self, "_whisper_setup_downloading", None)
+                or getattr(self, "_component_setup_downloading", None)):
+            return
+        self._tts_setup_downloading = key
+        self._refresh_mt_manager()
+
+        def work():
+            ok = False
+            try:
+                ok = download_tts_model(self._ui_log, key=key)
+            except Exception as e:
+                self._ui_log(f"setup: TTS backbone download failed: {_short_err(e)}")
+            finally:
+                self.ui_q.put(("tts_manager_done", (key, ok)))
+
+        threading.Thread(target=work, daemon=True, name="opendub-tts-download").start()
+
     def _whisper_manager_download(self, key):
         key = key if key in WHISPER_INFO else "large-v3"
         if getattr(self, "_whisper_setup_downloading", None):
+            return
+        if (getattr(self, "_tts_setup_downloading", None) or getattr(self, "_mt_setup_downloading", None)
+                or getattr(self, "_component_setup_downloading", None)):
             return
         self._whisper_setup_downloading = key
         self._refresh_mt_manager()
@@ -6257,6 +6487,9 @@ class OpenDubApp(_TkStub):
         key = mt_model_key(key)
         if getattr(self, "_mt_setup_downloading", None):
             return
+        if (getattr(self, "_tts_setup_downloading", None) or getattr(self, "_whisper_setup_downloading", None)
+                or getattr(self, "_component_setup_downloading", None)):
+            return
         self._mt_setup_downloading = key
         self._refresh_mt_manager()
 
@@ -6270,6 +6503,58 @@ class OpenDubApp(_TkStub):
                 self.ui_q.put(("mt_manager_done", (key, ok)))
 
         threading.Thread(target=work, daemon=True, name="opendub-mt-download").start()
+
+    def _delete_tts_model(self, key):
+        key = tts_quant_key(key)
+        spec = tts_model_spec(key)
+        path = spec["path"]
+        active = self._tts_quant_key()
+        if key == active and self.engine is not None:
+            self._dialog("OpenDub — Qwen3-TTS models",
+                         "Stop dubbing before deleting the currently selected TTS model.")
+            return
+        fallback = next((k for k in TTS_MODELS if k != key and tts_model_ok(k)), None)
+        if key == active:
+            if fallback is None:
+                self._dialog(
+                    "OpenDub — Qwen3-TTS models",
+                    f"Cannot delete {spec['label']}: it is the selected model and no other TTS quant "
+                    "is installed.\n\nDownload another quant first, or select it before deleting this one.")
+                return
+            msg = (f"{spec['label']} is the selected TTS model.\n\n"
+                   f"Delete {spec['file']} and switch to {tts_model_spec(fallback)['label']}?")
+            if not self._dialog("OpenDub — delete TTS model", msg, yesno=True):
+                return
+        else:
+            msg = (f"Delete {spec['label']} ({spec['file']}, {format_mt_size(spec['size'])})?\n\n"
+                   "It will need to be downloaded again to use it.")
+            if not self._dialog("OpenDub — delete TTS model", msg, yesno=True):
+                return
+        try:
+            if (self.engine is None and getattr(self.server, "loaded_key", None) == key
+                    and tts_healthy(0.3)):
+                self.server.stop(self._ui_log, own_only=True)
+                self.server.loaded_key = None
+        except Exception:
+            pass
+        try:
+            removed = False
+            for target in (path, path.with_suffix(path.suffix + ".part")):
+                if target.exists():
+                    target.unlink()
+                    removed = True
+            if not removed:
+                raise FileNotFoundError(spec["file"])
+        except Exception as e:
+            self._dialog("OpenDub — delete failed",
+                         f"Could not delete {spec['file']}:\n{_short_err(e)}\n\n"
+                         "Stop dubbing / TTS server and try again.")
+            return
+        if key == active and fallback:
+            self.cfg["tts_quant"] = fallback
+            self._save_cfg()
+        self._ui_log(f"TTS model deleted: {spec['label']} ({spec['file']})")
+        self._refresh_mt_manager()
 
     def _delete_mt_model(self, key):
         key = mt_model_key(key)
@@ -6330,7 +6615,7 @@ class OpenDubApp(_TkStub):
             d = find_llama_dir()
             return [d] if d is not None else []
         if key == "tts_model":
-            return [TTS_MODEL]
+            return [tts_model_path(self._tts_quant_key())]
         if key == "tts_mmproj":
             return [TTS_MMPROJ]
         if key == "gender":
@@ -6362,7 +6647,7 @@ class OpenDubApp(_TkStub):
             return
         labels = {
             "llama": "llama.cpp runtime",
-            "tts_model": "Qwen3-TTS backbone",
+            "tts_model": f"Qwen3-TTS {self._tts_quant_key()} backbone",
             "tts_mmproj": "Qwen3-TTS mmproj",
             "whisper": f"Whisper {self.v_model.get()} (Hugging Face cache)",
             "gender": "gender voice classifier",
@@ -6447,19 +6732,22 @@ class OpenDubApp(_TkStub):
             old_children = list(top.winfo_children())
             outer = None
             model = self.v_model.get()
-            st = components_status(model)
+            tts_active = self._tts_quant_key()
+            st = components_status(model, tts_active)
             active = self._mt_model_key()
             downloading = getattr(self, "_mt_setup_downloading", None)
+            tts_downloading = getattr(self, "_tts_setup_downloading", None)
+            tts_ok = tts_model_ok(tts_active)
             whisper_active = model if model in WHISPER_INFO else "large-v3"
             whisper_downloading = getattr(self, "_whisper_setup_downloading", None)
             component_downloading = getattr(self, "_component_setup_downloading", None)
-            any_downloading = bool(downloading or whisper_downloading or component_downloading)
+            any_downloading = bool(downloading or tts_downloading or whisper_downloading or component_downloading)
             setup_busy = self._setup_thread is not None and self._setup_thread.is_alive()
             outer = tk.Frame(top, bg=P["bg"], padx=14, pady=10)
             tk.Label(outer, text="Setup / Models", bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 11, "bold"), anchor="w").pack(fill="x")
-            tk.Label(outer, text="One line per item. Use the Hy-MT3 dropdown to choose the translator quant; "
-                                  "Delete removes files on disk (they can be downloaded again).",
+            tk.Label(outer, text="One line per item. Use the Qwen3-TTS / Whisper / Hy-MT3 dropdowns to choose "
+                                  "models and quants; Delete removes files on disk (they can be downloaded again).",
                      bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8), justify="left",
                      wraplength=640, anchor="w").pack(fill="x", pady=(2, 8))
 
@@ -6500,10 +6788,14 @@ class OpenDubApp(_TkStub):
                           "Local inference server used by Qwen3-TTS and the Hy-MT3 translator. "
                           "Auto-selects a CUDA/Vulkan/CPU build for this PC. Required for dubbing; "
                           "deleting frees disk space and you must Download it again before TTS/translation work."),
-                "tts_model": ("Qwen3-TTS backbone (1.72 GB)",
-                              "Text-to-speech voice model (Qwen3-TTS-12Hz-1.7B-Base Q8_0). Converts "
-                              "translated text into the spoken dub using the selected voice. Required; "
-                              "runs on GPU via llama-server (CPU fallback possible)."),
+                "tts_model": ("Qwen3-TTS backbone",
+                              "Text-to-speech voice model (Qwen3-TTS-12Hz-1.7B-Base). Converts translated "
+                              "text into the spoken dub using the selected voice. Quants: Q8_0 (~1.72 GB) "
+                              "highest quality default; IQ4_XS (~886 MiB) recommended low-VRAM pick with "
+                              "quality near/above Q4_K_M; Q4_K_M (~988 MiB) safe fallback. Use Q4_K_M or "
+                              "Q8_0 instead of IQ4_XS on NVIDIA Blackwell (RTX 50-series, sm_120): IQ4_XS "
+                              "CUDA kernels have known issues there, forcing slower paths. Shares the "
+                              "Q8_0 mmproj companion; selection saved as tts_quant and applies next Start."),
                 "tts_mmproj": ("Qwen3-TTS mmproj (0.42 GB)",
                                "Multimodal projector paired with the Qwen3-TTS backbone for voice "
                                "conditioning/reference audio. Required together with the backbone."),
@@ -6546,7 +6838,7 @@ class OpenDubApp(_TkStub):
                           disabledforeground=P["dim"], relief="flat", bd=0,
                           padx=7, pady=1, font=(UI_FAMILY, 8)).pack(padx=1, pady=1)
 
-            order = ["llama", "tts_model", "tts_mmproj", "voice_ref", "__whisper__",
+            order = ["llama", "__tts__", "tts_mmproj", "voice_ref", "__whisper__",
                      "__translator__", "gender", "diarize", "background"]
             disp_to_key = {}
             key_to_disp = {}
@@ -6556,8 +6848,45 @@ class OpenDubApp(_TkStub):
                 disp = f"{key} — {status} ({meta['dl']})"
                 disp_to_key[disp] = key
                 key_to_disp[key] = disp
+            tts_disp_to_key = {}
+            tts_key_to_disp = {}
+            for key in TTS_MODELS:
+                meta = tts_model_meta(key)
+                status = "installed" if tts_model_ok(key) else "download"
+                disp = f"{key} — {status} ({meta['dl']})"
+                if key == "IQ4_XS" and is_blackwell(getattr(self, "gpu_cc", None)):
+                    disp += " ⚠ Blackwell: use Q4_K_M"
+                tts_disp_to_key[disp] = key
+                tts_key_to_disp[key] = disp
             for key in order:
                 inner = make_row()
+                if key == "__tts__":
+                    add_check(inner, tts_ok)
+                    tk.Label(inner, text="Qwen3-TTS:", bg=P["field"], fg=P["fg"],
+                             font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    self._info_btn(inner, *infos["tts_model"]).pack(side="left", padx=(1, 0))
+                    tcombo = ttk.Combobox(inner, state="readonly", width=36,
+                                          values=[tts_key_to_disp[k] for k in TTS_MODELS])
+                    tcombo.set(tts_key_to_disp.get(tts_active, ""))
+                    tcombo.bind("<<ComboboxSelected>>",
+                                lambda _e, c=tcombo, cur=tts_active: self._select_tts_quant(
+                                    tts_disp_to_key.get(c.get(), cur)))
+                    tcombo.pack(side="left", padx=(8, 0))
+                    if tts_downloading == tts_active:
+                        tstate = "downloading…"
+                    else:
+                        tstate = "installed" if tts_ok else "not downloaded"
+                    tk.Label(inner, text=tstate, bg=P["field"], fg=P["dim"],
+                             font=(UI_FAMILY, 8)).pack(side="left", padx=(8, 0))
+                    if not tts_ok:
+                        add_download_button(inner,
+                                            lambda k=tts_active: self._tts_manager_download(k),
+                                            disabled=any_downloading or setup_busy)
+                    else:
+                        ttk.Button(inner, text="Delete", width=7,
+                                   command=lambda: self._delete_tts_model(self._tts_quant_key()),
+                                   state=("disabled" if any_downloading or setup_busy else "normal")).pack(side="right")
+                    continue
                 if key == "__whisper__":
                     wok = whisper_cached(whisper_active)
                     add_check(inner, wok)
@@ -6640,17 +6969,21 @@ class OpenDubApp(_TkStub):
             foot.pack(fill="x", pady=(8, 0))
             if downloading:
                 status_text = f"Downloading {mt_model_spec(downloading)['file']}… (see log)"
+            elif tts_downloading:
+                status_text = f"Downloading {tts_model_spec(tts_downloading)['file']}… (see log)"
             elif whisper_downloading:
                 status_text = f"Downloading Whisper {whisper_downloading}… (see log)"
             elif component_downloading:
                 status_text = f"Downloading {component_downloading}… (see log)"
             else:
-                status_text = (f"Selected translator: {mt_model_spec(active)['label']} · "
+                status_text = (f"TTS: {tts_model_spec(tts_active)['label']} · "
+                               f"Translator: {mt_model_spec(active)['label']} · "
                                f"Whisper: {whisper_active}")
             tk.Label(foot, text=status_text, bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 8)).pack(side="left")
             ttk.Button(foot, text="Close", command=self._close_mt_manager).pack(side="right")
-            if any(not ok for ok in st.values()) or not whisper_cached(whisper_active) or not mt_model_ok(active):
+            if (any(not ok for ok in st.values()) or not whisper_cached(whisper_active)
+                    or not mt_model_ok(active) or not tts_ok):
                 busy = any_downloading or setup_busy
                 ttk.Button(foot, text="Download all missing models",
                            command=lambda: self._download_missing_components(confirm=True),
@@ -7122,7 +7455,7 @@ class OpenDubApp(_TkStub):
         if cfg.get("capture_mode") == "mic" and not cfg.get("mic_device"):
             self._dialog("OpenDub", "Microphone mode: pick an input device from the list (or click Refresh).")
             return
-        st = components_status(cfg["model"])
+        st = components_status(cfg["model"], tts_quant_key(cfg.get("tts_quant")))
         if not (st["llama"] and st["tts_model"] and st["tts_mmproj"]):
             self._dialog("OpenDub", "Models/runtime missing — click 'Setup / Models…' to download them.")
             return
