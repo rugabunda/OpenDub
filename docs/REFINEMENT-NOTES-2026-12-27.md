@@ -103,7 +103,7 @@ python scripts/run_overlap_benchmark.py --capture-dir <capture> --out-dir <dir> 
 | large-v3 | 0.3 | .7508 | .7262 | .7889 | .5714 | 9 / 13 / 6 |
 | large-v3 | 0.5 | .7593 | .7354 | .8039 | **.5952** | 9 / 12 / 7 |
 
-**Capture-5 first 30 min (`debug-live5-20261227-1943`)** — 26 analyzed boundaries, 77.6 s medium / 79.4 s large-v3; artifacts `recordings/overlap-study-20261228-live5-30min/{medium_cuda_float16,large-3_cuda_float16}/` (actual folder `large-v3_cuda_float16`):
+**Capture-5 first 30 min (`debug-live5-20261227-1943`)** — 26 analyzed boundaries, 77.6 s medium / 79.4 s large-v3; artifacts `recordings/overlap-study-20261228-live5-30min/{medium_cuda_float16,large-v3_cuda_float16}/`:
 
 | Model | Overlap | F1 | Recall | Precision | Leading recall | vs 0 s (better/worse/tied) |
 |---|---:|---:|---:|---:|---:|---|
