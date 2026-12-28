@@ -1794,6 +1794,26 @@ for _lang, (_lbl, _body) in _ENGLISH_MT_T.items():
 for _lang, _body in _TARGET_INFO_T.items():
     UI_STRINGS.setdefault(_lang, {})[_INFO_EN[9]] = _body
 
+_SPEED_EN = (
+    "Dubbed voice playback speed (1.000–2.000×, steps of 0.025). Uses pitch-preserving "
+    "time-stretch (WSOLA): tempo changes but pitch and tone stay the same. 1.000× is the "
+    "original audio; changes apply from the next dubbed chunk."
+)
+_SPEED_T = {
+    "es": ("Velocidad", "Velocidad de reproducción de la voz doblada (1,000–2,000×, pasos de 0,025). Usa estiramiento temporal con preservación de tono (WSOLA): cambia el tempo pero el tono y el timbre se mantienen. 1,000× es el audio original; los cambios se aplican desde el siguiente fragmento doblado."),
+    "fr": ("Vitesse", "Vitesse de lecture de la voix doublée (1,000–2,000×, pas de 0,025). Utilise un étirement temporel préservant la hauteur (WSOLA) : le tempo change mais la hauteur et le timbre restent identiques. 1,000× correspond à l’audio d’origine ; les changements s’appliquent à partir du segment doublé suivant."),
+    "de": ("Geschwindigkeit", "Wiedergabegeschwindigkeit der synchronisierten Stimme (1,000–2,000×, Schritte von 0,025). Nutzt tonhöhenerhaltendes Time-Stretching (WSOLA): Das Tempo ändert sich, Tonhöhe und Klang bleiben gleich. 1,000× ist das Originalaudio; Änderungen gelten ab dem nächsten synchronisierten Abschnitt."),
+    "it": ("Velocità", "Velocità di riproduzione della voce doppiata (1,000–2,000×, passi di 0,025). Usa time-stretch che preserva l’altezza (WSOLA): cambia il tempo ma intonazione e timbro restano uguali. 1,000× è l’audio originale; le modifiche si applicano dal successivo segmento doppiato."),
+    "pt": ("Velocidade", "Velocidade de reprodução da voz dublada (1,000–2,000×, passos de 0,025). Usa alongamento temporal que preserva o tom (WSOLA): o tempo muda, mas tom e timbre permanecem iguais. 1,000× é o áudio original; alterações valem a partir do próximo trecho dublado."),
+    "ru": ("Скорость", "Скорость воспроизведения дублированного голоса (1,000–2,000×, шаг 0,025). Использует растяжение времени с сохранением высоты тона (WSOLA): темп меняется, а высота и тембр остаются прежними. 1,000× — исходное аудио; изменения применяются со следующего дублированного фрагмента."),
+    "ja": ("速度", "吹き替え音声の再生速度（1.000～2.000×、0.025 刻み）。ピッチを保つタイムストレッチ（WSOLA）を使用し、テンポだけが変わり、ピッチと音質はそのままです。1.000× は元の音声で、変更は次の吹き替えチャンクから適用されます。"),
+    "ko": ("속도", "더빙 음성 재생 속도(1.000~2.000×, 0.025 단위). 피치를 보존하는 타임 스트레치(WSOLA)를 사용해 템포만 바뀌고 피치와 음색은 그대로 유지됩니다. 1.000×는 원본 오디오이며 변경은 다음 더빙 청크부터 적용됩니다."),
+    "zh": ("速度", "配音播放速度（1.000–2.000 倍，步进 0.025）。使用保持音高的时间伸缩（WSOLA）：只改变速度，音高和音色保持不变。1.000× 为原始音频；更改从下一个配音片段开始生效。"),
+    "ar": ("السرعة", "سرعة تشغيل الصوت المدبلج (1.000–2.000×، بخطوات 0.025). يستخدم تمددًا زمنيًا يحافظ على النغمة (WSOLA): يتغير الإيقاع فقط وتبقى النغمة والجرس كما هما. 1.000× هو الصوت الأصلي؛ تُطبَّق التغييرات بدءًا من المقطع المدبلج التالي."),
+}
+for _lang, (_lbl, _body) in _SPEED_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({"Speed": _lbl, _SPEED_EN: _body})
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
@@ -1825,6 +1845,7 @@ INFO_TIPS = {
     "customref": (_INFO_EN[2], _INFO_EN[19]),
     "vol": ("Vol", _INFO_EN[20]),
     "bgvol": ("Bg", _INFO_EN[21]),
+    "speed": ("Speed", _SPEED_EN),
     "uilang": ("UI:", _INFO_EN[22]),
     "autostart": ("auto-start server", _INFO_EN[23]),
     "dark": ("Dark mode", _INFO_EN[24]),

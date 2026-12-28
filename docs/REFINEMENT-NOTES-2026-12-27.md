@@ -42,10 +42,21 @@
   - Phase 5: baseline registry maintained; B4 current. Installed copy synced with B4 code + English transcribe→Hy-MT3 default (loads after next user restart); live UI unchanged until restart.
 - **Still open (see per-phase execution logs below and earlier plan sections kept as historical):**
   - VAD parameter grid (`VadOptions`); CPU small `c0031` low-confidence false drop (real speech, retry 2 segments dropped). **VAD-scaled retry evidence checked (cached decodes, 140 clips × small/medium/large-v3): 0 accept changes** vs wall-duration scaling because retry text rejected by the confidence gate is empty/short; no code change (revisit only on a dataset with non-empty rejected retry text).
-  - Deterministic-decode overlap A/B; tolerant overlap-prefix alignment; `is_near_duplicate` threshold/window ablation; short-block repetition loop refinement; genuine singing/chant false-positive protections.
+  - Deterministic-decode overlap A/B on saved captures (plan above); tolerant overlap-prefix alignment; `is_near_duplicate` threshold/window ablation; short-block repetition loop refinement; genuine singing/chant false-positive protections.
   - Capture-5 residuals: live 19:58:31 orphan hallucination (“Thank you for watching.” re-emerged after 10 min; duplicate window only last 3 chunks); replay 20:41:32 false duplicate from substring match (new words `my hair` dropped); replay 20:46:38 110× collapse to “a long,” (truncation risk); 19:56 chunk A/B/C instability. All targeted clips in `live5-review-20261227/`.
   - Music/speech separation root cause; remaining quiet/noisy speech misses including B4 live false rejections at 18:00:41 (real Beirut-port-explosion speech, low-confidence dropped), 18:36:20 (“Saudi Arabia broke up two bridges…”), 20:27:11/29 plausible speech, plus ambiguous `18:22:19 Al-Fatiha` 2.6 s reject and CPU small `c0031`; downstream Hy-MT3 context/glossary misses (e.g. `مسيّرات` drones → “missiles”); controlled realtime-paced `DubEngine` backlog/`_GAP` test; non-English/auto language/non-Arabic source validation; live verification of English transcribe→Hy-MT3 default + Record output sidecars after user restart; second-stream/language external holdout; human audit of 22 disputed clips and saved review clips (`live3/4/5-review-20261227`).
 - **Note on stale text below:** earlier “Still to verify / next refinements” and phase plan wording that names B2/B3 as current are retained as historical snapshots; use the baseline registry + execution logs + this snapshot for present status.
+
+## Planned — offline deterministic overlap benefit study (added 2026-12-28)
+
+Goal: determine whether boundary overlap actually rescues clipped boundary words (not just strips repeated boundary text) using **saved captures only** — no live rerun, no app restart.
+
+- **Sources:** old 5 h capture (`debug-20261227-0026`) and live captures 1–6 (`recordings/debug-live*`), full segmented WAVs + logs/review clips.
+- **Controlled boundary set:** extract exact max-cut boundary windows from saved audio with both preceding and following context; pair identical source audio for overlap **0 vs 0.3 vs 0.5 s**.
+- **Determinism:** decode with `temperature=0` only (disable Whisper temperature fallback) so A/B variation is from overlap, not decode noise; cache raw decodes where useful.
+- **Reference:** wider-context transcript (large-v3 over full boundary context) or human-reviewed clips; measure boundary-word completion/recall/error at the cut, clipped fragments, duplicate boundary words, emitted/empty/retry counts, hallucination/suspicious outputs.
+- **Sequence check:** rerun `replay_pipeline.py sequence` offline on complete saved sessions with deterministic decode at overlap 0/0.3/0.5 and compare to exact transcript/boundary metrics.
+- **Artifacts:** save paired review clips for every mismatch under untracked `recordings/overlap-review-...`; record aggregate results + any baseline change (new B5 only if justified) in the registry. Currently overlap benefit is **unproven**; this study closes the measurement gap.
 
 ## Baseline registry
 

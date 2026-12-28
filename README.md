@@ -245,6 +245,12 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 - **Optional GPU mode:** set `"keep_background_device": "cuda"` in `opendub-config.json` while OpenDub is closed, and ensure a CUDA-enabled ONNX Runtime (`onnxruntime-gpu`) is installed. GPU mode needs about **8 GB of free VRAM** and automatically falls back to CPU when unavailable.
 - Separation is source-dependent: heavy reverb, overlapping vocals, or speech-like sound effects can leave artifacts. Toggle it off live if a stream sounds better without it.
 
+### Playback speed
+
+- **Speed** (below **Bg** in the controls bar): dubbed voice playback speed, **1.000–2.000×** in **0.025** steps, default **1.000×**.
+- Uses pitch-preserving time-stretch (WSOLA): tempo changes while pitch and timbre stay unchanged; **1.000×** passes audio through untouched.
+- Applies live from the next dubbed chunk (saved as `playback_speed`) and is included in recorded output; background bed stays at normal speed.
+
 ## Settings reference
 
 ### What applies live vs. on the next dub
@@ -254,7 +260,7 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 - Capture mode, App to capture, Loopback device, Microphone, and Mute mic while dub plays (re-targets capture in place; the guard applies immediately)
 - Target language and **Hy-MT3 for English** (reuse the loaded Whisper model; start/stop Hy-MT3 as needed)
 - Lock (when Source language is Auto)
-- Vol, Bg, Keep background music/noise, Match voice to speaker gender, Different voice per speaker, Collapse repeated text
+- Vol, Bg, Speed (next chunk), Keep background music/noise, Match voice to speaker gender, Different voice per speaker, Collapse repeated text
 
 **Applies to the next dub (Stop → Start):**
 
@@ -284,7 +290,7 @@ Whisper transcription uses base-audio VAD prechecking (<1.0 s speech skipped; B4
 - **Record output** (checkbox beside **Start/Stop**, below the status line): records the dubbed playback voice (mono 48 kHz 16-bit WAV, after **Vol**) to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav`. The recording timeline is continuous realtime (silence gaps included).
 - Toggling it on during a dub includes up to **15 s of pre-roll** already played; toggling off or stopping dubbing finalizes the file and logs its path.
 - Sidecars share the recording name: `.json` (settings metadata + cue timestamps), `.srt`, and `.vtt` with chunk-level transcript timing aligned to the WAV timeline.
-- The checkbox state persists via `record_output` (default off). The background music/noise bed is not mixed into the recording.
+- The checkbox state persists via `record_output` (default off). The background music/noise bed is not mixed into the recording. Playback speed is applied to the recorded dub audio (the `.json` metadata includes `playback_speed`).
 
 ### Window, theme, and server options
 
@@ -360,6 +366,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `ramp_up` | `true` | Fresh-start max-cut ramp adapted to `maxseg` + `silence` (e.g. 2.7 → 4.1 → 6.1 → 9.0 s); footer/engine checkbox applies on next dub |
 | `warmup_whisper` | `true` | Preload and warm Whisper in parallel with TTS/translator server startup; checkbox in Engine panel applies next Start |
 | `volume` / `background_volume` | `100` / `100` | Dub and background-bed playback volume (0–100) |
+| `playback_speed` | `1.0` | Dubbed voice playback speed (1.000–2.000×, 0.025 steps; pitch-preserving WSOLA; applies next chunk and to recorded output) |
 | `voice_label`, `ref_path`, `ref_text` | `Realtime clone (unlimited live speakers)` / empty | Selected voice label (`Realtime clone (unlimited live speakers)`, `Realtime clone (up to 8 live speakers)`, `Realtime clone (1 live speaker)` while diarization is off, `Bundled voice (reference clip)`, a preset, or custom), custom reference file, and optional custom transcript |
 | `gender_match` / `speaker_voices` | `false` / `false` | Per-chunk gender voice matching / session speaker voice assignment |
 | `collapse_repeats` | `true` | Whisper repetition-loop guard |
@@ -553,6 +560,7 @@ python opendub.pyw --selftest
 | `scripts/chunker.py` | VAD chunker, overlap settings, adaptive Ramp up limits |
 | `scripts/voice_book.py` | Live speech trimming, reference assembly, WAV encoding, `LiveVoiceBook` |
 | `scripts/config_store.py` | Config normalization/migrations and live auto-reset timing helpers |
+| `scripts/audio_speed.py` | Pitch-preserving playback speed: WSOLA time-stretch and 1.000–2.000× (0.025-step) clamping |
 | `scripts/log_util.py` | One-time swallowed-exception logging helper |
 | `scripts/output_recorder.py` | Dub output recorder: realtime timeline, 15 s pre-roll, WAV + JSON/SRT/VTT cue sidecars |
 | `scripts/capture_stream.py` | Debug source-stream capture: rotating 16 kHz WAV segments, session/status metadata, OpenDub log event flags |

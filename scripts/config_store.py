@@ -1,6 +1,7 @@
 """Config value parsing, periodic live-voice reset timing, and config normalization/migrations."""
 from __future__ import annotations
 
+from audio_speed import clamp_playback_speed
 from chunker import chunk_overlap_seconds
 from tts_models import tts_quant_key
 
@@ -62,6 +63,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["update_manifest_url"] = str(cfg.get("update_manifest_url") or "").strip()
     cfg["volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("volume"), 100.0)))))
     cfg["background_volume"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("background_volume"), 100.0)))))
+    cfg["playback_speed"] = clamp_playback_speed(cfg.get("playback_speed", 1.0))
     ul = str(cfg.get("ui_lang") or "auto").strip().lower()
     cfg["ui_lang"] = ul if (ul == "auto" or ul in ui_lang_codes) else "auto"
     cfg["lang_lock"] = bool(cfg.get("lang_lock", True))

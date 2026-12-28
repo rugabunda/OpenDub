@@ -160,6 +160,10 @@ from voice_book import (  # noqa: E402
 )
 from log_util import log_swallowed_once  # noqa: E402
 from output_recorder import OutputRecorder  # noqa: E402
+from audio_speed import (  # noqa: E402
+    DEFAULT_SPEED, SPEED_MIN, SPEED_MAX, SPEED_STEP, clamp_playback_speed,
+    pitch_preserve_speed,
+)
 
 
 def _ui_target_label(lbl: str) -> str:
@@ -797,6 +801,7 @@ DEFAULTS = {
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
     "background_volume": 100,  # background bed (music/noise layer) playback volume, percent (0-100), applied live
+    "playback_speed": 1.0,     # dub playback speed (1.000-2.000, 0.025 steps), pitch-preserving WSOLA
     "gender_match": False,     # per chunk: pick a male/female bank voice matching the detected speaker gender
     "speaker_voices": False,   # per session speaker (polyvoice diarization): a different bank voice per speaker
     "auto_reset_voices": False,  # Realtime clone: periodically reset live voice profiles while dubbing
@@ -1987,6 +1992,10 @@ class DubEngine:
             self.bed_volume = max(0.0, min(1.0, float(cfg.get("background_volume", 100)) / 100.0))
         except Exception:
             self.bed_volume = 1.0
+        try:
+            self.speed = clamp_playback_speed(cfg.get("playback_speed", DEFAULT_SPEED))
+        except Exception:
+            self.speed = DEFAULT_SPEED
         self._target_lock = threading.Lock()
         self._target_code = resolve_target_code(cfg.get("target_lang"))
         self._target_name = TARGET_NAME_BY_CODE.get(self._target_code, "English")
@@ -2038,6 +2047,13 @@ class DubEngine:
         """Live background bed (music/noise layer) playback volume, 0-100 % (next 0.1 s blocks)."""
         try:
             self.bed_volume = max(0.0, min(1.0, float(percent) / 100.0))
+        except Exception:
+            pass
+
+    def set_speed(self, speed):
+        """Live dub playback speed (1.000-2.000x, 0.025 steps), pitch-preserving (next chunk)."""
+        try:
+            self.speed = clamp_playback_speed(speed)
         except Exception:
             pass
 
@@ -3123,6 +3139,12 @@ class DubEngine:
                     au, text = item
                 else:
                     au, text = item, ""
+                sp = float(getattr(self, "speed", 1.0))
+                if abs(sp - 1.0) > 1e-6:
+                    try:
+                        au = pitch_preserve_speed(au, sp, int(self.out_sr))
+                    except Exception as e:
+                        self.log(f"playback speed error: {_short_err(e)}")
                 self.playing.set()
                 if self.recorder is not None:
                     self.recorder.cue_begin(text)
@@ -3202,6 +3224,12 @@ class DubEngine:
                     au, text = item
                 else:
                     au, text = item, ""
+                sp = float(getattr(self, "speed", 1.0))
+                if abs(sp - 1.0) > 1e-6:
+                    try:
+                        au = pitch_preserve_speed(au, sp, int(self.out_sr))
+                    except Exception as e:
+                        self.log(f"playback speed error: {_short_err(e)}")
                 self.playing.set()
                 if self.recorder is not None:
                     self.recorder.cue_begin(text)
@@ -4321,6 +4349,8 @@ class OpenDubApp(_TkStub):
             "ramp_up": bool(self.v_ramp_up.get()),
             "volume": int(round(fnum(self.v_volume, 100.0))),
             "background_volume": int(round(max(0.0, min(100.0, fnum(self.v_bgvol, 100.0))))),
+            "playback_speed": clamp_playback_speed(self.v_speed.get()
+                                                   if hasattr(self, "v_speed") else DEFAULT_SPEED),
             "minseg": _as_float(self.cfg.get("minseg"), 0.8),
             "auto_server": bool(self.v_auto.get()),
             "auto_update": bool(self.v_auto_update.get()),
@@ -4705,6 +4735,19 @@ class OpenDubApp(_TkStub):
         self.v_bgvol = tk.DoubleVar(value=float(self.cfg.get("background_volume", 100)))
         ttk.Scale(right, from_=0, to=100, variable=self.v_bgvol, length=1,
                   command=self._on_bg_volume).grid(row=2, column=1, sticky="we", pady=(2, 0))
+        txt_sp = ttk.Frame(right)
+        txt_sp.grid(row=3, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
+        ttk.Label(txt_sp, text=_t("Speed"), style="Hint.TLabel").pack(side="left")
+        self._info_btn(txt_sp, *INFO_TIPS["speed"]).pack(side="left", padx=(1, 0))
+        sp_box = ttk.Frame(right)
+        sp_box.grid(row=3, column=1, sticky="w", pady=(2, 0))
+        self.v_speed = tk.StringVar(value=f"{clamp_playback_speed(self.cfg.get('playback_speed', DEFAULT_SPEED)):.3f}")
+        self.sp_speed = ttk.Spinbox(sp_box, from_=SPEED_MIN, to=SPEED_MAX, increment=SPEED_STEP,
+                                    width=6, textvariable=self.v_speed, command=self._on_speed_change)
+        self.sp_speed.pack(side="left")
+        self.sp_speed.bind("<FocusOut>", self._on_speed_change)
+        self.sp_speed.bind("<Return>", self._on_speed_change)
+        ttk.Label(sp_box, text="×", style="Hint.TLabel").pack(side="left", padx=(2, 0))
         self._vol_label()
 
         # log + footer (update controls left, resize grip right)
@@ -4816,6 +4859,25 @@ class OpenDubApp(_TkStub):
                 self.engine.set_bed_volume(self.v_bgvol.get())
             except Exception:
                 pass
+
+    def _on_speed_change(self, *_):
+        """Playback speed spinner: clamp, quantize to 0.025, save, apply to live engine."""
+        try:
+            cur = clamp_playback_speed(self.cfg.get("playback_speed", DEFAULT_SPEED))
+        except Exception:
+            cur = DEFAULT_SPEED
+        val = clamp_playback_speed(self.v_speed.get(), default=cur)
+        self.v_speed.set(f"{val:.3f}")
+        if abs(val - cur) < 1e-9:
+            return
+        self.cfg["playback_speed"] = val
+        if self.engine is not None:
+            try:
+                self.engine.set_speed(val)
+            except Exception:
+                pass
+        self._ui_log(f"playback speed: {val:.3f}× (pitch preserved; applies from the next chunk)")
+        self._save_cfg()
 
     def _thr_label(self):
         try:
@@ -4996,6 +5058,7 @@ class OpenDubApp(_TkStub):
             "app_pid": int(c.get("app_pid") or 0),
             "output": c.get("output", ""),
             "volume": int(c.get("volume", 100) or 0),
+            "playback_speed": clamp_playback_speed(c.get("playback_speed", DEFAULT_SPEED)),
             "keep_background": bool(c.get("keep_background", False)),
         }
 
