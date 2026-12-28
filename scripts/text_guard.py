@@ -110,6 +110,23 @@ def is_near_duplicate(norm_a: str, norm_b: str, threshold: float = 0.86,
     return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
+def duplicate_source(norm: str, recent_norms, *, memory=(), now: float | None = None,
+                     memory_age_s: float = 0.0, substring_coverage_cut: float = 0.0) -> str | None:
+    """Return 'recent' if norm matches last emitted texts, 'memory' if it matches a recent
+    duplicate-skipped text within memory_age_s, else None. `memory` is [(norm, timestamp)]."""
+    if not norm:
+        return None
+    for p in recent_norms:
+        if is_near_duplicate(norm, p, substring_coverage_cut=substring_coverage_cut):
+            return "recent"
+    if memory_age_s > 0.0 and memory and now is not None:
+        for p, ts in reversed(memory):
+            if now - ts <= memory_age_s and is_near_duplicate(
+                    norm, p, substring_coverage_cut=substring_coverage_cut):
+                return "memory"
+    return None
+
+
 def collapse_repeats(text: str, refined: bool = False):
     """Collapse Whisper repetition loops inside one transcript (e.g. a music/silence chunk where the
     model loops the same sentence 13x). Returns (cleaned_text, removed_count).

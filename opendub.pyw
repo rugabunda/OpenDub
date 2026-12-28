@@ -152,7 +152,7 @@ from tts_models import (  # noqa: E402
     tts_quant_key, tts_model_meta, is_blackwell,
 )
 from model_recommend import recommend_models, describe_recommendation, default_lang_lock  # noqa: E402
-from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate  # noqa: E402
+from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate, duplicate_source  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -2405,12 +2405,15 @@ class DubEngine:
         lang_arg = None if lang == "auto" else lang
         switch_candidate = None     # unlocked Auto: first confident chunk proposing a language switch
         recent = []         # last emitted normalized texts (appended on TTS success); cleared on gaps
+        recent_dups = []    # [(norm, epoch)] recently skipped duplicate texts (B7 memory)
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         whisper_policy = get_whisper_policy()
+        dup_mem_size = int(getattr(whisper_policy, "duplicate_memory_size", 0) or 0)
+        dup_mem_age = float(getattr(whisper_policy, "duplicate_memory_age_s", 0.0) or 0.0)
         overlap_state = OverlapState(int(round(effective_overlap_seconds(cfg) * 16000)))
         with self._overlap_cfg_lock:
             overlap_cfg_version = self._overlap_cfg_version
@@ -2702,8 +2705,17 @@ class DubEngine:
             # must never mark a long, different sentence as duplicate just because it contains those letters.
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
             dup_cov_cut = getattr(whisper_policy, "duplicate_substring_coverage_cut", 0.0)
-            if norm and any(is_near_duplicate(norm, p, substring_coverage_cut=dup_cov_cut) for p in recent):
+            now_dup = time.time()
+            if dup_mem_age > 0 and recent_dups:
+                recent_dups[:] = [(p, ts) for p, ts in recent_dups if now_dup - ts <= dup_mem_age]
+            dup_src = duplicate_source(norm, recent, memory=recent_dups, now=now_dup,
+                                       memory_age_s=dup_mem_age,
+                                       substring_coverage_cut=dup_cov_cut)
+            if dup_src:
                 self.log(f"skipped duplicate | {text}")
+                if dup_src == "recent" and dup_mem_size > 0:
+                    recent_dups.append((norm, now_dup))
+                    recent_dups[:] = recent_dups[-dup_mem_size:]
                 continue
             # Only max-cut chunks that survived guards seed overlap; the tail is paired with the
             # accepted source text so the next chunk can strip repeated boundary words safely.

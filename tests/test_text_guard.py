@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from text_guard import (  # noqa: E402
-    accepted_transcript, collapse_repeats, is_near_duplicate, retry_transcript_ok,
+    accepted_transcript, collapse_repeats, duplicate_source, is_near_duplicate, retry_transcript_ok,
     strip_overlap_prefix, whisper_confidence_limits,
 )
 
@@ -73,6 +73,20 @@ class TextGuardTests(unittest.TestCase):
         # The chant line is preserved.
         chant = "Al-Jalal, Al-Jamal, Al-Salaam, Al-Baha'a, Al-Ruba"
         self.assertEqual(collapse_repeats(chant, refined=True), (chant, 0))
+
+    def test_duplicate_source_memory_window(self):
+        recent = ["someunrelatedrecenttext"]
+        orphan = "thankyouforwatching"
+        memory = [(orphan, 1000.0)]
+        self.assertIsNone(duplicate_source(orphan, recent, memory=memory, now=1000.0, memory_age_s=0.0))
+        self.assertEqual(duplicate_source("thankyouforwatching", recent, memory=memory,
+                                          now=1600.0, memory_age_s=900.0), "memory")
+        self.assertEqual(duplicate_source("thankyouforwatching", recent, memory=memory,
+                                          now=1900.0, memory_age_s=900.0), "memory")
+        self.assertIsNone(duplicate_source("thankyouforwatching", recent, memory=memory,
+                                           now=1910.0, memory_age_s=900.0))
+        self.assertEqual(duplicate_source("thankyouforwatching", [orphan],
+                                          memory=memory, now=5000.0, memory_age_s=900.0), "recent")
 
     def test_overlap_prefix_words(self):
         rest, removed = strip_overlap_prefix("the cat sat on the mat", "on the mat silently")

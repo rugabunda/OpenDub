@@ -34,6 +34,9 @@ class WhisperPolicy:
     duplicate_substring_coverage_cut: float = 0.0
     # B6 repetition guard: short-block loops, protected 2x natural phrases, degenerate discard.
     repetition_refinement: bool = False
+    # B7: remember skipped duplicate texts so orphan repeats after long gaps (e.g. outro music) are caught.
+    duplicate_memory_size: int = 0
+    duplicate_memory_age_s: float = 0.0
     emit_guard_logs: bool = True
     # B3 root-cause gate: require at least this much Silero VAD speech in the base chunk audio
     # (before boundary-overlap prepend). 0 disables the precheck.
@@ -165,8 +168,23 @@ BASELINE_POLICIES: dict[str, WhisperPolicy] = {
         duplicate_substring_coverage_cut=0.5,
         repetition_refinement=True,
     ),
+    # B7 = B6 + time-bounded duplicate-skip memory (last 8, 15 min) for orphan hallucination repeats.
+    "B7": WhisperPolicy(
+        policy_id="B7",
+        vad_filter=True,
+        retry_vad_filter=True,
+        confidence_gate=True,
+        confidence_profiles=_B4_PROFILES,
+        retry_mode="duration_scaled",
+        emit_guard_logs=True,
+        min_speech_s=1.0,
+        duplicate_substring_coverage_cut=0.5,
+        repetition_refinement=True,
+        duplicate_memory_size=8,
+        duplicate_memory_age_s=900.0,
+    ),
 }
-ACTIVE_BASELINE = "B6"
+ACTIVE_BASELINE = "B7"
 
 
 def get_whisper_policy(policy_id: str | None = None) -> WhisperPolicy:

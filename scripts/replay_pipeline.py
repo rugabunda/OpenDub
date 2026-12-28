@@ -31,7 +31,7 @@ if str(SCRIPTS) not in sys.path:
 
 from chunker import OverlapState, _VadChunker, chunk_ramp_limits  # noqa: E402
 from replay_capture import load_segments  # noqa: E402
-from text_guard import collapse_repeats, is_near_duplicate, strip_overlap_prefix  # noqa: E402
+from text_guard import collapse_repeats, is_near_duplicate, duplicate_source, strip_overlap_prefix  # noqa: E402
 from transcribe_policy import (  # noqa: E402
     WhisperPolicy, get_whisper_policy, policy_call_kwargs, transcribe_with_policy,
     vad_speech_seconds,
@@ -637,6 +637,9 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
     overlap_n = int(round(max(0.0, overlap_s) * SAMPLE_RATE))
     overlap_state = OverlapState(overlap_n)
     recent: list[str] = []
+    recent_dups: list[tuple[str, float]] = []
+    dup_mem_size = int(getattr(policy, "duplicate_memory_size", 0) or 0)
+    dup_mem_age = float(getattr(policy, "duplicate_memory_age_s", 0.0) or 0.0)
     wm = _load_model(model, device, compute_type)
     outputs = []
     counts = Counter()
@@ -691,10 +694,20 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                     continue
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
             dup_cov_cut = getattr(policy, "duplicate_substring_coverage_cut", 0.0)
-            if norm and any(is_near_duplicate(norm, p, substring_coverage_cut=dup_cov_cut) for p in recent):
+            now_dup = float(c.get("end_s", 0.0))
+            if dup_mem_age > 0 and recent_dups:
+                recent_dups[:] = [(p, ts) for p, ts in recent_dups if now_dup - ts <= dup_mem_age]
+            dup_src = duplicate_source(norm, recent, memory=recent_dups, now=now_dup,
+                                       memory_age_s=dup_mem_age,
+                                       substring_coverage_cut=dup_cov_cut)
+            if dup_src:
                 rec["status"] = "duplicate"
                 rec["text"] = text
+                rec["duplicate_source"] = dup_src
                 counts["duplicate_skipped"] += 1
+                if dup_src == "recent" and dup_mem_size > 0:
+                    recent_dups.append((norm, now_dup))
+                    recent_dups[:] = recent_dups[-dup_mem_size:]
                 outputs.append(rec)
                 continue
             if c["max_cut"] and overlap_n > 0:
