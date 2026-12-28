@@ -6401,9 +6401,9 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
         if changed:
             if self.engine is not None:
-                self._ui_log(f"TTS model → {spec['label']} ({spec['file']}) — stop and start dubbing to apply")
+                self._ui_log(f"TTS model → {spec['label']} ({spec['file']}) — stop dubbing, then Start to restart TTS on the new quant")
             else:
-                self._ui_log(f"TTS model → {spec['label']} ({spec['file']})")
+                self._ui_log(f"TTS model → {spec['label']} ({spec['file']}) — applies on next Start (restarts TTS server if needed)")
         self._refresh_mt_manager()
 
     def _select_whisper_model(self, key):
@@ -7516,10 +7516,8 @@ class OpenDubApp(_TkStub):
                         warm_state["done"].set()
 
                 threading.Thread(target=_warm_whisper, daemon=True, name="opendub-whisper-warmup").start()
-            ok = tts_healthy()
-            if not ok:
-                # pressing "Start dubbing" always brings the TTS server up (and the app owns it)
-                ok = self._ensure_server()
+            # pressing "Start dubbing" brings the TTS server up and switches it to the selected quant if needed
+            ok = self._ensure_server()
             if not ok:
                 self._ui_log("TTS server could not be started — press 'Start TTS server'")
                 self.ui_q.put(("state", "error: TTS server not running"))
