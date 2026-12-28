@@ -6374,6 +6374,10 @@ class OpenDubApp(_TkStub):
                             on_rms=lambda v: self.ui_q.put(("rms", v)),
                             ref_text=ref_text, preloaded_whisper=preloaded,
                             recorder=self._output_recorder)
+            # The translator server was ensured above before constructing the engine; release the
+            # worker's mt_ready wait now (covers all MT routes, including the new English default).
+            if target_uses_mt(resolve_target_code(cfg.get("target_lang")), cfg):
+                eng.mt_ready()
             self.engine = eng
             eng.start()
             if cfg.get("record_output"):
