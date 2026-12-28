@@ -1,5 +1,22 @@
 # Whisper refinement notes — 2026-12-27
 
+## Autonomous blueprint schedule (2026-12-28 04:42 local)
+
+Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:
+
+| Slot | Local time | Automation ID | Task |
+|---:|---|---|---|
+| 1 | 04:45 | `aut_2bc756b73001FrfG0rSR2dT4iJ` | `is_near_duplicate` threshold/window ablation |
+| 2 | 05:22 | `aut_2bc756b76001fGMt8DTnhOEmhr` | short-block repetition + singing/chant false positives |
+| 3 | 05:57 | `aut_2bc756b770012v9zjVVh65ilj6` | capture-5/6 residuals |
+| 4 | 06:37 | `aut_2bc756b78001BZm896oear46FR` | B4 false-negative speech misses |
+| 5 | 07:22 | `aut_2bc756b79002a07rtJ0A59X60H` | Hy-MT3 context/glossary |
+| 6 | 08:02 | `aut_2bc756b7b001tdJldCC9G8P8sK` | realtime-paced `DubEngine` test |
+| 7 | 08:52 | `aut_2bc756b7c002boCrd62PUtaNIK` | non-English/auto-language/non-Arabic + Record output sidecars |
+| 8 | 09:37 | `aut_2bc756b7d002WfDsReumK2ZYwI` | audit bundle + overlap human-reference validation + completion check |
+
+Each timer prompt includes: dev-only push, no app restart, CPU preferred if live GPU busy, review clips saved, baseline registry preserved, record findings/commit/sync, finish unfinished earlier items before moving on, and schedule a 30-min continuation if incomplete/blocked.
+
 ## Key finding — Whisper direct `translate` vs `transcribe` (2026-12-27, capture-4 18:46 boundary)
 
 - `task="translate"` (what live and replay used) goes straight to English; **both medium and large-v3 mistranslated `مسيّرات` as “cars/vehicles”**.
