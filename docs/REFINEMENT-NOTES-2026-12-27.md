@@ -7,7 +7,7 @@
 - The English meaning (“attacked by drones…”) was our translation of that Arabic transcript, **not Whisper’s English output**.
 - **Conclusion:** `transcribe` is far superior for maintaining actual context — it preserves the source wording instead of letting Whisper’s one-pass translation silently alter meaning.
 - **Caveat:** two-stage `transcribe` → Hy-MT3-1.8B on the unvocalized transcript gave “attacked by **missiles**” (still wrong; `مسيرات` is ambiguous without context/glossary such as `طائرات مسيرة`). Source-fidelity is preserved by `transcribe`, but downstream MT still needs context/glossary or a better translator for accurate English.
-- **Architectural implication:** English targets currently use direct `task=translate` for speed/no MT server; strongly consider moving English to `transcribe` → Hy-MT3 (or another context-preserving MT) in a future baseline/feature, and keep direct translate only as a lightweight fallback.
+- **Architectural implication:** **all targets** should preserve source context via `transcribe` → context-aware MT (or another accurate two-stage translator), not direct one-pass translation. The nine non-English targets already use `transcribe` → Hy-MT3; **English is currently the only outlier** still using direct `task=translate` for speed/no MT server. Consider moving English onto the same two-stage path (with improved context/glossary MT), keeping direct translate only as a lightweight fallback.
 
 ## Status snapshot (2026-12-27 ~19:05; historical sections below are preserved verbatim)
 
