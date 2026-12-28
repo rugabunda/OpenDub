@@ -6444,8 +6444,8 @@ class OpenDubApp(_TkStub):
             P = getattr(self, "_pal", None) or {
                 "bg": "#1e1e22", "fg": "#e8e8ea", "field": "#25252c", "bord": "#3c3c46", "dim": "#9aa4b8"}
             top.configure(bg=P["bg"])
-            for w in top.winfo_children():
-                w.destroy()
+            old_children = list(top.winfo_children())
+            outer = None
             model = self.v_model.get()
             st = components_status(model)
             active = self._mt_model_key()
@@ -6456,7 +6456,6 @@ class OpenDubApp(_TkStub):
             any_downloading = bool(downloading or whisper_downloading or component_downloading)
             setup_busy = self._setup_thread is not None and self._setup_thread.is_alive()
             outer = tk.Frame(top, bg=P["bg"], padx=14, pady=10)
-            outer.pack(fill="both", expand=True)
             tk.Label(outer, text="Setup / Models", bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 11, "bold"), anchor="w").pack(fill="x")
             tk.Label(outer, text="One line per item. Use the Hy-MT3 dropdown to choose the translator quant; "
@@ -6656,7 +6655,22 @@ class OpenDubApp(_TkStub):
                 ttk.Button(foot, text="Download all missing models",
                            command=lambda: self._download_missing_components(confirm=True),
                            state=("disabled" if busy else "normal")).pack(side="right", padx=(0, 6))
+            for w in old_children:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+            outer.pack(fill="both", expand=True)
+            top.update_idletasks()
+            w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+            top.minsize(w, h)
+            top.geometry(f"{w}x{h}")
         except Exception as e:
+            try:
+                if outer is not None and not outer.winfo_ismapped():
+                    outer.destroy()
+            except Exception:
+                pass
             self._ui_log(f"models manager error: {_short_err(e)}")
 
     def _preview_voice(self):
