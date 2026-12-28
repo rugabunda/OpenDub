@@ -11,6 +11,7 @@ import math
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -4867,6 +4868,7 @@ class OpenDubApp(_TkStub):
                              "Some downloads did not finish (network/firewall/disk?).\n\n"
                              "Partial files are kept. Check the log, then click "
                              "'Setup / Models…' to retry — no need to restart OpenDub.")
+            self._refresh_mt_manager()
         elif kind == "mt_done":
             pending = bool(getattr(self, "_restart_after_mt", False)) and self.engine is not None
             self._restart_after_mt = False
@@ -5852,13 +5854,19 @@ class OpenDubApp(_TkStub):
             pass
 
     def _setup_models(self, confirm=True):
+        if confirm:
+            self._mt_model_manager()
+            return
+        self._download_missing_components(confirm=False)
+
+    def _download_missing_components(self, confirm=True):
         model = self.v_model.get()
         st = components_status(model)
         lines = [("✓ " if ok else "✗ ") + COMPONENT_NAMES.get(k, k) + (f" [{model}]" if k == "whisper" else "")
                  for k, ok in st.items()]
         if all(st.values()):
             if confirm:
-                self._mt_model_manager()
+                self._dialog("OpenDub — models", "All components present:\n\n" + "\n".join(lines))
             return
         if self._setup_thread is not None and self._setup_thread.is_alive():
             choice = self._dialog(
@@ -5900,10 +5908,7 @@ class OpenDubApp(_TkStub):
                 f"\n\nWhisper (chosen in Engine dropdown): {model} — {info['dl']}\n" + wlines +
                 "\n\nWill download only the missing items:\n  • " + "\n  • ".join(parts) +
                 "\n\n(already-present components are skipped)  Download now?",
-                yesno=True, extra=("Translator models…", "mt"))
-            if ans == "mt":
-                self._mt_model_manager()
-                return
+                yesno=True)
             if not ans:
                 return
         self._ui_log("setup: checking/downloading missing components…")
@@ -6014,6 +6019,84 @@ class OpenDubApp(_TkStub):
         self._ui_log(f"translator model deleted: {spec['label']} ({spec['file']})")
         self._refresh_mt_manager()
 
+    def _component_delete_targets(self, key):
+        """Files/directories backing a Setup component (empty if not deletable/missing)."""
+        model = self.v_model.get()
+        if key == "llama":
+            d = find_llama_dir()
+            return [d] if d is not None else []
+        if key == "tts_model":
+            return [TTS_MODEL]
+        if key == "tts_mmproj":
+            return [TTS_MMPROJ]
+        if key == "gender":
+            return [GENDER_MODEL]
+        if key == "diarize":
+            return [POLYVOICE_DIR]
+        if key == "background":
+            return [DEMUCS_MODEL]
+        if key == "whisper":
+            try:
+                from huggingface_hub import try_to_load_from_cache
+                found = try_to_load_from_cache(whisper_repo(model), "model.bin")
+                if isinstance(found, str):
+                    cur = Path(found)
+                    for parent in [cur] + list(cur.parents):
+                        if parent.name.startswith("models--"):
+                            return [parent]
+            except Exception:
+                pass
+        return []
+
+    def _delete_component(self, key):
+        targets = [Path(t) for t in self._component_delete_targets(key) if Path(t).exists()]
+        if not targets:
+            self._refresh_mt_manager()
+            return
+        if self.engine is not None:
+            self._dialog("OpenDub — Setup / Models", "Stop dubbing before deleting components.")
+            return
+        labels = {
+            "llama": "llama.cpp runtime",
+            "tts_model": "Qwen3-TTS backbone",
+            "tts_mmproj": "Qwen3-TTS mmproj",
+            "whisper": f"Whisper {self.v_model.get()} (Hugging Face cache)",
+            "gender": "gender voice classifier",
+            "diarize": "speaker diarization models",
+            "background": "background voice remover",
+        }
+        label = labels.get(key, key)
+        extra = "\n".join(f"  {t}" for t in targets[:2])
+        if not self._dialog(
+                "OpenDub — delete component",
+                f"Delete {label}?\n\n{extra}\n\nIt will need to be downloaded again to use it.",
+                yesno=True):
+            return
+        if key in ("llama", "tts_model", "tts_mmproj"):
+            try:
+                if tts_healthy(0.3):
+                    self.server.stop(self._ui_log, own_only=True)
+            except Exception:
+                pass
+            try:
+                if mt_healthy(0.3):
+                    self.mt_server.stop(self._ui_log, own_only=True)
+            except Exception:
+                pass
+        try:
+            for target in targets:
+                if target.is_dir():
+                    shutil.rmtree(target)
+                elif target.exists():
+                    target.unlink()
+        except Exception as e:
+            self._dialog("OpenDub — delete failed",
+                         f"Could not delete {label}:\n{_short_err(e)}\n\n"
+                         "Stop servers or close any process using the files and try again.")
+            return
+        self._ui_log(f"component deleted: {label}")
+        self._refresh_mt_manager()
+
     def _mt_model_manager(self):
         existing = getattr(self, "_mt_mgr", None)
         try:
@@ -6027,7 +6110,7 @@ class OpenDubApp(_TkStub):
             self._mt_mgr = None
         top = tk.Toplevel(self)
         self._mt_mgr = top
-        top.title("OpenDub — Translator models")
+        top.title("OpenDub — Setup / Models")
         top.transient(self)
         top.resizable(False, False)
         top.protocol("WM_DELETE_WINDOW", self._close_mt_manager)
@@ -6059,61 +6142,103 @@ class OpenDubApp(_TkStub):
             top.configure(bg=P["bg"])
             for w in top.winfo_children():
                 w.destroy()
+            model = self.v_model.get()
+            st = components_status(model)
             active = self._mt_model_key()
             downloading = getattr(self, "_mt_setup_downloading", None)
-            outer = tk.Frame(top, bg=P["bg"], padx=16, pady=12)
+            outer = tk.Frame(top, bg=P["bg"], padx=14, pady=10)
             outer.pack(fill="both", expand=True)
-            tk.Label(outer, text="Translator models (Hy-MT3-1.8B)", bg=P["bg"], fg=P["fg"],
+            tk.Label(outer, text="Setup / Models", bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 11, "bold"), anchor="w").pack(fill="x")
-            tk.Label(outer,
-                     text="Select the quant used for transcribe → Hy-MT3 translation. Selection applies on "
-                          "the next Start. Models live in models\\ and can be deleted here.",
-                     bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 9), justify="left",
-                     wraplength=560, anchor="w").pack(fill="x", pady=(4, 10))
-            var = tk.StringVar(value=active)
-            self._mt_mgr_var = var
-            for key, _meta in MT_MODELS.items():
-                spec = mt_model_spec(key)
-                ok = mt_model_ok(key)
+            tk.Label(outer, text="One line per item. Use the Hy-MT3 dropdown to choose the translator quant; "
+                                  "Delete removes files on disk (they can be downloaded again).",
+                     bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8), justify="left",
+                     wraplength=640, anchor="w").pack(fill="x", pady=(2, 8))
+
+            labels = {
+                "llama": "llama.cpp runtime",
+                "tts_model": "Qwen3-TTS-12Hz-1.7B-Base Q8_0 backbone (1.72 GB)",
+                "tts_mmproj": "Qwen3-TTS mmproj Q8_0 (0.42 GB)",
+                "voice_ref": "Default voice reference clip",
+                "whisper": f"Whisper {model} (Hugging Face cache)",
+                "gender": "Gender voice classifier (0.64 MB)",
+                "diarize": "Speaker diarization models (polyvoice, ~8.5 MB)",
+                "background": "Background voice remover (demucs, ~158 MB)",
+            }
+
+            def make_row():
                 row = tk.Frame(outer, bg=P["field"], highlightbackground=P["bord"], highlightthickness=1)
-                row.pack(fill="x", pady=3)
+                row.pack(fill="x", pady=1)
                 inner = tk.Frame(row, bg=P["field"])
-                inner.pack(fill="x", padx=10, pady=8)
-                left = tk.Frame(inner, bg=P["field"])
-                left.pack(side="left", fill="x", expand=True)
-                ttk.Radiobutton(
-                    left, text=f"{spec['label']}  ({spec['dl']}, {spec['vram']} VRAM)", value=key,
-                    variable=var, command=lambda k=key: self._select_mt_model(k)).pack(anchor="w")
-                status = "✓ installed" if ok else "✗ not downloaded"
-                if key == active:
-                    status += " · selected"
-                if downloading == key:
-                    status += " · downloading…"
-                tk.Label(left,
-                         text=f"{status} — {spec['note']}  ·  {spec['file']} ({format_mt_size(spec['size'])})",
-                         bg=P["field"], fg=P["dim"], font=(UI_FAMILY, 8), anchor="w",
-                         justify="left").pack(anchor="w", padx=(22, 0), pady=(2, 0))
-                btns = tk.Frame(inner, bg=P["field"])
-                btns.pack(side="right")
-                if not ok:
-                    ttk.Button(btns, text="Download", command=lambda k=key: self._mt_manager_download(k),
-                               state=("disabled" if downloading else "normal")).pack(side="left", padx=(4, 0))
-                if ok:
-                    ttk.Button(btns, text="Delete", command=lambda k=key: self._delete_mt_model(k),
-                               state=("disabled" if downloading else "normal")).pack(side="left", padx=(4, 0))
+                inner.pack(fill="x", padx=8, pady=4)
+                return inner
+
+            def add_check(inner, ok):
+                tk.Label(inner, text="✓" if ok else "✗", bg=P["field"],
+                         fg="#1a7f37" if ok else "#d33", font=(UI_FAMILY, 10, "bold"),
+                         width=2).pack(side="left")
+
+            order = ["llama", "tts_model", "tts_mmproj", "voice_ref", "whisper",
+                     "__translator__", "gender", "diarize", "background"]
+            disp_to_key = {}
+            key_to_disp = {}
+            for key in MT_MODELS:
+                meta = mt_model_meta(key)
+                disp = f"{meta['label']} ({meta['dl']})"
+                disp_to_key[disp] = key
+                key_to_disp[key] = disp
+            for key in order:
+                inner = make_row()
+                if key == "__translator__":
+                    ok = mt_model_ok(active)
+                    add_check(inner, ok)
+                    tk.Label(inner, text="Hy-MT3 translator:", bg=P["field"], fg=P["fg"],
+                             font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    combo = ttk.Combobox(inner, state="readonly", width=30,
+                                         values=[key_to_disp[k] for k in MT_MODELS])
+                    combo.set(key_to_disp.get(active, ""))
+                    combo.bind("<<ComboboxSelected>>",
+                               lambda _e, c=combo: self._select_mt_model(disp_to_key.get(c.get(), active)))
+                    combo.pack(side="left", padx=(8, 0))
+                    if downloading == active:
+                        state_txt = "downloading…"
+                    else:
+                        state_txt = "installed" if ok else "not downloaded"
+                    tk.Label(inner, text=state_txt, bg=P["field"], fg=P["dim"],
+                             font=(UI_FAMILY, 8)).pack(side="left", padx=(8, 0))
+                    if not ok:
+                        ttk.Button(inner, text="Download", width=9,
+                                   command=lambda k=active: self._mt_manager_download(k),
+                                   state=("disabled" if downloading else "normal")).pack(side="right")
+                    else:
+                        ttk.Button(inner, text="Delete", width=7,
+                                   command=lambda: self._delete_mt_model(self._mt_model_key()),
+                                   state=("disabled" if downloading else "normal")).pack(side="right")
+                    continue
+                ok = bool(st.get(key))
+                add_check(inner, ok)
+                tk.Label(inner, text=labels.get(key, COMPONENT_NAMES.get(key, key)), bg=P["field"],
+                         fg=P["fg"], font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                targets = self._component_delete_targets(key)
+                if ok and any(Path(t).exists() for t in targets):
+                    ttk.Button(inner, text="Delete", width=7,
+                               command=lambda k=key: self._delete_component(k)).pack(side="right")
             foot = tk.Frame(outer, bg=P["bg"])
-            foot.pack(fill="x", pady=(10, 0))
+            foot.pack(fill="x", pady=(8, 0))
             if downloading:
                 status_text = f"Downloading {mt_model_spec(downloading)['file']}… (see log)"
-            elif mt_model_ok(active):
-                status_text = f"Selected: {mt_model_spec(active)['label']}"
             else:
-                status_text = f"Selected: {mt_model_spec(active)['label']} (missing — download before starting)"
+                status_text = f"Selected translator: {mt_model_spec(active)['label']}"
             tk.Label(foot, text=status_text, bg=P["bg"], fg=P["fg"],
-                     font=(UI_FAMILY, 9)).pack(side="left")
+                     font=(UI_FAMILY, 8)).pack(side="left")
             ttk.Button(foot, text="Close", command=self._close_mt_manager).pack(side="right")
+            if any(not ok for ok in st.values()):
+                busy = self._setup_thread is not None and self._setup_thread.is_alive()
+                ttk.Button(foot, text="Download missing components…",
+                           command=lambda: self._download_missing_components(confirm=True),
+                           state=("disabled" if busy else "normal")).pack(side="right", padx=(0, 6))
         except Exception as e:
-            self._ui_log(f"translator model manager error: {_short_err(e)}")
+            self._ui_log(f"models manager error: {_short_err(e)}")
 
     def _preview_voice(self):
         # snapshot Tk state on the UI thread (Tk calls from worker threads can hang)
