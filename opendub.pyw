@@ -1078,6 +1078,26 @@ def download_mt_model(log, cancel=None, key=None) -> bool:
     return ok
 
 
+def download_whisper_model(model: str, log, cancel=None) -> bool:
+    """Download a Whisper model into the Hugging Face cache (used by Setup / Models)."""
+    m = model if model in WHISPER_REPOS else "large-v3"
+    if whisper_cached(m):
+        return True
+    log(f"setup: downloading whisper model '{m}' ({whisper_repo(m)})…")
+    try:
+        def _hf_snap():
+            from huggingface_hub import snapshot_download
+            return snapshot_download(repo_id=whisper_repo(m))
+        _with_retries("whisper download", _hf_snap, log, cancel=cancel)
+    except Exception as e:
+        if not (cancel is not None and cancel.is_set()):
+            log(f"setup: whisper download failed: {_short_err(e)}")
+        return False
+    ok = whisper_cached(m)
+    log(f"setup: whisper model ready ✓ ({m})" if ok else f"setup: whisper model incomplete ({m})")
+    return ok
+
+
 def setup_missing(model: str, log, cancel=None) -> bool:
     """Download everything the app needs that is missing (retries each item, resumable).
     Returns True when all present."""
@@ -4909,6 +4929,15 @@ class OpenDubApp(_TkStub):
                 self._dialog("OpenDub — download failed",
                              f"{spec['file']} did not finish downloading.\n\nPartial files are kept — try again.")
             self._refresh_mt_manager()
+        elif kind == "whisper_manager_done":
+            self._whisper_setup_downloading = None
+            key, ok = val
+            if ok:
+                self._ui_log(f"whisper model ready ✓ ({key})")
+            else:
+                self._dialog("OpenDub — download failed",
+                             f"Whisper model '{key}' did not finish downloading.\n\nPartial files are kept — try again.")
+            self._refresh_mt_manager()
         elif kind == "update":
             self._on_update_result(val[0], val[1])
         elif kind == "state":
@@ -5949,6 +5978,37 @@ class OpenDubApp(_TkStub):
                 self._ui_log(f"translator model → {spec['label']} ({spec['file']})")
         self._refresh_mt_manager()
 
+    def _select_whisper_model(self, key):
+        key = key if key in WHISPER_INFO else "large-v3"
+        changed = (self.v_model.get() != key) or (self.cfg.get("model") != key)
+        self.v_model.set(key)
+        self._update_fit()
+        self._save_cfg()
+        if changed:
+            if self.engine is not None:
+                self._ui_log(f"whisper model → {key} — stop and start dubbing to apply")
+            else:
+                self._ui_log(f"whisper model → {key}")
+        self._refresh_mt_manager()
+
+    def _whisper_manager_download(self, key):
+        key = key if key in WHISPER_INFO else "large-v3"
+        if getattr(self, "_whisper_setup_downloading", None):
+            return
+        self._whisper_setup_downloading = key
+        self._refresh_mt_manager()
+
+        def work():
+            ok = False
+            try:
+                ok = download_whisper_model(key, self._ui_log)
+            except Exception as e:
+                self._ui_log(f"setup: whisper download failed: {_short_err(e)}")
+            finally:
+                self.ui_q.put(("whisper_manager_done", (key, ok)))
+
+        threading.Thread(target=work, daemon=True, name="opendub-whisper-download").start()
+
     def _mt_manager_download(self, key):
         key = mt_model_key(key)
         if getattr(self, "_mt_setup_downloading", None):
@@ -6146,6 +6206,8 @@ class OpenDubApp(_TkStub):
             st = components_status(model)
             active = self._mt_model_key()
             downloading = getattr(self, "_mt_setup_downloading", None)
+            whisper_active = model if model in WHISPER_INFO else "large-v3"
+            whisper_downloading = getattr(self, "_whisper_setup_downloading", None)
             outer = tk.Frame(top, bg=P["bg"], padx=14, pady=10)
             outer.pack(fill="both", expand=True)
             tk.Label(outer, text="Setup / Models", bg=P["bg"], fg=P["fg"],
@@ -6178,17 +6240,50 @@ class OpenDubApp(_TkStub):
                          fg="#1a7f37" if ok else "#d33", font=(UI_FAMILY, 10, "bold"),
                          width=2).pack(side="left")
 
-            order = ["llama", "tts_model", "tts_mmproj", "voice_ref", "whisper",
+            order = ["llama", "tts_model", "tts_mmproj", "voice_ref", "__whisper__",
                      "__translator__", "gender", "diarize", "background"]
             disp_to_key = {}
             key_to_disp = {}
             for key in MT_MODELS:
                 meta = mt_model_meta(key)
-                disp = f"{meta['label']} ({meta['dl']})"
+                status = "installed" if mt_model_ok(key) else "download"
+                disp = f"{meta['label']} ({meta['dl']}) — {status}"
                 disp_to_key[disp] = key
                 key_to_disp[key] = disp
             for key in order:
                 inner = make_row()
+                if key == "__whisper__":
+                    wok = whisper_cached(whisper_active)
+                    add_check(inner, wok)
+                    tk.Label(inner, text="Whisper:", bg=P["field"], fg=P["fg"],
+                             font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    wmap, wvals = {}, []
+                    for wk in ("large-v3", "medium", "small"):
+                        wi = WHISPER_INFO[wk]
+                        wd = f"{wk} ({wi['dl']}) — {'installed' if whisper_cached(wk) else 'download'}"
+                        wmap[wd] = wk
+                        wvals.append(wd)
+                    wdisp = next((d for d, k in wmap.items() if k == whisper_active), "")
+                    wc = ttk.Combobox(inner, state="readonly", width=33, values=wvals)
+                    wc.set(wdisp)
+                    wc.bind("<<ComboboxSelected>>",
+                            lambda _e, c=wc, cur=whisper_active: self._select_whisper_model(wmap.get(c.get(), cur)))
+                    wc.pack(side="left", padx=(8, 0))
+                    if whisper_downloading == whisper_active:
+                        wstate = "downloading…"
+                    else:
+                        wstate = "installed" if wok else "not downloaded"
+                    tk.Label(inner, text=wstate, bg=P["field"], fg=P["dim"],
+                             font=(UI_FAMILY, 8)).pack(side="left", padx=(8, 0))
+                    if not wok:
+                        ttk.Button(inner, text="Download", width=9,
+                                   command=lambda k=whisper_active: self._whisper_manager_download(k),
+                                   state=("disabled" if whisper_downloading else "normal")).pack(side="right")
+                    else:
+                        ttk.Button(inner, text="Delete", width=7,
+                                   command=lambda: self._delete_component("whisper"),
+                                   state=("disabled" if whisper_downloading else "normal")).pack(side="right")
+                    continue
                 if key == "__translator__":
                     ok = mt_model_ok(active)
                     add_check(inner, ok)
@@ -6227,12 +6322,15 @@ class OpenDubApp(_TkStub):
             foot.pack(fill="x", pady=(8, 0))
             if downloading:
                 status_text = f"Downloading {mt_model_spec(downloading)['file']}… (see log)"
+            elif whisper_downloading:
+                status_text = f"Downloading Whisper {whisper_downloading}… (see log)"
             else:
-                status_text = f"Selected translator: {mt_model_spec(active)['label']}"
+                status_text = (f"Selected translator: {mt_model_spec(active)['label']} · "
+                               f"Whisper: {whisper_active}")
             tk.Label(foot, text=status_text, bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 8)).pack(side="left")
             ttk.Button(foot, text="Close", command=self._close_mt_manager).pack(side="right")
-            if any(not ok for ok in st.values()):
+            if any(not ok for ok in st.values()) or not whisper_cached(whisper_active):
                 busy = self._setup_thread is not None and self._setup_thread.is_alive()
                 ttk.Button(foot, text="Download missing components…",
                            command=lambda: self._download_missing_components(confirm=True),
