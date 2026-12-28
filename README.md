@@ -547,6 +547,7 @@ python opendub.pyw --selftest
 | `scripts/output_recorder.py` | Dub output recorder: realtime timeline, 15 s pre-roll, WAV + JSON/SRT/VTT cue sidecars |
 | `scripts/capture_stream.py` | Debug source-stream capture: rotating 16 kHz WAV segments, session/status metadata, OpenDub log event flags |
 | `scripts/replay_capture.py` | List capture sessions or slice replay WAV clips by offset/clock time with before/after padding |
+| `scripts/review_clips.py` | Save padded 25 s review clips + manifest/README for every flagged/suspicious capture event; marks open-segment windows pending |
 | `scripts/replay_pipeline.py` | Offline refinement pipeline: exact chunker/merge replay from capture, VAD + cross-model auto-labeling, and versioned `WhisperPolicy` evaluation with metrics |
 | `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
 | `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified patch-only/assets-only/runtime-only payloads, versioned runtime install) |
@@ -567,7 +568,7 @@ python -m unittest discover -s tests -v
 
 These scripts were written as engineering harnesses. Some carry legacy defaults or machine-specific paths — inspect them before running on a new machine:
 
-- `scripts/capture_stream.py --pid <pid> --out-dir <dir> --duration-hours 8 --log-file <OpenDub.log>` — record an app's stream audio as rotating 16 kHz WAVs with metadata and flagged OpenDub log events (`JSONL`); create a `STOP` file in the output folder to end early. `scripts/replay_capture.py <dir> --list` summarizes a session; `--clock HH:MM:SS --duration 20 --before 10 --after 10 [--out clip.wav]` slices a padded problem-area clip for replay.
+- `scripts/capture_stream.py --pid <pid> --out-dir <dir> --duration-hours 8 --log-file <OpenDub.log>` — record an app's stream audio as rotating 16 kHz WAVs with metadata and flagged OpenDub log events (`JSONL`); create a `STOP` file in the output folder to end early. `scripts/replay_capture.py <dir> --list` summarizes a session; `--clock HH:MM:SS --duration 20 --before 10 --after 10 [--out clip.wav]` slices a padded problem-area clip for replay. `scripts/review_clips.py <session_dir> --out-dir <review_dir>` automatically saves ~25 s clips + manifest/README for all flagged/suspicious events (default 10 s before / 15 s after; pending events in open segments are picked up on a later run).
 - `scripts/live-dub.py` — Windows WASAPI live Arabic → English test loop (defaults `silence=0.5`, `maxseg=8`, direct loopback capture rather than App-mode muting).
 - `scripts/dub-file.py` — Arabic → English file dubbing helper; resolves `llama-tts` from `llama-cpp/`, PATH, or `OPENDUB_LLAMA_TTS`, and ffmpeg from PATH or `FFMPEG`, and runs Whisper's `translate` task.
 - `scripts/test-whisper-ar.py AUDIO_FILE`, `scripts/test-whisper-quality.py AUDIO_FILE`, `scripts/test-audio-routing.py` — recognition and audio-routing checks; `scripts/procloop.py WAV_FILE` runs the process-loopback self-test.
