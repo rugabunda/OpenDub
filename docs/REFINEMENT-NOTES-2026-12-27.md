@@ -1,5 +1,22 @@
 # Whisper refinement notes — 2026-12-27
 
+## Status snapshot (2026-12-27 ~17:40; historical sections below are preserved verbatim)
+
+- **Active baseline: B4.** `ACTIVE_BASELINE = "B4"`; B0 original/legacy, B1/B2/B3 frozen snapshots in `scripts/transcribe_policy.py`; C1 rejected. B4 = B3 VAD filter + base-audio Silero VAD precheck (`min_speech_s=1.0`) + duration-scaled retry + last-3 duplicate guard + looser per-model confidence floors (`small -1.65`, `medium -1.40`, `large-v3 -1.35`; `no_speech_cut=0.90`, `logprob_cut -0.9` small / `-1.0` medium+large).
+- **Completed:**
+  - Phase 0: single-source `transcribe_policy.py`, atomic `OverlapState`, `_GAP` clears overlap+`recent`, policy/overlap unit tests.
+  - Phase 1: `replay_pipeline.py build/label/run`, exact 140-clip manifest (110 speech / 22 disputed / 8 non-speech; dev 86 / holdout 54; manifest SHA-256 `2a0ba052...415122459`), conservative auto-labels with `--reuse-outputs`.
+  - Phase 2: cached decodes for small/medium/large-v3 CUDA float16; threshold sweeps; B2, B3 (VAD precheck), B4 (looser floors) promoted in turn; H9 hard-case audit.
+  - Phase 2/3 live + replay: 1 h live capture (`debug-live-20261227-1536`) and 40-min live2 capture (`debug-live2-20261227-1649`); full exact sequence replays for B3/B4; 140-clip actual runs for B0(medium)/B1/B2/B3/B4; live flags logged; 58/58 tests pass.
+  - Phase 3 partial: overlap 0.3 vs 0 A/B (preliminary; Whisper temp fallback noise); duplicate/repetition checks in live replays (no consecutive emitted near-dupes; outro loop caught; short-block repeat artifact noted); ear-review ground truth on 4 saved music-laden clips; B4 > B3 on live2 holdout speech retention with same 1 suspicious output.
+  - Phase 4 partial: two live captures validated normal dubbing/0 real errors/0 overload drops; volume 50→100% handled; app restarted onto B4 at 17:33.
+  - Phase 5: baseline registry maintained; B4 current. Installed copy synced with B4 code.
+- **Still open (see per-phase execution logs below and earlier plan sections kept as historical):**
+  - CPU `small` `int8` B4 validation; VAD parameter grid (`VadOptions`); retry evidence scaled by VAD speech duration.
+  - Deterministic-decode overlap A/B; tolerant overlap-prefix alignment; `is_near_duplicate` threshold/window ablation; short-block repetition loop refinement; genuine singing/chant false-positive protections.
+  - Music/speech separation root cause; remaining quiet/noisy speech misses; controlled realtime-paced `DubEngine` backlog/`_GAP` test; non-English target (`transcribe`+MT), unlocked auto language, non-Arabic source; live B4 dub verification + Record output sidecars; second-stream/language external holdout; human audit of 22 disputed clips.
+- **Note on stale text below:** earlier “Still to verify / next refinements” and phase plan wording that names B2/B3 as current are retained as historical snapshots; use the baseline registry + execution logs + this snapshot for present status.
+
 ## Baseline registry
 
 Each baseline is kept as a dated, named entry so a later one can be compared and chosen without erasing history. Do **not** overwrite old baseline rows; add a new ID (`B2`, …) with its exact settings, dataset, and results.
