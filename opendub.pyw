@@ -4903,7 +4903,7 @@ class OpenDubApp(_TkStub):
         txt.grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt, text=_t("Vol"), style="Hint.TLabel").pack(side="left")
         self._info_btn(txt, *INFO_TIPS["vol"]).pack(side="left", padx=(1, 0))
-        self.lbl_volume = ttk.Label(txt, text="", width=5, anchor="e")
+        self.lbl_volume = ttk.Label(txt, text="", width=6, anchor="e")
         self.lbl_volume.pack(side="left", padx=(4, 0))
         self.v_volume = tk.DoubleVar(value=float(self.cfg.get("volume", 100)))
         self.sc_vol = ttk.Scale(right, from_=0, to=100, variable=self.v_volume, length=1,
@@ -4914,7 +4914,7 @@ class OpenDubApp(_TkStub):
         txt_bg.grid(row=2, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt_bg, text=_t("Bg"), style="Hint.TLabel").pack(side="left")
         self._info_btn(txt_bg, *INFO_TIPS["bgvol"]).pack(side="left", padx=(1, 0))
-        self.lbl_bgvol = ttk.Label(txt_bg, text="", width=5, anchor="e")
+        self.lbl_bgvol = ttk.Label(txt_bg, text="", width=6, anchor="e")
         self.lbl_bgvol.pack(side="left", padx=(4, 0))
         self.v_bgvol = tk.DoubleVar(value=float(self.cfg.get("background_volume", 100)))
         self.sc_bgvol = ttk.Scale(right, from_=0, to=100, variable=self.v_bgvol, length=1,
@@ -4925,9 +4925,12 @@ class OpenDubApp(_TkStub):
         txt_sp.grid(row=3, column=0, sticky="e", padx=(0, 6), pady=(2, 0))
         ttk.Label(txt_sp, text=_t("Speed"), style="Hint.TLabel").pack(side="left")
         self._info_btn(txt_sp, *INFO_TIPS["speed"]).pack(side="left", padx=(1, 0))
+        self.lbl_speed = ttk.Label(txt_sp, text="", width=6, anchor="e")
+        self.lbl_speed.pack(side="left", padx=(4, 0))
         sp_box = ttk.Frame(right)
         sp_box.grid(row=3, column=1, sticky="w", pady=(2, 0))
         self.v_speed = tk.StringVar(value=f"{clamp_playback_speed(self.cfg.get('playback_speed', DEFAULT_SPEED)):.3f}")
+        self.v_speed.trace_add("write", lambda *_: self._speed_label())
         self.sp_speed = ttk.Spinbox(sp_box, from_=SPEED_MIN, to=SPEED_MAX, increment=SPEED_STEP,
                                     width=6, textvariable=self.v_speed, command=self._on_speed_change)
         self.sp_speed.pack(side="left")
@@ -4935,6 +4938,7 @@ class OpenDubApp(_TkStub):
         self.sp_speed.bind("<Return>", self._on_speed_change)
         ttk.Label(sp_box, text="×", style="Hint.TLabel").pack(side="left", padx=(2, 0))
         self._vol_label()
+        self._speed_label()
 
         # log + footer (update controls left, resize grip right)
         lg = ttk.Frame(frm)
@@ -5046,6 +5050,19 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
 
+    def _speed_label(self, *_):
+        """Show playback speed as a percentage derived from the spinner value."""
+        try:
+            raw = float(str(self.v_speed.get()).strip().replace(",", "."))
+            val = clamp_playback_speed(raw)
+            text = f"{val * 100.0:.1f}%"
+        except Exception:
+            return
+        try:
+            self.lbl_speed.config(text=text)
+        except Exception:
+            pass
+
     def _on_speed_change(self, *_):
         """Playback speed spinner: clamp, quantize to 0.025, save, apply to live engine."""
         try:
@@ -5054,6 +5071,7 @@ class OpenDubApp(_TkStub):
             cur = DEFAULT_SPEED
         val = clamp_playback_speed(self.v_speed.get(), default=cur)
         self.v_speed.set(f"{val:.3f}")
+        self._speed_label()
         if abs(val - cur) < 1e-9:
             return
         self.cfg["playback_speed"] = val

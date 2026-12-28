@@ -247,7 +247,7 @@ Available when **Keep background music/noise (voices removed — App mode)** is 
 
 ### Playback speed
 
-- **Speed** (below **Bg** in the controls bar): dubbed voice playback speed, **1.000–2.000×** in **0.025** steps, default **1.000×**.
+- **Speed** (below **Bg** in the controls bar; shows derived percentage like `107.5%` for `1.075×`): dubbed voice playback speed, **1.000–2.000×** in **0.025** steps, default **1.000×**. The label/percentage column is aligned with Vol/Bg so Speed **(i)** sits under Bg **(i)**.
 - Uses pitch-preserving time-stretch (WSOLA): tempo changes while pitch and timbre stay unchanged; **1.000×** passes audio through untouched.
 - Applies live from the next dubbed chunk (saved as `playback_speed`) and is included in recorded output; background bed stays at normal speed.
 
