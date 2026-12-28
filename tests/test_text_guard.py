@@ -108,6 +108,25 @@ class TextGuardTests(unittest.TestCase):
         self.assertFalse(is_near_duplicate("thankyouforwatching", "israeliforcesdestroyedtwoholestoday"))
         self.assertFalse(is_near_duplicate("yes", "no"))
 
+    def test_modest_extension_substring_guard(self):
+        prev = "".join(ch for ch in "I don't know what to do.".lower() if ch.isalnum())
+        longer = "".join(ch for ch in "I don't know what to do with my hair.".lower() if ch.isalnum())
+        # Legacy B4 behavior suppresses the genuine continuation via substring.
+        self.assertTrue(is_near_duplicate(longer, prev))
+        # B5: modest extension (coverage 17/27=0.63) falls back to fuzzy ratio .773 < .80.
+        self.assertFalse(is_near_duplicate(longer, prev, substring_coverage_cut=0.5))
+        # Short expr extended by one harmless word (coverage .70, ratio .826 >= .80) still duplicate.
+        prev2 = "".join(ch for ch in "Thank you for watching.".lower() if ch.isalnum())
+        longer2 = "".join(ch for ch in "Thank you for watching the video.".lower() if ch.isalnum())
+        self.assertTrue(is_near_duplicate(longer2, prev2, substring_coverage_cut=0.5))
+        # Longer hallucination extension keeps low coverage (.42) and is still duplicate.
+        self.assertTrue(is_near_duplicate("thankyouforwatchingthevideopleasesubscribe",
+                                          "thankyouforwatching", substring_coverage_cut=0.5))
+        # New-shorter-contained-in-prev still duplicate.
+        short3 = "".join(ch for ch in "Thank you for watching!".lower() if ch.isalnum())
+        prev3 = "".join(ch for ch in "Thank you for watching and see you next time".lower() if ch.isalnum())
+        self.assertTrue(is_near_duplicate(short3, prev3, substring_coverage_cut=0.5))
+
 
 if __name__ == "__main__":
     unittest.main()

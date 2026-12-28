@@ -684,7 +684,8 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                     outputs.append(rec)
                     continue
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            if norm and any(is_near_duplicate(norm, p) for p in recent):
+            dup_cov_cut = getattr(policy, "duplicate_substring_coverage_cut", 0.0)
+            if norm and any(is_near_duplicate(norm, p, substring_coverage_cut=dup_cov_cut) for p in recent):
                 rec["status"] = "duplicate"
                 rec["text"] = text
                 counts["duplicate_skipped"] += 1

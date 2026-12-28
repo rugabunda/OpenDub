@@ -2695,7 +2695,8 @@ class DubEngine:
             # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
             # must never mark a long, different sentence as duplicate just because it contains those letters.
             norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            if norm and any(is_near_duplicate(norm, p) for p in recent):
+            dup_cov_cut = getattr(whisper_policy, "duplicate_substring_coverage_cut", 0.0)
+            if norm and any(is_near_duplicate(norm, p, substring_coverage_cut=dup_cov_cut) for p in recent):
                 self.log(f"skipped duplicate | {text}")
                 continue
             # Only max-cut chunks that survived guards seed overlap; the tail is paired with the

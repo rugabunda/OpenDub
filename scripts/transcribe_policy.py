@@ -30,6 +30,8 @@ class WhisperPolicy:
     # Study-only: when set, passes a fixed temperature on the first pass (e.g. 0.0 disables
     # Whisper temperature fallback for deterministic A/B comparisons). None keeps library default.
     decode_temperature: float | None = None
+    # B5 duplicate guard: modest new-text extensions (coverage >= cut) require fuzzy ratio >=0.80.
+    duplicate_substring_coverage_cut: float = 0.0
     emit_guard_logs: bool = True
     # B3 root-cause gate: require at least this much Silero VAD speech in the base chunk audio
     # (before boundary-overlap prepend). 0 disables the precheck.
@@ -134,8 +136,21 @@ BASELINE_POLICIES: dict[str, WhisperPolicy] = {
         emit_guard_logs=True,
         min_speech_s=1.0,
     ),
+    # B5 = B4 + modest-extension substring duplicate guard (fixes genuine 'with my hair'
+    # continuation being dropped after an earlier shorter stem; keeps long hallucination variants).
+    "B5": WhisperPolicy(
+        policy_id="B5",
+        vad_filter=True,
+        retry_vad_filter=True,
+        confidence_gate=True,
+        confidence_profiles=_B4_PROFILES,
+        retry_mode="duration_scaled",
+        emit_guard_logs=True,
+        min_speech_s=1.0,
+        duplicate_substring_coverage_cut=0.5,
+    ),
 }
-ACTIVE_BASELINE = "B4"
+ACTIVE_BASELINE = "B5"
 
 
 def get_whisper_policy(policy_id: str | None = None) -> WhisperPolicy:

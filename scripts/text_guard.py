@@ -77,8 +77,17 @@ def retry_transcript_ok(text: str, dur_s: float) -> tuple[bool, str]:
     return True, ""
 
 
-def is_near_duplicate(norm_a: str, norm_b: str, threshold: float = 0.86) -> bool:
-    """Compare normalized (alnum lowercase) transcripts for exact/substring/fuzzy duplicates."""
+def is_near_duplicate(norm_a: str, norm_b: str, threshold: float = 0.86,
+                      substring_coverage_cut: float = 0.0,
+                      modest_extension_threshold: float = 0.80) -> bool:
+    """Compare current normalized transcript `norm_a` against recent `norm_b` for duplicates.
+
+    Exact matches and contained-shorter matches are duplicates. When `norm_a` is a modest
+    extension of `norm_b` (len(prev)/len(new) >= substring_coverage_cut) and the cut is > 0,
+    require fuzzy similarity >= min(threshold, modest_extension_threshold) instead of accepting
+    every extension by substring; longer extensions (low coverage) still count immediately.
+    Default substring_coverage_cut=0.0 preserves legacy behavior.
+    """
     a = norm_a or ""
     b = norm_b or ""
     if not a or not b:
@@ -87,8 +96,15 @@ def is_near_duplicate(norm_a: str, norm_b: str, threshold: float = 0.86) -> bool
         return True
     if len(a) < 12 or len(b) < 12:
         return False
-    if a in b or b in a:
+    if a in b:
         return True
+    if b in a:
+        if substring_coverage_cut <= 0.0:
+            return True
+        coverage = len(b) / float(len(a))
+        if coverage < substring_coverage_cut:
+            return True
+        return SequenceMatcher(None, a, b).ratio() >= min(threshold, modest_extension_threshold)
     if abs(len(a) - len(b)) > max(len(a), len(b)) * 0.7:
         return False
     return SequenceMatcher(None, a, b).ratio() >= threshold
