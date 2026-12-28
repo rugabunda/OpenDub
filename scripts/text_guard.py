@@ -12,14 +12,14 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
-# Baseline B2 (2026-12-27; see docs/REFINEMENT-NOTES-*.md): each Whisper model gets its own
-# profile, tuned independently from its exact-chunk benchmark results (do not assume thresholds
-# generalize between model sizes). B1's snapshot is frozen in transcribe_policy.py.
+# Baseline B4 (2026-12-27; see docs/REFINEMENT-NOTES-*.md): each Whisper model gets its own
+# profile, tuned independently from exact-chunk + live-session results (do not assume thresholds
+# generalize between model sizes). B1/B2/B3 snapshots are frozen in transcribe_policy.py.
 # Keys: no_speech_cut, logprob_cut, logprob_floor (see accepted_transcript).
 WHISPER_CONFIDENCE_PROFILES = {
-    "small": {"no_speech_cut": 0.90, "logprob_cut": -0.9, "logprob_floor": -1.52},
-    "medium": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.26},
-    "large-v3": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.25},
+    "small": {"no_speech_cut": 0.90, "logprob_cut": -0.9, "logprob_floor": -1.65},
+    "medium": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.40},
+    "large-v3": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.35},
 }
 _WHISPER_CONFIDENCE_DEFAULT = "medium"
 

@@ -63,6 +63,11 @@ _B2_PROFILES = {
     "medium": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.26},
     "large-v3": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.25},
 }
+_B4_PROFILES = {
+    "small": {"no_speech_cut": 0.90, "logprob_cut": -0.9, "logprob_floor": -1.65},
+    "medium": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.40},
+    "large-v3": {"no_speech_cut": 0.90, "logprob_cut": -1.0, "logprob_floor": -1.35},
+}
 
 
 def vad_speech_seconds(audio) -> float:
@@ -115,8 +120,19 @@ BASELINE_POLICIES: dict[str, WhisperPolicy] = {
         emit_guard_logs=True,
         min_speech_s=1.0,
     ),
+    # B4 = B3 + looser per-model confidence floors (more headroom for quiet/noisy genuine speech).
+    "B4": WhisperPolicy(
+        policy_id="B4",
+        vad_filter=True,
+        retry_vad_filter=True,
+        confidence_gate=True,
+        confidence_profiles=_B4_PROFILES,
+        retry_mode="duration_scaled",
+        emit_guard_logs=True,
+        min_speech_s=1.0,
+    ),
 }
-ACTIVE_BASELINE = "B3"
+ACTIVE_BASELINE = "B4"
 
 
 def get_whisper_policy(policy_id: str | None = None) -> WhisperPolicy:

@@ -26,16 +26,19 @@ def seg(text, ns=0.0, lp=0.0):
 
 
 class TranscribePolicyTests(unittest.TestCase):
-    def test_active_policy_is_b3(self):
-        self.assertEqual(get_whisper_policy().policy_id, "B3")
-        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3"})
+    def test_active_policy_is_b4(self):
+        self.assertEqual(get_whisper_policy().policy_id, "B4")
+        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3", "B4"})
         with self.assertRaises(KeyError):
             get_whisper_policy("nope")
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B1"))["logprob_floor"], -1.07)
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B2"))["logprob_floor"], -1.26)
+        self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B3"))["logprob_floor"], -1.26)
+        self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B4"))["logprob_floor"], -1.40)
         self.assertEqual(BASELINE_POLICIES["B1"].confidence_profiles["small"]["logprob_floor"], -1.35)
         self.assertEqual(BASELINE_POLICIES["B2"].confidence_profiles["small"]["logprob_floor"], -1.52)
         self.assertEqual(BASELINE_POLICIES["B3"].min_speech_s, 1.0)
+        self.assertEqual(BASELINE_POLICIES["B4"].min_speech_s, 1.0)
         self.assertEqual(BASELINE_POLICIES["B2"].min_speech_s, 0.0)
 
     def test_b3_low_speech_precheck_skips_before_transcribe(self):
