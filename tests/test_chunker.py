@@ -44,8 +44,10 @@ class ChunkerTests(unittest.TestCase):
 
     def test_ramp_limits(self):
         self.assertEqual(chunk_ramp_limits(9.0, 2.0), (2.7, 4.1, 6.1))
-        self.assertEqual(chunk_ramp_limits(15.0, 2.0), (4.0, 6.0, 9.0))
+        self.assertEqual(chunk_ramp_limits(12.0, 2.0), (3.6, 5.4, 8.1, 9.6))
+        self.assertEqual(chunk_ramp_limits(15.0, 2.0), (4.0, 6.0, 9.0, 12.0))
         self.assertEqual(chunk_ramp_limits(3.0, 2.0), ())
+        self.assertEqual(chunk_ramp_limits(11.0, 2.0), (3.3, 4.9, 7.4))
 
     def test_fresh_ramp_sequence(self):
         ch, emitted, logs = make_chunker()

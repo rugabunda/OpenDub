@@ -74,7 +74,9 @@ class OverlapState:
 def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
     """Fresh-start max-cut limits adapted to Max chunk + Silence gap (then the configured max).
     Starts near 30% of Max chunk (respecting silence + merge thresholds), grows x1.5 per short
-    chunk, with at most 3 ramp steps. E.g. 9 s / 2 s -> (2.7, 4.1, 6.1) then 9 s."""
+    chunk, with at most 3 ramp steps. Max chunk 12 s and 15 s get one extra ~80% step for a
+    smoother approach to full length. E.g. 9 s / 2 s -> (2.7, 4.1, 6.1) then 9 s;
+    12 s / 2 s -> (3.6, 5.4, 8.1, 9.6) then 12 s; 15 s / 2 s -> (4.0, 6.0, 9.0, 12.0) then 15 s."""
     try:
         m = float(maxseg)
         sil = float(silence)
@@ -92,7 +94,12 @@ def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
         if not limits or r - limits[-1] >= 0.4:
             limits.append(r)
         v *= 1.5
-    return tuple(x for x in limits if x < m - 0.2)
+    limits = [x for x in limits if x < m - 0.2]
+    if m >= 12.0 and len(limits) < 4:
+        extra = round(m * 0.80, 1)
+        if (not limits or extra - limits[-1] >= 0.5) and extra < m - 0.2:
+            limits.append(extra)
+    return tuple(limits)
 
 
 class _VadChunker:
