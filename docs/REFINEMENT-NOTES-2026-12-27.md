@@ -333,3 +333,16 @@ Saved clips in untracked `recordings/live-review-20261227/`. User verdicts:
 - **Benchmark hygiene note:** first run's Q8 speed numbers were invalid: temporary server PATH had CUDA toolkit removed → CUDA backend failed to load and Q8 ran CPU-only while CPU was 100% busy with the multi-arch llama.cpp build (`server_q8.err` had no CUDA offload; 8.2 tok/s/5.16 s mean). Clean rerun used normal PATH + idle GPU (~10.7 GB free); Q8 GPU load confirmed by +2,241 MiB used and ~275 tok/s.
 - **GPU utilization:** earlier live Hy-MT3 observation ~78% GPU use (user-reported) and ~9.6 GB VRAM vs ~7.4 GB before Hy-MT3; offline GPU probe during live dubbing spiked contention/97% VRAM and was killed; avoid GPU probes while live dubbing.
 - **Product direction:** if alternative runtime/model builds are shipped, users need to enable/switch them in **Setup / Models…** rather than hardcoding. Multi-arch CUDA build (`stq1_0-cuda-win64-multiarch`, CUDA 13.1, archs 75/80/86/89/90/100/120a) adds GPU coverage; CUDA 13.1 still excludes Maxwell/Pascal/Volta and needs modern drivers. A separate CUDA 12.x build would be needed for older GPUs/drivers; pinned cold builds could live in release assets or a dedicated runtime branch rather than main.
+
+### Update 22:16 — Hy-MT3-1.8B 1.25bit STQ1_0 (same model generation, apples-to-apples)
+
+New model supplied in `llama-cpp-exp/models/Hy-MT3-1.8B-1.25bit.stq43.gguf` (461,860,960 bytes; retagged type 43; 224 STQ + 129 F32 + 1 Q6_K tensors; header name `1.25bit_sft_qat_mt_only_qdq`). Old Hy-MT1.5 files were deleted. Reran Q8_0, Q4_K_M and **Hy-MT3 1.25bit STQ1_0** on the same 27 inputs, clean idle GPU, normal PATH (`benchmark_results_hy_mt3_stq.json`, `benchmark_report_hy_mt3_stq.md`).
+
+| Model / quant | Load | Avg latency (median/p95) | Gen tok/s | Prompt tok/s | Mean F1 | Mean chrF | GPU after load (+MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Hy-MT3 Q8_0 (current)** | 7.36 s | 0.109 s (0.109/0.142) | 275.8 | 3335.9 | 0.6102 | 61.93 | 3742 (+2241) |
+| **Hy-MT3 Q4_K_M** | 2.53 s | **0.098 s** (0.096/0.131) | **319.9** | 3295.3 | 0.6063 | 62.06 | 3208 (+1707) |
+| **Hy-MT3 1.25bit STQ1_0** | **0.93 s** | 0.118 s (0.115/0.151) | 270.5 | 2322.9 | **0.6129** | 61.98 | **2374 (+873)** |
+
+- **Same-generation quality:** 1.25bit is **quality-equivalent to Q8_0 within noise on this 27-input set** (F1 0.6129 vs 0.6102; chrF 61.98 vs 61.93), though outputs differ on every item (0/27 exact matches). Hard cases: `مسيرات` → Q8 “missiles”, Q4 “missiles”, STQ1_0 “patrols” (all wrong; expected drones); 19:56 headlines → Q8 “leaders”, Q4 “headings”, STQ1_0 “titles”; 19:56 chunk B → Q8 “Ideas clash, interests crystallize, balances shift, and decisions solidify” still reads best, STQ1_0 “Ideas that clash with interests crystallize shifting balances and decisions that simmer”, Q4 fragmentary. Q8 remains safe default; larger/human review needed before promoting 1.25bit. **STQ1_0 1.25bit is not a quality downgrade in these measurements and saves ~1.37 GB VRAM vs Q8** (with slightly slower prompt eval and +0.009 s avg latency vs Q8; Q4_K_M fastest overall).
+- **Note:** earlier STQ1_0 row (Hy-MT1.5, F1 .517) is retained above as prior-generation history only; it is not a same-model quant comparison.
