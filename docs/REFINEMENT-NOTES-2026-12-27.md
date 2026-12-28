@@ -12,6 +12,7 @@
 ## Status snapshot (2026-12-27 ~19:48; historical sections below are preserved verbatim)
 
 - **Active baseline: B4.** `ACTIVE_BASELINE = "B4"`; B0 original/legacy, B1/B2/B3 frozen snapshots in `scripts/transcribe_policy.py`; C1 rejected. B4 = B3 VAD filter + base-audio Silero VAD precheck (`min_speech_s=1.0`) + duration-scaled retry + last-3 duplicate guard + looser per-model confidence floors (`small -1.65`, `medium -1.40`, `large-v3 -1.35`; `no_speech_cut=0.90`, `logprob_cut -0.9` small / `-1.0` medium+large).
+- **User directive (2026-12-27 ~20:28):** At the next timer (capture-5 end analysis at 20:47), switch the **default English path to `transcribe` → Hy-MT3** (all targets source-preserving); keep direct Whisper `translate` only as an optional faster/lower-VRAM fallback. Capture-5 timer prompt was updated with this directive; do not restart the live app (user restarts later).
 - **Completed:**
   - Phase 0: single-source `transcribe_policy.py`, atomic `OverlapState`, `_GAP` clears overlap+`recent`, policy/overlap unit tests.
   - Phase 1: `replay_pipeline.py build/label/run`, exact 140-clip manifest (110 speech / 22 disputed / 8 non-speech; dev 86 / holdout 54; manifest SHA-256 `2a0ba052...415122459`), conservative auto-labels with `--reuse-outputs`.
