@@ -118,7 +118,11 @@ def collapse_repeats(text: str):
                 continue
             unit = [_alnum_key(w) for w in words[:u]]
             if any(unit) and all(_alnum_key(words[i]) == unit[i % u] for i in range(n)):
-                t = " ".join(words[:u])
+                kept = list(words[:u])
+                m = re.search(r"[.!?…؟۔。！？]+$", words[-1])
+                if m and not re.search(r"[.!?…؟۔。！？]$", kept[-1]):
+                    kept[-1] += m.group(0)
+                t = " ".join(kept)
                 removed += k - 1
                 break
     # sentence-level loops
@@ -170,8 +174,37 @@ def collapse_repeats(text: str):
         out.append(p)
         prev = key
     out_text = " ".join(out).strip()
+    out_text, n_word = _collapse_single_word_loops(out_text)
     out_text, n_phrase = _collapse_phrase_loops(out_text)
-    return out_text, removed + n_phrase
+    return out_text, removed + n_word + n_phrase
+
+
+def _collapse_single_word_loops(text: str, min_reps: int = 4):
+    """Collapse a run of the same word repeated >= min_reps anywhere (including sentence endings).
+
+    Preserves short emphasis ("no no", "very very") and carries trailing sentence punctuation."""
+    words = (text or "").split()
+    out: list[str] = []
+    removed = 0
+    i = 0
+    while i < len(words):
+        key = _alnum_key(words[i])
+        j = i + 1
+        while key and j < len(words) and _alnum_key(words[j]) == key:
+            j += 1
+        run = j - i
+        if key and run >= min_reps:
+            keep = words[i]
+            m = re.search(r"[.!?…؟۔。！？]+$", words[j - 1])
+            if m and not re.search(r"[.!?…؟۔。！？]$", keep):
+                keep += m.group(0)
+            out.append(keep)
+            removed += run - 1
+            i = j
+        else:
+            out.extend(words[i:j])
+            i = j
+    return " ".join(out).strip(), removed
 
 
 def _collapse_phrase_loops(text: str, min_words: int = 4, max_block: int = 24):

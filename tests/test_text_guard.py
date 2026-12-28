@@ -26,6 +26,18 @@ class TextGuardTests(unittest.TestCase):
 
     def test_short_emphasis_preserved(self):
         self.assertEqual(collapse_repeats("no no"), ("no no", 0))
+        self.assertEqual(collapse_repeats("no no no"), ("no no no", 0))
+
+    def test_trailing_single_word_loop_collapses(self):
+        text = ("between Moscow and the Atlassian League Moscow rushed to the announcement about "
+                "strengthening its defense presence in the region with western reports about the "
+                "arrival of the new new new new new")
+        cleaned, removed = collapse_repeats(text)
+        self.assertTrue(cleaned.endswith("arrival of the new"), cleaned)
+        self.assertNotIn("new new", cleaned)
+        self.assertEqual(removed, 4)
+        self.assertEqual(collapse_repeats("Wait wait wait wait."), ("Wait.", 3))
+        self.assertEqual(collapse_repeats("no no no no no"), ("no", 4))
 
     def test_overlap_prefix_words(self):
         rest, removed = strip_overlap_prefix("the cat sat on the mat", "on the mat silently")
