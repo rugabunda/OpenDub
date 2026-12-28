@@ -4836,18 +4836,31 @@ class OpenDubApp(_TkStub):
                                       state="readonly", width=18 if current_ui_lang() != "en" else 15)
         self.cb_target.pack(side="left", padx=4)
         self.cb_target.bind("<<ComboboxSelected>>", self._on_target_change)
-        self.v_english_mt = tk.BooleanVar(value=bool(self.cfg.get("english_via_mt", True)))
-        self.chk_english_mt = ttk.Checkbutton(r2, text=_t("Hy-MT3 for English"),
-                                              variable=self.v_english_mt, command=self._on_english_mt_toggle)
-        self.chk_english_mt.pack(side="left", padx=(6, 0))
-        self._info_btn(r2, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
-        ttk.Label(r2, text=_t(TARGET_HINT_EN),
-                  style="Hint.TLabel", wraplength=265, justify="left").pack(side="left", padx=(6, 0))
+        self.lbl_target_hint = ttk.Label(r2, text=_t(TARGET_HINT_EN),
+                                         style="Hint.TLabel", justify="left")
+        self.lbl_target_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+
+        def _fit_target_hint(_e=None):
+            try:
+                avail = max(160, int(r2.winfo_width()) - self.lbl_target_hint.winfo_x() - 6)
+                if int(float(self.lbl_target_hint.cget("wraplength") or 0)) != avail:
+                    self.lbl_target_hint.configure(wraplength=avail)
+            except Exception:
+                pass
+
+        r2.bind("<Configure>", _fit_target_hint, add="+")
+        self.after_idle(_fit_target_hint)
+
         colf = ttk.Frame(e)
-        colf.pack(anchor="w", pady=(2, 0))
+        colf.pack(anchor="w", fill="x", pady=(2, 0))
+        self.v_english_mt = tk.BooleanVar(value=bool(self.cfg.get("english_via_mt", True)))
+        self.chk_english_mt = ttk.Checkbutton(colf, text=_t("Hy-MT3 for English"),
+                                              variable=self.v_english_mt, command=self._on_english_mt_toggle)
+        self.chk_english_mt.pack(side="left")
+        self._info_btn(colf, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
-                        command=self._on_collapse_change).pack(side="left")
+                        command=self._on_collapse_change).pack(side="left", padx=(16, 0))
         self._info_btn(colf, *INFO_TIPS["collapse"]).pack(side="left", padx=(2, 0))
         self.v_warmup = tk.BooleanVar(value=bool(self.cfg.get("warmup_whisper", True)))
         self.chk_warmup = ttk.Checkbutton(colf, text=_t("Warm up Whisper"), variable=self.v_warmup,
