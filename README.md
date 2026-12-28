@@ -169,6 +169,8 @@ You can reopen Setup / Models any time. Click **Setup / Models…** to open a co
 
 **Translator quant management:** the core Setup / Models flow does not silently download a translator model; use the **Hy-MT3 translator** dropdown in **Setup / Models…** to pick **Hy-MT3-1.8B Q8_0** (~1.9 GB; default) or **Q4_K_M** (~1.3 GB), download the selected quant, or delete installed quants (also shown one line per component with Delete buttons for other downloaded items). All targets — including English by default — use transcribe → Hy-MT3; if a route needs MT and the selected quant is missing, pressing **Start dubbing** also offers to download that file into `models/`. After downloading, press **Start dubbing** again. To skip Hy-MT3 on English, uncheck **Hy-MT3 for English** (direct Whisper translate fallback). Deleting the selected quant switches to another installed quant when available (or requires downloading one first). Selecting a Whisper size that is not in the Hugging Face cache yet also downloads that model when Whisper is first loaded; running Setup with that size selected first avoids surprises.
 
+**Optional terminology glossary:** create `models/mt_glossary.txt` with one `source term = target term` per line (`=>`, `->`, and `→` also accepted; lines starting with `#` are comments). Matching ignores Arabic diacritics/tatweel and is substring-based, so prefixes like `بمسيرات` still match `مسيرات`; only matching entries (up to 12, 400 chars) are added to the Hy-MT3 prompt as terminology preferences, and no file/no match leaves the prompt unchanged. It is re-read on each translation (no restart needed) and applies to whichever target language you are using, so write the target term in that language. Example: `مسيرات = drones`, `العنوين = headlines`. Validated in `docs/MT-BENCHMARKS.md`; fixed drones and headlines on both Q8_0 and Q4_K_M, while generic prompt/context changes did not.
+
 ### 4. Choose input, output, and language
 
 1. **Audio → Capture mode:** choose **App (Mute and Dub Over)** and pick the browser/player that is currently producing audio, or choose **System loopback**. For voice input, choose **Microphone** and pick your input device — use headphones or a virtual output in **Play dub to** to avoid feedback.
@@ -564,6 +566,7 @@ python opendub.pyw --selftest
 | `scripts/background_sep.py` | HT-Demucs vocals ONNX wrapper and streaming overlap-add `BedStreamer` |
 | `scripts/ui_i18n.py` | `UI_LANGS` (11 languages), localized string tables, canonical `INFO_TIPS` cards, target-language labels, `_t()` / `set_ui_lang()` |
 | `scripts/text_guard.py` | Whisper confidence filter, retry evidence check, repetition-loop collapse, overlap-prefix and fuzzy duplicate helpers |
+| `scripts/mt_glossary.py` | Optional `models/mt_glossary.txt` parser/matcher and prompt-prefix helper for Hy-MT3 terminology hints |
 | `scripts/transcribe_policy.py` | Versioned single-source Whisper transcription policies (`B0` legacy, `B1`/`B2`/`B3`/`B4`/`B5`/`B6` superseded, `B7` current, future baselines) shared by the app and offline benchmarks |
 | `scripts/chunker.py` | VAD chunker, overlap settings, adaptive Ramp up limits |
 | `scripts/voice_book.py` | Live speech trimming, reference assembly, WAV encoding, `LiveVoiceBook` |

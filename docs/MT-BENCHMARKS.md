@@ -72,3 +72,25 @@ Not only “drones”: outputs differed on **all 27 items** (0/27 byte-identical
 - **Q8_0:** default; highest confidence / safest quality; ~2.2 GB VRAM.
 - **Q4_K_M:** strong same-family low-VRAM option; near-identical quality and fastest, ~1.7 GB VRAM.
 - **Hy-MT3 1.25bit STQ1_0:** experimental edge/low-VRAM candidate; excellent load/VRAM footprint but quality quirks (patrols/titles); requires custom STQ1_0 llama.cpp build; not recommended as default yet.
+
+## Context / glossary evaluation — 2026-12-28
+
+**Setup:** 40 manifest speech items (original 24 + 16 additional manifest clips transcribed with large-v3) plus 4 hard cases (drones, 19:56 A/B/C); deterministic greedy `temperature=0`; Q8_0 and Q4_K_M; references are large-v3 direct-translate proxies. Artifacts: `D:\AI\Audio\Zen-Audio\recordings\mt-bench-20261228-context\` (`sources_expanded.json`, `context_benchmark_results.json`, `context_benchmark_report.md`).
+
+| Model | Baseline mean F1 (40 items) | Faithful prompt F1 | Per-item (>0.01) |
+|---|---:|---:|---|
+| Q8_0 | .5970 | .5937 | 12 better / 12 worse / 16 tied |
+| Q4_K_M | .5916 | .5955 | 14 better / 13 worse / 13 tied |
+
+**Verdict:** generic prompt wording and previous-source context carry did not reliably fix terminology (drones stayed “missiles”; headlines stayed “leaders/figures/names”) and showed no net F1 gain — not promoted. **User-supplied glossary hints** fixed the targeted terms cleanly on both models:
+
+| Hard case | Baseline Q8_0 / Q4_K_M | With glossary Q8_0 / Q4_K_M |
+|---|---|---|
+| Russian ship / drones | “missiles” / “missiles” | **“drones” / “drones”** |
+| 19:56 headlines A | “leaders” / “headings” | **“headlines” / “headlines”** |
+| 19:56 ideas B | good / good | unchanged |
+| 19:56 C | “hidden boiling point/pool” | unchanged (name “Mawar” not recovered) |
+
+**Implementation:** optional `models/mt_glossary.txt`, one `source term = target term` per line (`=`, `=>`, `->`, `→` accepted; `#` comments). Matching ignores Arabic diacritics/tatweel/case and searches substrings so prefixes like `بمسيرات` match. Only matching entries (max 12 / 400 chars) are prepended as `Terminology preferences (use these translations when applicable): source → target; …`; with no `models/mt_glossary.txt` or no matching terms, the prompt is unchanged. File is re-read per translation (no restart needed). Tests: `tests/test_mt_glossary.py`; 99/99 pass; commit `65ec2e8`. Q8_0 remains default; no quant downgrade.
+
+**Limitations:** same-stream/proxy-reference eval, greedy vs app sampling temp .7; context carry only tested on documented hard-case predecessors; glossary effectiveness depends on user-supplied entries and target-language wording and does not automatically discover terms.

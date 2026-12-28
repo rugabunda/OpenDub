@@ -7207,7 +7207,8 @@ class OpenDubApp(_TkStub):
                                "(including English by default). Q8_0 (~1.82 GB): highest quality/safest "
                                "default, ~2.2 GB VRAM. Q4_K_M (~1.29 GB): near-Q8 quality (benchmark "
                                "F1 0.606 vs 0.610, chrF 62.06 vs 61.93), faster (~0.098 s vs 0.109 s), "
-                               "~0.54 GB less VRAM — best low-VRAM choice. Selection saved as mt_model; applies next Start."),
+                               "~0.54 GB less VRAM — best low-VRAM choice. Selection saved as mt_model; applies next Start. "
+                               "Optional terminology hints: models/mt_glossary.txt (source term = target term)."),
                 "gender": ("Gender voice classifier (0.64 MB)",
                            "Tiny ONNX classifier used by Match voice to speaker gender to pick a "
                            "male/female bank voice per chunk. Optional; deleting only disables automatic "
