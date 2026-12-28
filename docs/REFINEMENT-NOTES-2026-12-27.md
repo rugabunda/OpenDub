@@ -15,7 +15,7 @@ Sequential autonomous slots for blueprint items 1–8, each with continuation lo
 | 7 | 08:52 | `aut_2bc756b7c002boCrd62PUtaNIK` | non-English/auto-language/non-Arabic + Record output sidecars |
 | 8 | 09:37 | `aut_2bc756b7d002WfDsReumK2ZYwI` | audit bundle + overlap human-reference validation + completion check |
 
-Each timer prompt includes: dev-only push, no app restart, CPU preferred if live GPU busy, review clips saved, baseline registry preserved, record findings/commit/sync, finish unfinished earlier items before moving on, and schedule a 30-min continuation if incomplete/blocked.
+Each timer prompt includes: dev-only push; permission to launch/stop/restart OpenDub, llama-server, capture, and test processes as needed for testing (check whether live dubbing is active first, clean up test processes, record process actions); CPU preferred if live GPU busy; review clips saved; baseline registry preserved; record findings/commit/sync; finish unfinished earlier items before moving on; and schedule a 30-min continuation if incomplete/blocked.
 
 ## Key finding — Whisper direct `translate` vs `transcribe` (2026-12-27, capture-4 18:46 boundary)
 
