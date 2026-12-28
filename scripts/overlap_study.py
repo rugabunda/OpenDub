@@ -300,7 +300,7 @@ def main(argv=None) -> int:
     ap.add_argument("--language", default="ar")
     ap.add_argument("--max-seconds", type=float, default=None)
     ap.add_argument("--boundaries", type=int, default=8)
-    ap.add_argument("--overlaps", default="0,0.3,0.5")
+    ap.add_argument("--overlaps", default="0,0.2,0.3,0.5")
     ap.add_argument("--wide-overlap", type=float, default=1.5)
     ap.add_argument("--review-dir", default="")
     ap.add_argument("--out", required=True)
