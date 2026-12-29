@@ -43,6 +43,20 @@ class BackgroundSeparator:
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         so.log_severity_level = 3
         want_cuda = str(device or "cpu").strip().lower() in ("cuda", "gpu")
+        if want_cuda:
+            # Register CUDA/CUDA-13 bin dirs + nvidia cuDNN/cuBLAS pip DLL dirs, then let ORT
+            # preload its CUDA/cuDNN DLLs before querying providers/creating the CUDA session.
+            try:
+                from ort_dll_paths import prepare_cuda_dll_paths
+                prepare_cuda_dll_paths()
+            except Exception:
+                pass
+            try:
+                preload = getattr(ort, "preload_dlls", None)
+                if callable(preload):
+                    preload()
+            except Exception:
+                pass
         avail = set(ort.get_available_providers())
         self._sess = None
         if want_cuda and "CUDAExecutionProvider" in avail:

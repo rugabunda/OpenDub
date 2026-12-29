@@ -278,31 +278,82 @@ def _app_python_exe() -> str:
     return sys.executable
 
 
-def _probe_ort_providers(python_exe: str, timeout: float = 60.0):
-    """Fresh-subprocess ONNX Runtime provider probe.
-
-    Keeps the parent app process from importing onnxruntime so pip can safely replace the CPU
-    distribution with onnxruntime-gpu on Windows (loaded DLLs would block replacement).
-    """
+_PROBE_ORT_SCRIPT = r"""
+import json, sysconfig, sys
+try:
+    sys.path.insert(0, __SCRIPTS_DIR__)
+    from ort_dll_paths import prepare_cuda_dll_paths
+    prepare_cuda_dll_paths()
+except Exception:
+    pass
+out = {"providers": [], "version": "", "file": "", "error": "", "preload_error": "",
+       "gpu_dist": "", "gpu_dist_path": "", "cpu_dist": "", "cpu_dist_path": "", "purelib": ""}
+try:
+    import importlib.metadata as md
+    out["purelib"] = sysconfig.get_paths().get("purelib", "")
+    for name, key in (("onnxruntime-gpu", "gpu"), ("onnxruntime", "cpu")):
+        try:
+            dist = md.distribution(name)
+            out[key + "_dist"] = dist.version
+            out[key + "_dist_path"] = str(dist.locate_file(""))
+        except Exception:
+            pass
+    import onnxruntime as o
+    out["version"] = str(getattr(o, "__version__", ""))
+    out["file"] = str(getattr(o, "__file__", ""))
     try:
+        fn = getattr(o, "preload_dlls", None)
+        if callable(fn):
+            fn()
+    except Exception as e:
+        out["preload_error"] = str(e)
+    out["providers"] = list(o.get_available_providers())
+except Exception as e:
+    out["error"] = str(e)
+print(json.dumps(out))
+"""
+
+
+def _probe_ort_details(python_exe: str, timeout: float = 60.0) -> dict:
+    """Probe ONNX Runtime in a fresh subprocess (imports, optionally preloads CUDA/cuDNN DLLs)."""
+    import json as _json
+    out = {"providers": [], "version": "", "file": "", "error": "", "preload_error": "",
+           "gpu_dist": "", "gpu_dist_path": "", "cpu_dist": "", "cpu_dist_path": "", "purelib": ""}
+    try:
+        code = _PROBE_ORT_SCRIPT.replace("__SCRIPTS_DIR__", repr(str(ROOT / "scripts")))
         r = subprocess.run(
-            [str(python_exe), "-c",
-             "import onnxruntime as o; print(','.join(o.get_available_providers()))"],
+            [str(python_exe), "-c", code],
             capture_output=True, text=True, timeout=timeout,
             creationflags=(NO_WINDOW if IS_WIN else 0))
-        if r.returncode != 0:
-            lines = (r.stderr or r.stdout or "").strip().splitlines()
-            return set(), (lines[-1] if lines else f"probe exit {r.returncode}")
-        provs = {p.strip() for p in (r.stdout or "").strip().split(",") if p.strip()}
-        return provs, ""
+        lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+        if lines:
+            try:
+                data = _json.loads(lines[-1])
+                if isinstance(data, dict):
+                    out.update(data)
+            except Exception:
+                pass
+        if r.returncode != 0 and not out.get("error"):
+            err_lines = (r.stderr or r.stdout or "").strip().splitlines()
+            out["error"] = err_lines[-1] if err_lines else f"probe exit {r.returncode}"
     except Exception as e:
-        return set(), _short_err(e)
+        out["error"] = _short_err(e)
+    try:
+        out["providers"] = list(out.get("providers") or [])
+    except Exception:
+        out["providers"] = []
+    return out
+
+
+def _probe_ort_providers(python_exe: str, timeout: float = 60.0):
+    info = _probe_ort_details(python_exe, timeout=timeout)
+    return set(info.get("providers") or []), (info.get("preload_error") or info.get("error") or "")
 
 
 def background_cuda_available() -> bool:
     """True when the app interpreter's ONNX Runtime exposes CUDAExecutionProvider (out-of-process probe)."""
-    provs, _err = _probe_ort_providers(_app_python_exe(), timeout=15.0)
-    return "CUDAExecutionProvider" in provs
+    info = _probe_ort_details(_app_python_exe(), timeout=25.0)
+    return "CUDAExecutionProvider" in set(info.get("providers") or [])
 
 
 def _pip_run(python_exe: str, args: list, timeout: float = 600.0):
@@ -311,92 +362,123 @@ def _pip_run(python_exe: str, args: list, timeout: float = 600.0):
                           creationflags=(NO_WINDOW if IS_WIN else 0))
 
 
+def _path_is_within(child, parent) -> bool:
+    try:
+        c = os.path.normcase(str(Path(child).resolve()))
+        base = os.path.normcase(str(Path(parent).resolve())).rstrip("\\/")
+        return c == base or c.startswith(base + os.sep)
+    except Exception:
+        return False
+
+
 def install_onnxruntime_gpu(log=print, python_exe=None, timeout: float = 600.0,
                             tmp_root=None):
-    """Download and install onnxruntime-gpu in the app interpreter, replacing CPU onnxruntime safely.
+    """Install matching onnxruntime-gpu into the app venv site-packages and verify the CUDA provider.
 
-    Returns `(cuda_provider_available, message)`. Pre-downloads into a temp folder before swapping
-    packages; restores CPU onnxruntime if the local install fails; always deletes the temp folder.
+    Installs into the venv-local site-packages (`--target`) so a base/system CPU onnxruntime is
+    shadowed via sys.path order without modifying the shared base environment. Downloads the wheel
+    to a temp folder first, rolls back newly added files on install failure, and validates
+    `CUDAExecutionProvider` with `preload_dlls()` in a fresh subprocess.
+    Returns `(cuda_provider_available, message)`.
     """
     import tempfile
     emit = log if callable(log) else (lambda _s: None)
     py = str(python_exe or _app_python_exe())
+    info = _probe_ort_details(py)
+    provs = set(info.get("providers") or [])
+    if "CUDAExecutionProvider" in provs:
+        return True, "onnxruntime CUDAExecutionProvider is already available"
 
     def _tail(r, limit=260):
         txt = ((getattr(r, "stderr", "") or "") + "\n" + (getattr(r, "stdout", "") or "")).strip()
         lines = [ln for ln in txt.splitlines() if ln.strip()]
         return " | ".join(lines[-3:])[-limit:] if lines else f"exit {getattr(r, 'returncode', '?')}"
 
-    provs, probe_err = _probe_ort_providers(py)
-    if "CUDAExecutionProvider" in provs:
-        return True, "onnxruntime CUDAExecutionProvider is already available"
     try:
-        show_gpu = _pip_run(py, ["show", "onnxruntime-gpu"], 60.0)
-    except Exception as e:
-        return False, f"pip unavailable ({_short_err(e)})"
-    if show_gpu.returncode == 0:
-        return False, (f"onnxruntime-gpu is installed but CUDAExecutionProvider is unavailable "
-                       f"(providers: {','.join(sorted(provs)) or probe_err or 'none'}); needs a compatible "
-                       "NVIDIA CUDA/cuDNN runtime — CPU fallback remains")
+        venv_root = Path(py).resolve().parents[1]
+    except Exception:
+        venv_root = None
+    gpu_path = info.get("gpu_dist_path") or ""
+    ort_file = info.get("file") or ""
+    proper_local_gpu = bool(
+        venv_root is not None
+        and info.get("gpu_dist") and info.get("version")
+        and info.get("gpu_dist") == info.get("version")
+        and gpu_path and ort_file
+        and _path_is_within(ort_file, gpu_path)
+        and _path_is_within(gpu_path, venv_root))
+    if proper_local_gpu:
+        detail = info.get("preload_error") or info.get("error") or ""
+        return False, (f"onnxruntime-gpu {info.get('version')} is installed in the app environment, but "
+                       f"CUDAExecutionProvider is unavailable (providers: {','.join(sorted(provs)) or 'none'}"
+                       + (f"; {detail[:180]}" if detail else "")
+                       + "); needs a compatible NVIDIA CUDA/cuDNN runtime — CPU fallback remains")
+    target = info.get("purelib") or ""
+    if not target:
+        return False, "Cannot locate the app site-packages directory for onnxruntime-gpu install"
     root = Path(tmp_root) if tmp_root is not None else TMP
     try:
         root.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="ortgpu-", dir=str(root)))
     except Exception:
         work = Path(tempfile.mkdtemp(prefix="ortgpu-"))
-    install_err = ""
     try:
-        emit("background GPU: downloading onnxruntime-gpu (~200–300 MB, one-time)…")
+        before_entries = {p.name for p in Path(target).iterdir()}
+    except Exception:
+        before_entries = set()
+    inst_err = ""
+    try:
+        emit("background GPU: downloading onnxruntime-gpu (~250–300 MB, one-time; installing into app .venv)…")
         try:
-            dl = _pip_run(py, ["download", "--only-binary=:all:", "--dest", str(work), "onnxruntime-gpu"], timeout)
+            dl = _pip_run(py, ["download", "--only-binary=:all:", "--no-deps", "--dest", str(work),
+                               "onnxruntime-gpu"], timeout)
         except Exception as e:
             return False, f"pip download failed: {_short_err(e)}"
         if dl.returncode != 0:
             return False, f"pip download failed (network/disk or pip unavailable): {_tail(dl)}"
         if not list(work.glob("onnxruntime_gpu-*.whl")):
             return False, "pip download produced no onnxruntime-gpu wheel"
+        emit("background GPU: installing onnxruntime-gpu into the app environment…")
         try:
-            show_cpu = _pip_run(py, ["show", "onnxruntime"], 60.0)
-            cpu_installed = show_cpu.returncode == 0
-        except Exception:
-            cpu_installed = False
-        if cpu_installed:
-            emit("background GPU: replacing CPU onnxruntime with onnxruntime-gpu…")
-            try:
-                un = _pip_run(py, ["uninstall", "-y", "onnxruntime"], 180.0)
-            except Exception as e:
-                return False, f"pip uninstall onnxruntime failed: {_short_err(e)}"
-            if un.returncode != 0:
-                return False, f"pip uninstall onnxruntime failed: {_tail(un)}"
-        emit("background GPU: installing onnxruntime-gpu…")
-        inst = None
-        try:
-            inst = _pip_run(py, ["install", "--no-index", "--find-links", str(work), "onnxruntime-gpu"], timeout)
+            inst = _pip_run(py, ["install", "--no-index", "--find-links", str(work), "--no-deps",
+                                 "--target", str(target), "onnxruntime-gpu"], timeout)
         except Exception as e:
-            install_err = _short_err(e)
+            inst = None
+            inst_err = _short_err(e)
         if inst is None or inst.returncode != 0:
-            reason = install_err if inst is None else _tail(inst)
-            if cpu_installed:
-                emit("background GPU: install failed — restoring CPU onnxruntime…")
-                try:
-                    _pip_run(py, ["install", "onnxruntime"], 300.0)
-                except Exception:
-                    pass
+            reason = inst_err if inst is None else _tail(inst)
+            # Best-effort rollback of newly created files so a partial install cannot shadow CPU ORT.
+            try:
+                for p in Path(target).iterdir():
+                    if p.name not in before_entries and (p.name.startswith("onnxruntime")
+                                                         or p.name.endswith(".dist-info")):
+                        if p.is_dir():
+                            shutil.rmtree(p, ignore_errors=True)
+                        else:
+                            try:
+                                p.unlink()
+                            except Exception:
+                                pass
+            except Exception:
+                pass
             return False, f"pip install onnxruntime-gpu failed: {reason}"
-        provs2, err2 = _probe_ort_providers(py)
+        info2 = _probe_ort_details(py)
+        provs2 = set(info2.get("providers") or [])
         if "CUDAExecutionProvider" in provs2:
-            emit(f"background GPU: onnxruntime-gpu ready (providers: {','.join(sorted(provs2))})")
-            return True, ("onnxruntime-gpu installed (CUDAExecutionProvider available) — GPU background "
-                          "separator is ready")
-        return False, (f"onnxruntime-gpu installed, but CUDAExecutionProvider is unavailable "
-                       f"(providers: {','.join(sorted(provs2)) or err2 or 'none'}); needs a compatible "
-                       "NVIDIA CUDA/cuDNN runtime — CPU fallback remains")
+            emit(f"background GPU: onnxruntime-gpu {info2.get('version')} ready "
+                 f"(providers: {','.join(sorted(provs2))})")
+            return True, (f"onnxruntime-gpu {info2.get('version')} installed (CUDAExecutionProvider available) "
+                          "— GPU background separator is ready")
+        detail = info2.get("preload_error") or info2.get("error") or ""
+        return False, (f"onnxruntime-gpu {info2.get('version') or ''} installed, but CUDAExecutionProvider is "
+                       f"unavailable (providers: {','.join(sorted(provs2)) or 'none'}"
+                       + (f"; {detail[:180]}" if detail else "")
+                       + "); needs CUDA 13 runtime + cuDNN 9 DLLs — CPU fallback remains")
     finally:
         try:
             shutil.rmtree(work, ignore_errors=True)
         except Exception:
             pass
-
 
 def bank_voice_files() -> dict:
     """{display label: Path} for assets/voices/*.wav."""
@@ -6344,7 +6426,7 @@ class OpenDubApp(_TkStub):
             return
         self._bg_gpu_install_state = "installing"
         self._ui_log("background voice remover GPU: installing onnxruntime-gpu automatically "
-                     "(one-time download ~200–300 MB; see log)…")
+                     "(one-time download ~250–300 MB; see log)…")
         try:
             self._refresh_mt_manager()
         except Exception:
@@ -7539,8 +7621,8 @@ class OpenDubApp(_TkStub):
                                "- CPU (default): no extra VRAM.\n"
                                "- GPU (optional): needs ~8 GB free VRAM and onnxruntime-gpu; tick "
                                "'Use GPU' on this row — OpenDub automatically downloads and installs "
-                               "onnxruntime-gpu (~200-300 MB one-time; needs a compatible NVIDIA CUDA/cuDNN "
-                               "runtime) and falls back to CPU if CUDA is unavailable. If background "
+                               "onnxruntime-gpu ~1.32 (~250-300 MB one-time into the app .venv; needs CUDA 13 + cuDNN 9 "
+                               "DLLs) and falls back to CPU if CUDA is unavailable. If background "
                                "separation is already running on CPU, restart OpenDub first so the loaded "
                                "CPU package can be replaced.\n\n"
                                "Deleting disables the bed until Download."),

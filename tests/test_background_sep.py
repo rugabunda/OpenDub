@@ -71,5 +71,63 @@ class BackgroundSeparatorTests(unittest.TestCase):
         st.reset()
         self.assertEqual(st.feed(np.zeros(100, dtype=np.float32)), [])
 
+    def test_cuda_request_calls_preload_dlls_before_providers(self):
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            model = Path(td) / "m.onnx"
+            model.write_bytes(b"x")
+            saved = sys.modules.get("onnxruntime")
+            calls = {"preload": 0, "providers": 0}
+
+            class FakeOrt:
+                class SessionOptions:
+                    def __init__(self):
+                        self.intra_op_num_threads = 1
+                        self.inter_op_num_threads = 1
+                        self.graph_optimization_level = 0
+                        self.log_severity_level = 0
+
+                class GraphOptimizationLevel:
+                    ORT_ENABLE_ALL = 99
+
+                class _Sess:
+                    def __init__(self, *a, **k):
+                        pass
+
+                    def run(self, outputs, feed):
+                        n = len(feed["mix"].reshape(-1)) // 2
+                        return [np.zeros((1, 4, 2, 1), dtype=np.float32)]
+
+                    def get_providers(self):
+                        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+                @staticmethod
+                def preload_dlls():
+                    calls["preload"] += 1
+                    assert calls["providers"] == 0  # preload must run before provider query
+
+                @staticmethod
+                def get_available_providers():
+                    calls["providers"] += 1
+                    return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+                @staticmethod
+                def InferenceSession(*a, **k):
+                    return FakeOrt._Sess()
+
+            sys.modules["onnxruntime"] = FakeOrt
+            try:
+                sep = bs.BackgroundSeparator(model, threads=1, device="cuda")
+                self.assertEqual(sep.device, "cuda")
+                self.assertEqual(calls["preload"], 1)
+                self.assertEqual(calls["providers"], 1)
+            finally:
+                if saved is None:
+                    sys.modules.pop("onnxruntime", None)
+                else:
+                    sys.modules["onnxruntime"] = saved
+
+
 if __name__ == "__main__":
     unittest.main()
