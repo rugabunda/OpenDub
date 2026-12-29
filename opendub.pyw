@@ -1697,6 +1697,7 @@ class _LlamaServer:
         self.proc = None
         self._job = None
         self._owned_pid = None
+        self._cancel = threading.Event()
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return False
@@ -1704,26 +1705,45 @@ class _LlamaServer:
     def _args(self, ldir: Path) -> list:
         raise NotImplementedError
 
+    def clear_cancel(self):
+        """Allow a new startup attempt after a previous explicit stop/cancel."""
+        self._cancel.clear()
+
     def ensure(self, log=print) -> bool:
         if self.HEALTH():
             return True
+        if self._cancel.is_set():
+            log("startup cancelled")
+            return False
         if not (self.proc and self.proc.poll() is None):
             ldir = find_llama_dir()
             if ldir is None:
                 log(f"{LLAMA_BIN} not found — use 'Setup / Models…' to download the runtime")
+                return False
+            if self._cancel.is_set():
+                log("startup cancelled")
                 return False
             log(self.LABEL)
             self._close_job()
             proc, job = _llama_popen(ldir, self._args(ldir), log)
             self.proc, self._job, self._owned_pid = proc, job, proc.pid
         for _ in range(140):
+            if self._cancel.is_set():
+                log("startup cancelled — stopping it")
+                self._stop_owned_proc()
+                return False
             if self.HEALTH():
                 return True
-            if self.proc and self.proc.poll() is not None:
+            if not self.proc:
+                return False
+            if self.proc.poll() is not None:
                 self._log_tail(log, f"exited during startup (code {self.proc.returncode})")
                 self._stop_owned_proc()
                 return False
-            time.sleep(0.75)
+            if self._cancel.wait(0.75):
+                log("startup cancelled — stopping it")
+                self._stop_owned_proc()
+                return False
         self._log_tail(log, "did not become ready in time — stopping it")
         self._stop_owned_proc()
         return False
@@ -1762,8 +1782,9 @@ class _LlamaServer:
 
     def stop(self, log=print, own_only: bool = True) -> bool:
         """Stop the server. own_only=True (default: app close, automatic translator release) stops only
-        the process this instance spawned. own_only=False (explicit 'Stop TTS server' button) also stops
+        the process this instance spawned. own_only=False (explicit 'Stop TTS Server' button) also stops
         an external llama-server listening on self.PORT."""
+        self._cancel.set()
         killed = False
         p = self.proc
         if p is not None and p.poll() is None:
@@ -3857,6 +3878,7 @@ class OpenDubApp(_TkStub):
         self.engine_busy = False
         self._server_starting = False
         self._server_restarting = False
+        self._tts_manual_stop = False   # explicit Stop/cancel inhibits watchdog auto-restart until Start/auto-start
         self._server_lock = threading.Lock()
         self._mt_lock = threading.Lock()
         self._mt_restarting = False
@@ -5403,13 +5425,13 @@ class OpenDubApp(_TkStub):
             if val is None:
                 self.lbl_server.config(text=_t("◌ TTS server loading…"), fg="#e0a800")
                 try:
-                    self.btn_server.config(text=_t("Starting…"))
+                    self.btn_server.config(text=_t("Stop TTS Server"))
                 except Exception:
                     pass
             elif val:
                 self.lbl_server.config(text=_t("● TTS server ready") + f" (:{TTS_PORT})", fg="#1a7f37")
                 try:
-                    self.btn_server.config(text=_t("Stop TTS server"))
+                    self.btn_server.config(text=_t("Stop TTS Server"))
                 except Exception:
                     pass
             else:
@@ -6471,7 +6493,8 @@ class OpenDubApp(_TkStub):
     def _autostart_worker(self):
         # fresh install: runtime/models not downloaded yet -> do nothing (Setup / first-run dialog handles it)
         if self._tts_components_ready():
-            self._ensure_server()
+            if not self._ensure_server():
+                return
             try:
                 if target_uses_mt(resolve_target_code(self.cfg.get("target_lang")), self.cfg) and mt_model_ok(self._mt_model_key()):
                     self._ensure_mt_server()
@@ -6481,6 +6504,8 @@ class OpenDubApp(_TkStub):
     def _auto_toggled(self):
         try:
             self._auto_enabled = bool(self.v_auto.get())
+            if self._auto_enabled:
+                self._tts_manual_stop = False
         except Exception:
             pass
         self._autostart_server()
@@ -6489,6 +6514,7 @@ class OpenDubApp(_TkStub):
         """server.ensure() for the selected TTS quant, with yellow 'loading' state (serialized)."""
         with self._server_lock:
             key = self._tts_quant_key()
+            self._tts_manual_stop = False
             if tts_healthy() and getattr(self.server, "loaded_key", None) == key:
                 return True
             if tts_healthy() and getattr(self.server, "loaded_key", None) is None:
@@ -6497,6 +6523,7 @@ class OpenDubApp(_TkStub):
                 self.server.model_path = spec["path"]
                 self.server.loaded_key = key
                 return True
+            self.server.clear_cancel()
             self._server_starting = True
             self.ui_q.put(("server", None))
             try:
@@ -6521,6 +6548,7 @@ class OpenDubApp(_TkStub):
             vram = None
         with self._mt_lock:
             prev = getattr(self.mt_server, "loaded_key", None)
+            self.mt_server.clear_cancel()
             ok = self.mt_server.ensure(self._ui_log, model_key=key,
                                        total_vram_mb=vram, reserve_mb=reserve)
             if ok and prev != key:
@@ -6549,17 +6577,18 @@ class OpenDubApp(_TkStub):
                     continue
                 if getattr(self, "_server_starting", False) or getattr(self, "_server_restarting", False):
                     continue
-                if not (self.engine is None and not getattr(self, "_auto_enabled", True)):
-                    if not tts_healthy() and self._tts_components_ready():
-                        self._server_restarting = True
-                        try:
-                            self._ui_log("TTS server stopped responding — restarting…")
-                            ok = self._ensure_server()
-                            self._ui_log("TTS server restarted" if ok else "TTS server restart failed — will retry")
-                            if not ok:
-                                time.sleep(8.0)
-                        finally:
-                            self._server_restarting = False
+                if not getattr(self, "_tts_manual_stop", False):
+                    if not (self.engine is None and not getattr(self, "_auto_enabled", True)):
+                        if not tts_healthy() and self._tts_components_ready():
+                            self._server_restarting = True
+                            try:
+                                self._ui_log("TTS server stopped responding — restarting…")
+                                ok = self._ensure_server()
+                                self._ui_log("TTS server restarted" if ok else "TTS server restart failed — will retry")
+                                if not ok:
+                                    time.sleep(8.0)
+                            finally:
+                                self._server_restarting = False
                 # translator server (all targets default; English direct fallback does not need it)
                 try:
                     need_mt = bool(self.engine is not None and self._engine_uses_mt() and mt_model_ok(self._mt_model_key()))
@@ -6586,16 +6615,24 @@ class OpenDubApp(_TkStub):
                 self._mt_restarting = False
 
     def _server_btn_click(self):
-        if getattr(self, "_server_starting", False):
-            return
+        starting = bool(getattr(self, "_server_starting", False))
 
         def work():
-            if tts_healthy():
-                self._ui_log("stopping TTS server…")
-                ok = self.server.stop(self._ui_log, own_only=False)   # explicit user request: also stop an external one
-                self._ui_log("TTS server stopped" if ok else "no TTS server found to stop")
+            if starting or tts_healthy():
+                self._tts_manual_stop = True
+                self._ui_log("cancelling TTS server startup…" if starting else "stopping TTS server…")
+                ok = self.server.stop(self._ui_log, own_only=False)   # explicit request: also stop an external one
+                if starting:
+                    for _ in range(40):
+                        if not getattr(self, "_server_starting", False):
+                            break
+                        time.sleep(0.1)
+                    self._ui_log("TTS server startup cancelled")
+                else:
+                    self._ui_log("TTS server stopped" if ok else "no TTS server found to stop")
                 self.ui_q.put(("server", tts_healthy()))
             else:
+                self._tts_manual_stop = False
                 self._ensure_server()
 
         threading.Thread(target=work, daemon=True).start()
