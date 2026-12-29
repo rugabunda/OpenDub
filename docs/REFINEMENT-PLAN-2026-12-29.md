@@ -522,3 +522,16 @@ stops only the server/model process it started (`proc.terminate()` in `finally`,
    until vocal-stem gating, CTA/credit false-dub checks, and live pacing gates pass.
 2. **Idle-GPU maintenance window:** user will restart installed OpenDub and confirm before Window A starts;
    until then, only repo code/tests (CUDA hidden), docs, and passive monitoring run.
+
+## 7. Window A execution results (2026-12-29)
+
+Executed with OpenDub stopped/GPU idle. Full report: installed untracked `recordings/window-a-20261229/report.md`; details in `docs/REFINEMENT-NOTES-2026-12-27.md` section J.
+
+- [x] Concurrent-startup NVML peak test: 30B cache640 production order **11,223 MiB (91.33%)**, cache384 89.25%, cache256 88.21%, cache0 86.04%; 7B+Whisper medium peak **11,854 MiB (96.47%)**. No 30B cache-formula change.
+- [x] MT temperature study (Q8_0/7B/30B, 5 seeds): 0.3 improves seed self-F1 (+.014–.038 over 0.7) with no 0.7 quality gain on Q8/7B; Q8 hard terms missed at all temps; Q8 leaked Arabic chars in 3/192 sampled non-English outputs. **Default temperature stays 0.7**; optional `mt_temperature` knob deferred.
+- [x] Glossary at 0.7 × 5 seeds: Q8_0 0/6 → **6/6** on drones/headlines; 7B/30B already 6/6 baseline.
+- [x] Exact-chunk audit (121 chunks/114 non-empty) at 0.7 & greedy: 7B-vs-30B agreement .769/.770; greedy-vs-0.7 drift .943/.940; confirms `موسيقى`→"Music", credit→"Translation by Nancy Qanqar", `اشتركوا في القناة`→"Subscribe to the channel"; chant chunks translate coherently; Khanty-Mansiysk exact chunk mistranslated ("Khanati Musisk One"/"Khan-Ty Musisk Odd").
+- [x] B7 live-mode sequence replays (`large-v3` live5/live4, `medium` live5, legacy translate live5 parity): live5 large-v3 364 emitted/35 empty/0 dup/38 overlap-removed/2 collapsed; live4 large-v3 391/12/0/50/0; live5 medium 365/35/0/27/1. Guard hits meet Phase D threshold: live5 large-v3 `موسيقى` 1/h + `ترجمة نانسي قنقر` 1/h; live5 medium `اشتركوا في القناة` 2/h → implement narrow full-string source-label guard next.
+- [ ] B0–B6 live-mode transcribe baseline sequences + transcribe manifest (deferred).
+- [ ] Continuous vocal-stem caching / Arm A–E experiments (deferred).
+- [ ] Passive 60-min live soak on 30B (needs live session with passive-only monitor).
