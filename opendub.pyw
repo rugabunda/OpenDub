@@ -147,6 +147,7 @@ from config_store import (  # noqa: E402
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
     MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, format_size as format_mt_size,
+    live_stack_peak_mib, moe_cache_mib, mt_extra_args,
 )
 from tts_models import (  # noqa: E402
     TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
@@ -714,8 +715,8 @@ TTS_HOST = os.environ.get("OPENDUB_TTS_HOST") or (_wsl_ip() if (IS_LINUX and IS_
 TTS_BIND_HOST = _tts_bind_host()
 TTS_URL = f"http://{TTS_HOST}:{TTS_PORT}"
 
-# Text translator for all target languages by default (English can opt into direct Whisper translate): Hy-MT3-1.8B (Tencent, Apache-2.0, GGUF via llama-server)
-# Catalog/quant metadata lives in scripts/mt_models.py; Q8_0 is default, Q4_K_M selectable in Setup / Models.
+# Text translator for all target languages by default (English can opt into direct Whisper translate): Hy-MT3 (Tencent, Apache-2.0, GGUF via llama-server)
+# Catalog/quant metadata lives in scripts/mt_models.py; 1.8B Q8_0 is default, 1.8B Q4_K_M/7B/30B-A3B selectable in Setup / Models.
 MT_MODEL = MODELS_DIR / MT_MODELS[DEFAULT_MT_MODEL]["file"]
 MT_MODEL_SIZE = MT_MODELS[DEFAULT_MT_MODEL]["size"]
 MT_MODEL_URL = MT_MODELS[DEFAULT_MT_MODEL]["url"]
@@ -791,7 +792,7 @@ DEFAULTS = {
     "lang_lock": True,         # source Auto lock; default is False on NVIDIA GPU, True on CPU (see _load_cfg/reset)
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
-    "mt_model": "Q8_0",        # Hy-MT3 translator quant key (Q8_0 default | Q4_K_M); selectable in Setup / Models
+    "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
@@ -965,7 +966,7 @@ MT_GLOSSARY_FILE = MODELS_DIR / "mt_glossary.txt"
 
 
 def mt_translate(text: str, target_name: str, timeout: float = 20.0) -> str:
-    """Hy-MT3-1.8B: translate text into target_name (full English language name, per the model card)."""
+    """Hy-MT3: translate text into target_name (full English language name, per the model card)."""
     base_prompt = ("Translate the following text into " + target_name +
                    ". Note that you should only output the translated result without any additional explanation:\n\n" + text)
     try:
@@ -1113,7 +1114,7 @@ def _download_file(url: str, dest: Path, log, label: str, cancel=None):
 
 
 def download_mt_model(log, cancel=None, key=None) -> bool:
-    """Download the selected Hy-MT3-1.8B translator quant into models/ (resumable)."""
+    """Download the selected Hy-MT3 translator model into models/ (resumable)."""
     k = mt_model_key(key)
     spec = mt_model_spec(k)
     if mt_model_ok(k):
@@ -1828,24 +1829,36 @@ class TTSServer(_LlamaServer):
 
 
 class MTTServer(_LlamaServer):
-    """Starts the Hy-MT3 translator llama-server on demand (selected quant; Q8_0 default, Q4_K_M optional)."""
+    """Starts the selected Hy-MT3 translator llama-server on demand.
+
+    CUDA MoE models keep experts on the CPU and receive an auto-sized GPU expert cache
+    from the selected VRAM budget; dense models use normal full-GPU offload.
+    """
     PORT = MT_PORT
-    LABEL = "starting translator server (llama-server · Hy-MT3-1.8B)…"
+    LABEL = "starting translator server (llama-server · Hy-MT3)…"
 
     def __init__(self):
         super().__init__()
         self.model_key = DEFAULT_MT_MODEL
         self.model_path = mt_model_path(DEFAULT_MT_MODEL)
         self.loaded_key = None
+        self.total_vram_mb = None
+        self.reserve_mb = None
+        self.launch_detail = ""
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return mt_healthy(timeout)
 
-    def ensure(self, log=print, model_key=None) -> bool:
+    def ensure(self, log=print, model_key=None, total_vram_mb=None, reserve_mb=None) -> bool:
         key = mt_model_key(model_key or self.model_key)
         spec = mt_model_spec(key)
         self.model_key = key
         self.model_path = spec["path"]
+        if total_vram_mb is not None:
+            self.total_vram_mb = total_vram_mb
+        if reserve_mb is not None:
+            self.reserve_mb = reserve_mb
+        self.LABEL = f"starting translator server (llama-server · {spec['label']})…"
         if self.HEALTH():
             if self.loaded_key is None or self.loaded_key == key:
                 self.loaded_key = key
@@ -1863,8 +1876,24 @@ class MTTServer(_LlamaServer):
     def _args(self, ldir: Path) -> list:
         exe = ldir / LLAMA_BIN
         build = detect_llama_build()
-        args = [str(exe), "-m", str(self.model_path), "-ngl", "99", "-c", "2048", "-np", "1",
-                "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
+        spec = mt_model_spec(self.model_key)
+        total_vram = self.total_vram_mb
+        if total_vram is None and str(build).startswith("cuda"):
+            try:
+                total_vram, _ = detect_hardware()
+            except Exception:
+                total_vram = None
+        reserve = self.reserve_mb
+        if reserve is None:
+            reserve = live_stack_peak_mib("large-v3", "Q8_0")
+        extra = mt_extra_args(self.model_key, build=build, total_vram_mb=total_vram, reserve_mb=reserve)
+        self.launch_detail = ""
+        if spec.get("kind") == "moe" and str(build).startswith("cuda"):
+            cache = moe_cache_mib(total_vram, reserve)
+            self.launch_detail = (f"MoE CPU experts + {cache} MiB GPU cache" if cache
+                                  else "MoE CPU experts, no GPU cache")
+        args = [str(exe), "-m", str(self.model_path)] + extra + [
+                "-c", "2048", "-np", "1", "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
         if build == "cpu":
             args += ["-t", str(max(1, os.cpu_count() or 4))]
         if API_KEY:
@@ -6480,13 +6509,24 @@ class OpenDubApp(_TkStub):
         return mt_model_key(self.cfg.get("mt_model"))
 
     def _ensure_mt_server(self, model_key=None) -> bool:
-        """Start the selected Hy-MT3 translator quant if needed (restarts if model changed)."""
+        """Start the selected Hy-MT3 translator model if needed (restarts if model changed)."""
         key = mt_model_key(model_key or self._mt_model_key())
+        reserve = live_stack_peak_mib(self.cfg.get("model") or "large-v3", self._tts_quant_key())
+        vram = None
+        try:
+            hw = getattr(self, "hw", None)
+            if hw:
+                vram = hw[0]
+        except Exception:
+            vram = None
         with self._mt_lock:
             prev = getattr(self.mt_server, "loaded_key", None)
-            ok = self.mt_server.ensure(self._ui_log, model_key=key)
+            ok = self.mt_server.ensure(self._ui_log, model_key=key,
+                                       total_vram_mb=vram, reserve_mb=reserve)
             if ok and prev != key:
-                self._ui_log(f"translator server ready ✓ ({mt_model_spec(key)['label']})")
+                detail = getattr(self.mt_server, "launch_detail", "")
+                suffix = f", {detail}" if detail else ""
+                self._ui_log(f"translator server ready ✓ ({mt_model_spec(key)['label']}{suffix})")
             elif not ok:
                 self._ui_log("translator server failed to start")
             return ok
@@ -7203,12 +7243,18 @@ class OpenDubApp(_TkStub):
                             "large-v3 (~3.1 GB): most accurate (100 languages) but heaviest VRAM/latency "
                             "(recommended default on 12 GB). Stored in Hugging Face cache; switching applies next Start."),
                 "translator": ("Hy-MT3 translator",
-                               "Hy-MT3-1.8B translates the Whisper source transcript for all targets "
-                               "(including English by default). Q8_0 (~1.82 GB): highest quality/safest "
-                               "default, ~2.2 GB VRAM. Q4_K_M (~1.29 GB): near-Q8 quality (benchmark "
+                               "Hy-MT3 translates the Whisper source transcript for all targets "
+                               "(including English by default). 1.8B Q8_0 (~1.82 GB): highest quality/safest "
+                               "default, ~2.2 GB VRAM. 1.8B Q4_K_M (~1.29 GB): near-Q8 quality (benchmark "
                                "F1 0.606 vs 0.610, chrF 62.06 vs 61.93), faster (~0.098 s vs 0.109 s), "
-                               "~0.54 GB less VRAM — best low-VRAM choice. Selection saved as mt_model; applies next Start. "
-                               "Optional terminology hints: models/mt_glossary.txt (source term = target term)."),
+                               "~0.54 GB less VRAM — best low-VRAM choice. Optional larger builds: 7B Q4_K_M "
+                               "(~4.79 GiB, ~5.6 GB VRAM; best on 16 GB+ GPUs — on 12 GB with Q8 TTS + large-v3 "
+                               "it peaks ~98.7% and is too tight) and 30B-A3B Q4_K_M (~18.17 GiB MoE; on CUDA "
+                               "runs CPU experts with an automatically sized GPU expert cache targeting "
+                               "90-94% VRAM, ~1.3-1.6 s/chunk live on 12 GB and faster on 24 GB+). Larger "
+                               "models fixed hard-case terms (drones/headlines) in testing without a glossary. "
+                               "Selection saved as mt_model; applies next Start. Optional terminology hints: "
+                               "models/mt_glossary.txt (source term = target term)."),
                 "gender": ("Gender voice classifier (0.64 MB)",
                            "Tiny ONNX classifier used by Match voice to speaker gender to pick a "
                            "male/female bank voice per chunk. Optional; deleting only disables automatic "
@@ -7321,7 +7367,7 @@ class OpenDubApp(_TkStub):
                     tk.Label(inner, text="Hy-MT3 translator:", bg=P["field"], fg=P["fg"],
                              font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
                     self._info_btn(inner, *infos["translator"]).pack(side="left", padx=(1, 0))
-                    combo = ttk.Combobox(inner, state="readonly", width=36,
+                    combo = ttk.Combobox(inner, state="readonly", width=44,
                                          values=[key_to_disp[k] for k in MT_MODELS])
                     combo.set(key_to_disp.get(active, ""))
                     combo.bind("<<ComboboxSelected>>",
@@ -7777,7 +7823,7 @@ class OpenDubApp(_TkStub):
         threading.Thread(target=work, daemon=True, name="opendub-mt-release").start()
 
     def _release_mt_server(self, reason=""):
-        """Stop the Hy-MT3 translator server once no live engine needs it (frees ~2 GB VRAM).
+        """Stop the Hy-MT3 translator server once no live engine needs it (frees translator VRAM).
         Thread-safe: only reads self.cfg / engine.cfg (no Tk calls)."""
         try:
             if not mt_healthy(0.5):
@@ -7921,7 +7967,8 @@ class OpenDubApp(_TkStub):
             if target_uses_mt(resolve_target_code(cfg.get("target_lang")), cfg):
                 self._cancel_mt_release()
                 if not self._ensure_mt_server():
-                    self._ui_log("translator server not ready (Hy-MT3-1.8B) — target language unavailable")
+                    mt_spec = mt_model_spec(mt_model_key(cfg.get("mt_model")))
+                    self._ui_log(f"translator server not ready ({mt_spec['label']}) — target language unavailable")
                     self.ui_q.put(("state", "error: translator not running"))
                     self.ui_q.put(("btn_idle", True))
                     return
@@ -7972,7 +8019,7 @@ class OpenDubApp(_TkStub):
             self.engine_busy = False
             if self.engine is not None:
                 self.ui_q.put(("check_target", None))
-        # English direct fallback = whisper translate only: drop the translator server and its ~2 GB VRAM
+        # English direct fallback = whisper translate only: drop the translator server and its VRAM
         if self.engine is not None and not self.engine.current_uses_mt():
             self._schedule_mt_release("English direct translate active", 0.5)
 

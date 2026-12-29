@@ -12,6 +12,9 @@ def recommend_models(vram_mb=None, ram_mb=None, compute_cap=None) -> dict:
     - >=10 GB VRAM (e.g. 12 GB): medium, Q8_0 TTS, Q8_0 Hy-MT3, optional extras included.
     - 8 GB / no NVIDIA / tighter: small, IQ4_XS TTS (Q4_K_M on Blackwell sm_120),
       Q4_K_M Hy-MT3, core models only (optional models download on demand).
+
+    Larger optional Hy-MT3 builds (7B_Q4_K_M, 30B_A3B_Q4_K_M) are selectable in
+    Setup / Models and are never auto-selected/downloaded here.
     """
     blackwell = is_blackwell(compute_cap)
     try:

@@ -72,6 +72,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertTrue(normalize_config({"english_via_mt": "yes"}, DEFAULTS, UI_LANGS)["english_via_mt"])
         self.assertEqual(normalize_config({}, DEFAULTS, UI_LANGS)["mt_model"], "Q8_0")
         self.assertEqual(normalize_config({"mt_model": " Q4_K_M "}, DEFAULTS, UI_LANGS)["mt_model"], "Q4_K_M")
+        self.assertEqual(normalize_config({"mt_model": " 30B_A3B_Q4_K_M "}, DEFAULTS, UI_LANGS)["mt_model"],
+                         "30B_A3B_Q4_K_M")
 
     def test_target_uses_mt_route(self):
         self.assertTrue(target_uses_mt("en", {"english_via_mt": True}))
