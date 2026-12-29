@@ -146,8 +146,8 @@ from config_store import (  # noqa: E402
 )
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
-    MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, format_size as format_mt_size,
-    live_stack_peak_mib, moe_cache_mib, mt_extra_args,
+    MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, mt_model_display_key,
+    format_size as format_mt_size, live_stack_peak_mib, moe_cache_mib, mt_extra_args,
 )
 from tts_models import (  # noqa: E402
     TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
@@ -7323,7 +7323,7 @@ class OpenDubApp(_TkStub):
             for key in MT_MODELS:
                 meta = mt_model_meta(key)
                 status = "installed" if mt_model_ok(key) else "download"
-                disp = f"{key} — {status} ({meta['dl']})"
+                disp = f"{mt_model_display_key(key)} — {status} ({meta['dl']})"
                 disp_to_key[disp] = key
                 key_to_disp[key] = disp
             tts_disp_to_key = {}

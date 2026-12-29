@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from mt_models import (  # noqa: E402
     DEFAULT_MT_MODEL, MT_MODELS, format_size, live_stack_peak_mib, moe_cache_mib,
-    mt_extra_args, mt_model_key, mt_model_meta,
+    mt_extra_args, mt_model_display_key, mt_model_key, mt_model_meta,
 )
 
 
@@ -38,6 +38,11 @@ class MTModelsTests(unittest.TestCase):
         self.assertEqual(meta["label"], "Hy-MT3-1.8B Q4_K_M")
         meta["label"] = "changed"
         self.assertEqual(mt_model_meta("Q4_K_M")["label"], "Hy-MT3-1.8B Q4_K_M")
+        self.assertEqual(mt_model_display_key("Q8_0"), "1.8B_Q8_0")
+        self.assertEqual(mt_model_display_key("Q4_K_M"), "1.8B_Q4_K_M")
+        self.assertEqual(mt_model_display_key("7B_Q4_K_M"), "7B_Q4_K_M")
+        self.assertEqual(mt_model_display_key("30B_A3B_Q4_K_M"), "30B_A3B_Q4_K_M")
+        self.assertEqual(mt_model_display_key(None), "1.8B_Q8_0")
 
     def test_live_stack_reserve_lookup(self):
         self.assertEqual(live_stack_peak_mib("large-v3", "Q8_0"), 8286)

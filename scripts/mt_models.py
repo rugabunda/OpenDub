@@ -66,6 +66,20 @@ MOE_CACHE_MAX_MIB = 16384
 MOE_CPU_SHARE = "0.6"
 
 
+MT_MODEL_DISPLAY_KEYS = {
+    "Q8_0": "1.8B_Q8_0",
+    "Q4_K_M": "1.8B_Q4_K_M",
+    "7B_Q4_K_M": "7B_Q4_K_M",
+    "30B_A3B_Q4_K_M": "30B_A3B_Q4_K_M",
+}
+
+
+def mt_model_display_key(key=None) -> str:
+    """User-facing dropdown key with explicit model size (saved keys stay backward compatible)."""
+    k = mt_model_key(key)
+    return MT_MODEL_DISPLAY_KEYS.get(k, k)
+
+
 def mt_model_key(value) -> str:
     """Normalize a saved/config model key; unknown/missing falls back to the Q8_0 default."""
     v = str(value or "").strip()

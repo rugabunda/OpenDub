@@ -129,15 +129,20 @@ class ServerCancelTests(unittest.TestCase):
             def _ensure_server(self):
                 return True
 
-        ui = DummyUI()
-        mod.OpenDubApp._server_btn_click(ui)
-        for _ in range(50):
-            if not ui._server_starting and not ui.ui_q.empty():
-                break
-            time.sleep(0.05)
-        self.assertIs(ui._tts_manual_stop, True)
-        self.assertTrue(any("cancelling TTS server startup" in x for x in ui.logs))
-        self.assertEqual(ui.ui_q.get_nowait(), ("server", False))
+        old_healthy = mod.tts_healthy
+        try:
+            mod.tts_healthy = lambda timeout=1.5: False
+            ui = DummyUI()
+            mod.OpenDubApp._server_btn_click(ui)
+            for _ in range(50):
+                if not ui._server_starting and not ui.ui_q.empty():
+                    break
+                time.sleep(0.05)
+            self.assertIs(ui._tts_manual_stop, True)
+            self.assertTrue(any("cancelling TTS server startup" in x for x in ui.logs))
+            self.assertEqual(ui.ui_q.get_nowait(), ("server", False))
+        finally:
+            mod.tts_healthy = old_healthy
 
     def test_ui_click_starts_when_idle_and_clears_manual_stop(self):
         class DummyUI:
