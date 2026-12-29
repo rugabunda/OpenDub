@@ -6,7 +6,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from text_guard import (  # noqa: E402
     accepted_transcript, collapse_repeats, duplicate_source, is_near_duplicate, retry_transcript_ok,
-    strip_overlap_prefix, whisper_confidence_limits,
+    source_label_kind, strip_overlap_prefix, whisper_confidence_limits,
 )
 
 
@@ -237,6 +237,58 @@ class TextGuardTests(unittest.TestCase):
                          seg_is_max_cut=False, now=2.0, dur_s=2.0)
         self.assertEqual(d2.text, "مرحبا مرحبا")
         self.assertEqual(d2.n_rep, 0)
+
+    def test_source_label_kind_full_string_only(self):
+        self.assertEqual(source_label_kind("موسيقى"), "music")
+        self.assertEqual(source_label_kind("موسيقى!"), "music")
+        self.assertEqual(source_label_kind("موسيقى موسيقى"), "music")
+        self.assertEqual(source_label_kind("ترجمة نانسي قنقر"), "credit")
+        self.assertEqual(source_label_kind("اشتركوا في القناة"), "cta")
+        for sentence in (
+            "الموسيقى هادئة", "أحب الموسيقى", "هذه موسيقى جميلة",
+            "ترجمة نانسي قنقر ممتازة", "اشتركوا في القناة الآن",
+            "الموسيقى موسيقى", "the music stopped", "Music",
+        ):
+            self.assertEqual(source_label_kind(sentence), "", sentence)
+
+    def test_source_label_guard_b8_skips_only_exact_labels(self):
+        from text_guard import TextGuardState
+        from transcribe_policy import get_whisper_policy
+        b8 = get_whisper_policy("B8")
+        b7 = get_whisper_policy("B7")
+        self.assertTrue(b8.source_label_guard)
+        self.assertFalse(b7.source_label_guard)
+        audio = [0.0] * 48000
+        st = TextGuardState(b8, overlap_samples=0, collapse_enabled=True)
+        for i, (text, kind) in enumerate((
+            ("موسيقى", "music"),
+            ("موسيقى! موسيقى", "music"),
+            ("ترجمة نانسي قنقر", "credit"),
+            ("اشتركوا في القناة", "cta"),
+        )):
+            d = st.evaluate(text, combined_audio=audio, seg_is_max_cut=True,
+                            now=float(i), dur_s=9.0)
+            self.assertEqual((d.status, d.label_kind), ("non_speech_label", kind), text)
+            self.assertEqual(d.dup_source, "")
+            self.assertTrue(any("non-speech source label skipped" in line for line in d.logs))
+        self.assertEqual(st.recent, [])
+        # Ordinary sentences mentioning these words are accepted and emitted.
+        d = st.evaluate("الموسيقى هادئة والجميع يستمع", combined_audio=audio,
+                        seg_is_max_cut=False, now=10.0, dur_s=9.0)
+        self.assertEqual(d.status, "accepted")
+        self.assertEqual(d.text, "الموسيقى هادئة والجميع يستمع")
+        # Frozen B7 leaves labels accepted (guard is opt-in via new policy).
+        st7 = TextGuardState(b7, overlap_samples=0, collapse_enabled=True)
+        d7 = st7.evaluate("موسيقى", combined_audio=audio, seg_is_max_cut=False,
+                          now=1.0, dur_s=9.0)
+        self.assertEqual(d7.status, "accepted")
+        # Overlap prefix is stripped before the full-string label check.
+        st_ov = TextGuardState(b8, overlap_samples=0, collapse_enabled=True)
+        d_ov = st_ov.evaluate("الموسيقى موسيقى", combined_audio=audio,
+                              seg_is_max_cut=False, now=2.0, dur_s=9.0,
+                              overlap_prev_text="أحب الموسيقى", overlap_len=0.3)
+        self.assertEqual((d_ov.status, d_ov.label_kind), ("non_speech_label", "music"))
+        self.assertEqual(d_ov.removed_overlap, "الموسيقى")
 
 if __name__ == "__main__":
     unittest.main()

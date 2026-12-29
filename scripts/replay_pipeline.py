@@ -762,6 +762,11 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                 rec["text"] = gd.text
                 rec["duplicate_source"] = gd.dup_source
                 counts["duplicate_skipped"] += 1
+            elif gd.status == "non_speech_label":
+                rec["status"] = "non_speech_label"
+                rec["text"] = gd.text
+                rec["label_kind"] = gd.label_kind
+                counts["non_speech_label_skipped"] += 1
             else:
                 rec["text"] = gd.text
                 if mt_mode == "none":

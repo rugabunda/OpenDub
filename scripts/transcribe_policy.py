@@ -41,6 +41,9 @@ class WhisperPolicy:
     # B3 root-cause gate: require at least this much Silero VAD speech in the base chunk audio
     # (before boundary-overlap prepend). 0 disables the precheck.
     min_speech_s: float = 0.0
+    # B8 narrow source-label guard: drop whole-string normalized non-speech/credit/CTA labels
+    # after collapse/overlap strip (anchored match in text_guard.source_label_kind).
+    source_label_guard: bool = False
 
 
 @dataclass
@@ -183,8 +186,25 @@ BASELINE_POLICIES: dict[str, WhisperPolicy] = {
         duplicate_memory_size=8,
         duplicate_memory_age_s=900.0,
     ),
+    # B8 = B7 + narrow whole-string source-label guard for observed emitted labels
+    # (موسيقى / ترجمة نانسي قنقر / اشتركوا في القناة). Full-string anchored; sentences preserved.
+    "B8": WhisperPolicy(
+        policy_id="B8",
+        vad_filter=True,
+        retry_vad_filter=True,
+        confidence_gate=True,
+        confidence_profiles=_B4_PROFILES,
+        retry_mode="duration_scaled",
+        emit_guard_logs=True,
+        min_speech_s=1.0,
+        duplicate_substring_coverage_cut=0.5,
+        repetition_refinement=True,
+        duplicate_memory_size=8,
+        duplicate_memory_age_s=900.0,
+        source_label_guard=True,
+    ),
 }
-ACTIVE_BASELINE = "B7"
+ACTIVE_BASELINE = "B8"
 
 
 def get_whisper_policy(policy_id: str | None = None) -> WhisperPolicy:

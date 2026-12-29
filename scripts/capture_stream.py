@@ -32,6 +32,7 @@ FLAG_PATTERNS = {
     "no_speech_gate": "whisper no-speech gate hit",
     "repetition_collapsed": "whisper repetition collapsed",
     "duplicate_skipped": "skipped duplicate",
+    "non_speech_label_skipped": "non-speech source label skipped",
     "overlap_only_skipped": "overlap-only speech",
     "overlap_removed": "overlap: removed repeated boundary text",
     "whisper_error": "whisper error",

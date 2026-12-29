@@ -9,8 +9,9 @@ Status legend: `[x]` done and verified at the stated scope · `[~]` code/harness
 
 ## 0. Current status and frozen defaults
 
-- Active Whisper policy: **B7** (`ACTIVE_BASELINE="B7"`). **B0–B7 are frozen**; never edit old snapshots.
-  Any promoted successor gets a new ID (**B8**) and an append-only baseline-registry row.
+- Active Whisper policy: **B8** (`ACTIVE_BASELINE="B8"`). **B0–B7 are frozen**; never edit old snapshots.
+  B8 = B7 + narrow whole-string source-label guard for observed emitted labels (music/credit/CTA).
+  Any future promoted successor gets a new ID (**B9**) and an append-only baseline-registry row.
 - Default translator for users and first-run recommendations: **Hy-MT3-1.8B Q8_0** (`DEFAULT_MT_MODEL`).
   `Q4_K_M` stays an equal-quality lower-VRAM option. **7B** and **30B-A3B** stay optional, never auto-selected.
 - Current user live config (read from `opendub-config.json` and verified in the 04:16 live session log):
@@ -279,7 +280,9 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
    - Settings:
      - production sampling `temperature=0.7, top_p=0.6, top_k=20` across **5 seeds/runs per item**;
      - candidate lower sampling `temperature=0.3, top_p=0.6, top_k=20` across **5 runs**;
-     - greedy `temperature=0.0` once (comparability anchor).
+     - greedy `temperature=0.0` once (comparability anchor);
+     - **deferred follow-up (user request, 2026-12-29): test `temperature=0.6` and `0.8` later**
+       with the same 5-seed protocol; neither has been tested. Default stays `0.7` until those results exist.
    - Metrics: multi-reference proxy chrF + token F1 (do not use large-v3 `translate` alone — it truncates on
      chunk A; use cross-model MT consensus references and explicit term checks), `drones`/`headlines`/entity
      term hit rate across runs, run-to-run self-F1 (consistency at temp .7 vs .3), `finish_reason=="length"`
@@ -397,7 +400,17 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
 
 ### Phase D — Narrow music-label guard and entity glossary (after Phase A exact-chunk counts)
 
-1. **Music-label audit → conditional guard** `[ ]`
+1. **Music-label audit → conditional guard** `[x]` *(implemented as B8, 2026-12-29)*
+   - **Result:** active **B8** adds `source_label_guard=True` and `source_label_kind()` in
+     `scripts/text_guard.py` (anchored whole-string normalized match after collapse/overlap strip; repeated
+     same-label matching; Arabic labels `موسيقى`/`ترجمة نانسي قنقر`/`اشتركوا في القناة`; distinct log line
+     `non-speech source label skipped (<kind>)`; replay counter `non_speech_label_skipped`). CPU-only
+     `scripts/replay_saved_guards.py` applied B8 to all four Window A sequence files: B7 replay matched all
+     1,603 saved chunks with **0 changes**; B8 changed **only 4 exact label chunks** (`live5 large-v3`
+     credit 376.58 s + music 3226.84 s; `live5 medium` CTA 41.88 s + 608.24 s; live4 large-v3 and legacy
+     translate: 0 changes) and no normal sentences. Exact-chunk audit at 0.7 and greedy each had 3 exact
+     label sources (music/credit/CTA). **155/155 unit tests pass** (CUDA hidden). Artifacts:
+     `recordings/window-b-20261229/guard-replay/`.
    - From Phase A exact-chunk B7 live-mode sequence outputs, count chunks whose **entire** normalized text
      consists only of observed music-label tokens (collect candidate label tokens from data first, e.g.
      `موسيقى` and bracketed `[Music]`-style tags; collapse repeated occurrences of the same label token for
@@ -532,6 +545,8 @@ Executed with OpenDub stopped/GPU idle. Full report: installed untracked `record
 - [x] Glossary at 0.7 × 5 seeds: Q8_0 0/6 → **6/6** on drones/headlines; 7B/30B already 6/6 baseline.
 - [x] Exact-chunk audit (121 chunks/114 non-empty) at 0.7 & greedy: 7B-vs-30B agreement .769/.770; greedy-vs-0.7 drift .943/.940; confirms `موسيقى`→"Music", credit→"Translation by Nancy Qanqar", `اشتركوا في القناة`→"Subscribe to the channel"; chant chunks translate coherently; Khanty-Mansiysk exact chunk mistranslated ("Khanati Musisk One"/"Khan-Ty Musisk Odd").
 - [x] B7 live-mode sequence replays (`large-v3` live5/live4, `medium` live5, legacy translate live5 parity): live5 large-v3 364 emitted/35 empty/0 dup/38 overlap-removed/2 collapsed; live4 large-v3 391/12/0/50/0; live5 medium 365/35/0/27/1. Guard hits meet Phase D threshold: live5 large-v3 `موسيقى` 1/h + `ترجمة نانسي قنقر` 1/h; live5 medium `اشتركوا في القناة` 2/h → implement narrow full-string source-label guard next.
+- [x] B8 narrow source-label guard (post-Window A follow-up): B8 active; CPU guard replay on four saved sequences drops only 4 exact label chunks (live5 large-v3 364→362, live5 medium 365→363; live4 and legacy unchanged); B7 replay 0 changes; 155/155 tests pass; artifacts `recordings/window-b-20261229/guard-replay/`.
+- [ ] Deferred MT temperature follow-up: test `temperature=0.6` and `0.8` later (never tested; default stays 0.7).
 - [ ] B0–B6 live-mode transcribe baseline sequences + transcribe manifest (deferred).
 - [ ] Continuous vocal-stem caching / Arm A–E experiments (deferred).
 - [ ] Passive 60-min live soak on 30B (needs live session with passive-only monitor).

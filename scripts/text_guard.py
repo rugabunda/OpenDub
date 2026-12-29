@@ -12,6 +12,28 @@ def _alnum_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
+# Narrow source-label guard (B8): only whole-string normalized labels observed as emitted
+# non-speech/credit/CTA chunks in live-mode exact sequences. Full-string anchored match, with
+# repeated occurrences of the same label allowed for matching only (e.g. "موسيقى موسيقى").
+_SOURCE_LABEL_RULES = {
+    _alnum_key("موسيقى"): "music",
+    _alnum_key("ترجمة نانسي قنقر"): "credit",
+    _alnum_key("اشتركوا في القناة"): "cta",
+}
+
+
+def source_label_kind(text: str) -> str:
+    """Return 'music'/'credit'/'cta' only when the entire normalized text is one such label
+    (optionally the same label repeated); ordinary sentences containing these words return ''."""
+    key = _alnum_key(text or "")
+    if not key:
+        return ""
+    for base, kind in _SOURCE_LABEL_RULES.items():
+        if base and len(key) % len(base) == 0 and key == base * (len(key) // len(base)):
+            return kind
+    return ""
+
+
 # Baseline B4 (2026-12-27; see docs/REFINEMENT-NOTES-*.md): each Whisper model gets its own
 # profile, tuned independently from exact-chunk + live-session results (do not assume thresholds
 # generalize between model sizes). B1/B2/B3 snapshots are frozen in transcribe_policy.py.
@@ -330,7 +352,8 @@ class GuardDecision:
     """Structured result of post-ASR worker guards (`TextGuardState.evaluate`)."""
 
     def __init__(self, status: str, text: str, *, norm: str = "", policy_text: str = "",
-                 n_rep: int = 0, removed_overlap: str = "", dup_source: str = "", logs=None):
+                 n_rep: int = 0, removed_overlap: str = "", dup_source: str = "",
+                 label_kind: str = "", logs=None):
         self.status = status
         self.text = text
         self.norm = norm
@@ -338,6 +361,7 @@ class GuardDecision:
         self.n_rep = n_rep
         self.removed_overlap = removed_overlap
         self.dup_source = dup_source
+        self.label_kind = label_kind
         self.logs = list(logs or [])
 
 
@@ -345,7 +369,8 @@ class TextGuardState:
     """Shared post-ASR state for live `DubEngine._worker` and offline sequence replay.
 
     Keeps overlap pairing, repetition collapse (with live toggle), overlap-prefix strip,
-    and B5/B7 duplicate + time-bounded memory behavior identical in both callers. The
+    B8 narrow source-label guard, and B5/B7 duplicate + time-bounded memory behavior
+    identical in both callers. The
     caller supplies `now` (epoch wall time in live, media seconds in offline replay) so
     15-minute duplicate memory windows follow media time offline.
     """
@@ -423,6 +448,14 @@ class TextGuardState:
                 logs.append(f"in {dur_s:.1f}s → overlap-only speech (skipped)")
                 return GuardDecision("overlap_only", "", policy_text=policy_text, n_rep=n_rep,
                                      removed_overlap=removed, logs=logs)
+
+        if bool(getattr(policy, "source_label_guard", False)):
+            label_kind = source_label_kind(text)
+            if label_kind:
+                logs.append(f"non-speech source label skipped ({label_kind}) | {text}")
+                return GuardDecision("non_speech_label", text, policy_text=policy_text,
+                                     n_rep=n_rep, removed_overlap=removed,
+                                     label_kind=label_kind, logs=logs)
 
         norm = "".join(ch for ch in text.lower() if ch.isalnum())
         dup_cov_cut = float(getattr(policy, "duplicate_substring_coverage_cut", 0.0) or 0.0)

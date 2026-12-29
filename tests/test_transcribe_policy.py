@@ -27,9 +27,9 @@ def seg(text, ns=0.0, lp=0.0):
 
 
 class TranscribePolicyTests(unittest.TestCase):
-    def test_active_policy_is_b7(self):
-        self.assertEqual(get_whisper_policy().policy_id, "B7")
-        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7"})
+    def test_active_policy_is_b8(self):
+        self.assertEqual(get_whisper_policy().policy_id, "B8")
+        self.assertEqual(set(BASELINE_POLICIES), {"B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"})
         with self.assertRaises(KeyError):
             get_whisper_policy("nope")
         self.assertEqual(resolve_confidence_limits("medium", get_whisper_policy("B1"))["logprob_floor"], -1.07)
@@ -52,6 +52,10 @@ class TranscribePolicyTests(unittest.TestCase):
         self.assertEqual(BASELINE_POLICIES["B7"].duplicate_memory_size, 8)
         self.assertEqual(BASELINE_POLICIES["B7"].duplicate_memory_age_s, 900.0)
         self.assertEqual(BASELINE_POLICIES["B6"].duplicate_memory_size, 0)
+        self.assertFalse(BASELINE_POLICIES["B7"].source_label_guard)
+        self.assertTrue(BASELINE_POLICIES["B8"].source_label_guard)
+        self.assertEqual(BASELINE_POLICIES["B8"].duplicate_memory_age_s, 900.0)
+        self.assertTrue(BASELINE_POLICIES["B8"].repetition_refinement)
 
     def test_b3_low_speech_precheck_skips_before_transcribe(self):
         wm = FakeWhisper([])
