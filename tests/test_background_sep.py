@@ -49,5 +49,27 @@ class BackgroundSeparatorTests(unittest.TestCase):
         self.assertEqual(len(inst), 50000)
 
 
+    def test_stem_streamer_aligned_pairs_one_call_per_hop(self):
+        class FakeSep:
+            def __init__(self):
+                self.calls = 0
+
+            def separate(self, window):
+                self.calls += 1
+                return window * 0.25, window * 0.75  # (vocals, bed) = ratio 1:3
+
+        fs = FakeSep()
+        st = bs.StemStreamer(fs)
+        x = np.random.RandomState(7).randn(bs.HOP_16K * 4 + bs.SEG_16K).astype(np.float32) * 0.1
+        pairs = st.feed(x)
+        self.assertGreaterEqual(len(pairs), 3)
+        self.assertEqual(fs.calls, len(pairs))  # one separation per emitted hop
+        for bed_seg, voc_seg in pairs:
+            self.assertEqual(len(bed_seg), bs.HOP_16K)
+            self.assertEqual(len(voc_seg), bs.HOP_16K)
+            np.testing.assert_allclose(bed_seg, 3.0 * voc_seg, atol=1e-5)
+        st.reset()
+        self.assertEqual(st.feed(np.zeros(100, dtype=np.float32)), [])
+
 if __name__ == "__main__":
     unittest.main()

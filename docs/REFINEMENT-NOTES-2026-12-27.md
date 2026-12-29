@@ -62,6 +62,16 @@ Takeaway: vocal separation fixes VAD confusion on singing and rejects `c0018`/`h
   - `scripts/realtime_paced_replay.py` on capture-4 slice → **7/7 scenarios pass** against the refactored real `DubEngine._worker` (`normal`, `overload_gap`, `overlap_gap_reset`, `auto_reset_timed`, `auto_reset_graceful`, `shutdown_relaunch`, `cpu_vad` at 550× realtime). Artifacts in installed untracked `recordings/realtime-replay-20261229-guardrefactor/`.
   - `bench_audit_150_mt.py --root <installed> --dry-run` → exit 0, `problems: none`. Temporary patch scripts in repo `tmp/` removed. Live OpenDub and its servers were never killed or restarted.
 
+### F. Batch 2 live-safe additions (same day; still repo `dev` only, installed live app untouched)
+
+- **`scripts/language_state.py` `LanguageState`:** exact shared extraction of locked/unlocked Auto logic from `DubEngine._worker` (`prepare_chunk`, `on_first_info`, `callback`). Live worker and `replay_pipeline.run_sequence` both call it now. In sequence replay pass `--language auto` (add `--lang-lock` for locked behavior); `summary` records `language="auto"` and `lang_lock`, each row records `language_used` and `detected_language`. `language=None` programmatic still passes raw `language=None` without hysteresis.
+- **`StemStreamer` in `scripts/background_sep.py`:** offline OLA streamer yielding aligned `(bed_seg, vocal_seg)` pairs per 5.85 s hop from **one** `sep.separate(window)` ONNX run. Test-driven fix used exact `[:HOP_16K]` middle slice bounds; production `BedStreamer` already had the correct slice and logged **0** `background separator error` lines in the user's live log (verified — production bed unaffected). `StemStreamer` unit-tested with fake separator (`bed == 3*voc` preserved through OLA, 1 call per hop, `reset`).
+- **`scripts/mt_launch_plan.py`:** CLI + pure `build_plan()` for inspecting computed 30B/dense launch args and auto vs manual `mt_moe_cache_mib` budgets without loading models (passive `nvidia-smi` only if `--vram-mb` omitted). Smoke-tested: 12 GB auto → cache 640 (`-ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib 640`); `--cache-mib 256` → manual 256.
+- **Verification (all `CUDA_VISIBLE_DEVICES=""`, zero GPU allocation while user's live OpenDub ran):**
+  - `python -m unittest discover -s tests` → **129/129 OK**.
+  - `scripts/realtime_paced_replay.py` with `LanguageState` + `TextGuardState` in real worker → **7/7 scenarios pass** (CPU VAD 545.5× realtime). Artifacts in installed untracked `recordings/realtime-replay-20261229-batch2/`.
+  - Installed app build marker was left at `commit=6bd5bed6a325`, `dirty=false` (not synced or restarted); repo `dev` pushed.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:

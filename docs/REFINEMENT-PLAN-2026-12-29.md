@@ -208,12 +208,15 @@ What this supports:
 
 Goal: make offline replay measure the pipeline the user actually runs, before tuning any threshold.
 
-1. **Shared unlocked-Auto language state (`LanguageState`)** `[ ]`
-   - Extract live logic at `opendub.pyw` `_update_language_from_info` + unlocked-Auto `detect_language`
-     switch block (`strong: det_p>=0.95 & dur>=2.5`, `pair: det_p>=0.90 & dur>=2.0` twice, `switch_candidate`)
-     into a small pure class with injected `detect_fn`, used identically by live worker and `run_sequence`.
-   - Gate: unit tests reproduce existing locked/unlocked traces (`ar .93 → fr .96 → de .91 → de .91` etc.),
-     and mocked `run_sequence` matches live worker decisions on identical scripted detections.
+1. **Shared unlocked-Auto language state (`LanguageState`)** `[x]` (code + mocked/unit/realtime-worker verified)
+   - Implemented in `scripts/language_state.py`: `prepare_chunk` (per-chunk unlocked `detect_language` +
+     strong `0.95`/`2.5 s` or pair `0.90`/`2.0 s` hysteresis), `on_first_info` (locked Auto `0.80`/`1.5 s` lock
+     and retry language), and `callback` for `transcribe_with_policy`. Wired into `DubEngine._worker` and
+     `replay_pipeline.run_sequence` (`language="auto"` / CLI `--language auto`, `--lang-lock` for locked mode;
+     summary records `lang_lock`, rows record `language_used` and `detected_language`).
+   - Verified: unit tests reproduce `["ar","fr","fr","de"]` unlocked sequence, locked behavior (no
+     `detect_language` calls), short-chunk no-flap, and uncertain-info Auto behavior; 7/7 real-worker
+     realtime scenarios pass with `LanguageState` active.
 2. **Exact-chunk mode for audit items (`bench_audit_150_mt.py --exact`)** `[ ]`
    - Resolve each review item's original capture directory + log event/chunk window (`collect_raw_chunks` /
      `read_absolute_ranges` / event timestamps) and score the **exact target chunk** in sequence context via
@@ -320,11 +323,12 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
      - Limitation: TTS prosody and clean phonation differ from real field speech and cannot simulate real
        singing → use as a **controlled stress/regression gate**, never sole proof of real-world recall.
 3. **Efficient vocal-stem caching (CPU only; run only when live OpenDub is stopped)** `[ ]`
-   - Add a continuous-streaming method to `background_sep.py` (e.g. `StemStreamer.feed_stems(x)` returning
-     `(bed_seg, vocal_seg)` pairs per 5.85 s hop from the same `separate`/ONNX run — currently `BedStreamer`
-     discards vocals). Reuse overlap-add window weights and exact hop timestamps so every 16 kHz sample is
-     aligned to media offset within one window (`<7.8 s` lookahead at stream start, deterministic offsets in
-     offline whole-file processing). Unit-test with fake separator (no ONNX load).
+   - **Done (offline streaming helper):** `StemStreamer` in `scripts/background_sep.py` returns aligned
+     `(bed_seg, vocal_seg)` pairs per 5.85 s hop from one `sep.separate(window)` ONNX call, using the same
+     OLA window weights and sample alignment as `BedStreamer` (`[i*HOP_16K, (i+1)*HOP_16K)`). Unit-tested
+     with a fake separator (call count == hops, exact 1:3 stem linearity after OLA, lengths, `reset`).
+     Online sharing inside `_bed_worker` (feeding a timestamped vocal ring buffer without changing bed
+     playback) is still `[ ]` and only prototyped if Arms C–E win offline.
    - Run `enforce_benchmark_allowed(needs_gpu=False, cpu_threads=8)` before streaming separation. Process
      full capture WAVs sequentially so hop alignment is fixed (5.85 s hop, ~13–15 min CPU per hour audio if
      clean RTF ~0.20; measure first 10 min clean before extrapolating). Save vocal-stem WAVs + index JSON with
@@ -450,17 +454,19 @@ immediately schedule an end-analysis automation timer and record the timer ID in
      verify WAV duration/alignment against cue times, JSON `playback_speed`/cue timestamps, SRT/VTT millisecond
      monotonic non-overlap, and live target-language switch sidecar consistency.
 6. **Workstation GPU scaling verification on 16/24/32 GB cards (external/community) `[ ]`**
-   - Values for 16 GB (4480), 24 GB (12160), and 32 GB+ (16384 cap) remain **formula projections**. Provide a
-     tiny CLI `--print-mt-launch-plan` (or standalone `scripts/mt_launch_plan.py`) that prints the computed
-     `mt_extra_args` and measured reserve for a user's VRAM/model choice and samples NVML peak during a short
-     load+warm test, so high-VRAM users can report exact numbers. Do not claim verified on untested cards.
+   - Values for 16 GB (4480), 24 GB (12160), and 32 GB+ (16384 cap) remain **formula projections**. **[x]**
+     `scripts/mt_launch_plan.py` (+ pure `build_plan`) is implemented: prints model label, reserve, auto/manual
+     cache MiB, formula projected peak MiB/%, and exact `mt_extra_args` (`--mt-model`, `--whisper`, `--tts-quant`,
+     `--vram-mb`, `--cache-mib`, `--json`; uses passive `nvidia-smi` only if `--vram-mb` omitted, never loads
+     a model). Still `[ ]`: external users running actual load+warm on 16/24/32 GB cards to report measured peaks.
 
 ## 5. Turn-batched execution schedule (minimizing turns and protecting live dubbing)
 
 | Batch | Can run while user dubs live? | Work bundled into one turn/pass | Expected time / resource |
 |---|---|---|---|
 | **Batch 1 (done)** | Yes (CUDA hidden) | Guard, `TextGuardState` parity refactor, `replay_pipeline` task/language/collapse flags, audit schema/temp/policy flags, `mt_moe_cache_mib` override, `BackgroundSeparator.separate`, tests + docs | Done: 123/123 unit tests, 7/7 real-worker scenarios pass |
-| **Batch 2 (next code turn, still live-safe)** | Yes — code + mocked tests only; CUDA hidden | `LanguageState` extraction shared by worker + replay; `StemStreamer` dual-stem OLA helper + unit tests; `bench_audit_150_mt.py --exact` mapping + independent-window dedupe; optional sequence MT cache lookup (`--mt-mode cache`) + unit tests | Pure Python + mocked tests (~2–5 min CPU); zero GPU and zero model-server launches |
+| **Batch 2 (done, this session)** | Yes — ran with CUDA hidden | `LanguageState` shared by worker + replay; `StemStreamer` dual-stem OLA + unit test; `scripts/mt_launch_plan.py` + unit test. Verified **129/129 unit tests** + **7/7 real-worker scenarios pass** (all with `CUDA_VISIBLE_DEVICES=""`) | Done; zero GPU allocation, zero live interference |
+| **Batch 3 (next code turn, still live-safe)** | Yes — code + mocked tests only; CUDA hidden | `bench_audit_150_mt.py --exact` original-chunk mapping + independent-window dedupe; offline sequence MT cache lookup (`--mt-mode cache`) + unit tests | Pure Python + mocked tests; zero GPU and zero model-server launches |
 | **Passive Live Soak** | Yes — user keeps dubbing normally | 60-min read-only log + `nvidia-smi` (5 s interval) + process memory monitor; summarize MT/TTS p50/p95/p99, timeouts, stale drops, VRAM peaks; no test servers | Runs during normal live use; negligible load |
 | **Idle-GPU Window A (one consolidated GPU/CPU window when user stops OpenDub)** | **No — OpenDub must be fully stopped (user confirms)** | (1) B7/B0–B6 re-baseline on `task="transcribe"` `large-v3` + `medium` sequences + new `transcribe` manifest; (2) concurrent-startup NVML peak test; (3) MT temp study (Q8/7B/30B, greedy + 0.3×5 + 0.7×5, non-English subset); (4) glossary temp-0.7 5-run test; (5) continuous vocal-stem caching of dev captures on CPU after GPU jobs finish | Est. ~1.5–3 h depending on sequence count and MT seed runs; orchestrate with **one** driver script writing a single `report.md`/`results.json` and cleaning up every server child in `finally` |
 | **Idle-GPU Window B (after Arm A–E offline selection)** | **No — OpenDub stopped** | Candidate B8 cross-model exact-chunk + full sequence runs, untouched holdout confirmation, real-Demucs 1×-paced worker test, then (with user consent) installed sync + supervised live soak | Batched into one script; review clips auto-saved for all decision changes |

@@ -33,6 +33,7 @@ from chunker import OverlapState, _VadChunker, chunk_ramp_limits  # noqa: E402
 from replay_capture import load_segments  # noqa: E402
 from text_guard import TextGuardState, collapse_repeats  # noqa: E402
 from bench_guard import enforce_benchmark_allowed  # noqa: E402
+from language_state import LanguageState  # noqa: E402
 from transcribe_policy import (  # noqa: E402
     WhisperPolicy, get_whisper_policy, policy_call_kwargs, transcribe_with_policy,
     vad_speech_seconds,
@@ -628,13 +629,14 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                  end_s: float | None = None, overlap_s: float = 0.3,
                  out_path: Path | None = None, max_seconds: float | None = None,
                  task: str = "translate", language: str | None = "ar",
-                 collapse_enabled: bool = True) -> dict:
+                 collapse_enabled: bool = True, lang_lock: bool = False) -> dict:
     """Run a policy over consecutive merged chunks with shared worker TextGuardState.
 
     TTS is stubbed (successful enqueue), so cross-chunk state mirrors the text side of the worker.
     Pass task="transcribe" to mirror live transcribe -> Hy-MT3 (guards run on source-language text);
     historical default task="translate" mirrors the older direct-Whisper-translate path.
-    language=None ("auto" on CLI) lets Whisper detect language per chunk.
+    language="auto" uses shared LanguageState hysteresis (lang_lock controls locked vs unlocked);
+    language=None passes raw Whisper language=None without hysteresis.
     """
     sd = Path(capture_dir).resolve()
     duration = end_s if end_s is not None else max_seconds
@@ -645,6 +647,8 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
     overlap_n = int(round(max(0.0, overlap_s) * SAMPLE_RATE))
     text_guards = TextGuardState(policy, overlap_samples=overlap_n,
                                  collapse_enabled=collapse_enabled)
+    lang_state = (LanguageState("auto")
+                  if isinstance(language, str) and language.strip().lower() == "auto" else None)
     wm = _load_model(model, device, compute_type)
     outputs = []
     counts = Counter()
@@ -656,16 +660,25 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
             if overlap_tail is not None and len(overlap_tail):
                 audio = np.concatenate([overlap_tail, audio])
             logs = []
+            if lang_state is not None:
+                use_language, _lock_now = lang_state.prepare_chunk(
+                    wm, audio, len(audio) / float(SAMPLE_RATE), lang_lock_cfg=lang_lock, log=logs.append)
+                offer_info = lang_state.callback(log=logs.append)
+            else:
+                use_language = language
+                offer_info = None
             t0 = time.time()
-            res = transcribe_with_policy(wm, audio, task=task, language=language,
+            res = transcribe_with_policy(wm, audio, task=task, language=use_language,
                                          model_name=model, policy=policy, log=logs.append,
-                                         base_audio=base_audio)
+                                         on_first_info=offer_info, base_audio=base_audio)
             elapsed = time.time() - t0
             rec = {
                 "start_s": c["start_s"], "end_s": c["end_s"], "dur_s": round(len(audio) / float(SAMPLE_RATE), 3),
                 "max_cut": c["max_cut"], "policy_text": res.text, "logs": logs,
                 "retry_used": res.retry_used, "elapsed_s": round(elapsed, 4),
                 "status": "emitted", "text": "", "removed_overlap": "", "collapsed": 0,
+                "language_used": use_language,
+                "detected_language": (getattr(res.info, "language", None) if res.info is not None else None),
                 "skipped_low_speech": res.skipped_low_speech, "vad_speech_s": res.vad_speech_s,
             }
             counts["chunks"] += 1
@@ -705,7 +718,8 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
         "start_s": start_s, "end_s": end_s if end_s is not None else meta["total_s"],
         "overlap_s": overlap_s, "counts": dict(counts),
         "emitted": counts["emitted"],
-        "task": task, "language": language, "collapse_enabled": bool(collapse_enabled),
+        "task": task, "language": language, "lang_lock": bool(lang_lock),
+        "collapse_enabled": bool(collapse_enabled),
     }
     payload = {"summary": summary, "chunks": outputs}
     if out_path:
@@ -912,7 +926,8 @@ def main(argv=None) -> int:
     s.add_argument("--out", default="")
     s.add_argument("--task", choices=("translate", "transcribe"), default="translate",
                    help="Whisper task (default translate for historical parity; use transcribe for live transcribe->Hy-MT3)")
-    s.add_argument("--language", default="ar", help="Whisper source language, or auto (default ar)")
+    s.add_argument("--language", default="ar", help="Whisper source language, or auto (LanguageState hysteresis; default ar)")
+    s.add_argument("--lang-lock", action="store_true", help="with --language auto, lock language on first confident detection")
     s.add_argument("--no-collapse", action="store_true", help="disable collapse_repeats like cfg collapse_repeats=False")
 
     args = ap.parse_args(argv)
@@ -953,7 +968,7 @@ def main(argv=None) -> int:
                                start_s=args.start_s, end_s=args.end_s, overlap_s=args.overlap_s,
                                out_path=Path(args.out) if args.out else None,
                                task=args.task,
-                               language=(None if str(args.language).lower() == "auto" else args.language),
+                               language=args.language, lang_lock=args.lang_lock,
                                collapse_enabled=not args.no_collapse)
         print(json.dumps(payload["summary"], indent=2, ensure_ascii=False))
         return 0

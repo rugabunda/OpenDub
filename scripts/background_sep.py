@@ -143,3 +143,51 @@ class BedStreamer:
             self._buf = self._buf[HOP_16K:].copy()
             out.append(seg)
         return out
+class StemStreamer:
+    """Continuous OLA streamer producing aligned `(bed_seg, vocal_seg)` pairs from one ONNX pass.
+
+    Same 7.8 s windows / 5.85 s hop / triangular window weights as `BedStreamer`, using
+    `sep.separate(window)` once per window instead of `sep.instrumental(window)`. Output pair `i`
+    covers input samples `[i*HOP_16K, (i+1)*HOP_16K)` with exact sample alignment for both stems.
+    Offline helper for vocal-stem ASR studies; live `BedStreamer` behavior is unchanged.
+    """
+
+    def __init__(self, sep):
+        self.sep = sep
+        fade = np.linspace(0.0, 1.0, OVERLAP_16K, dtype=np.float32)
+        w = np.ones(SEG_16K, dtype=np.float32)
+        w[:OVERLAP_16K] = fade
+        w[-OVERLAP_16K:] = fade[::-1]
+        self._win = w
+        self.reset()
+
+    def reset(self):
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._bcarry = np.zeros(OVERLAP_16K, dtype=np.float32)
+        self._vcarry = np.zeros(OVERLAP_16K, dtype=np.float32)
+        self._wcarry = np.zeros(OVERLAP_16K, dtype=np.float32)
+
+    def feed(self, samples) -> list:
+        out = []
+        if samples is None or len(samples) == 0:
+            return out
+        x = np.asarray(samples, dtype=np.float32)
+        self._buf = np.concatenate([self._buf, x]) if len(self._buf) else x.copy()
+        while len(self._buf) >= SEG_16K:
+            window = self._buf[:SEG_16K]
+            voc, bed = self.sep.separate(window)   # one ONNX run; both stems
+            wb = bed * self._win
+            wv = voc * self._win
+            seg_b = np.empty(HOP_16K, dtype=np.float32)
+            seg_v = np.empty(HOP_16K, dtype=np.float32)
+            denom = np.maximum(self._wcarry + self._win[:OVERLAP_16K], 1e-8)
+            seg_b[:OVERLAP_16K] = (self._bcarry + wb[:OVERLAP_16K]) / denom
+            seg_b[OVERLAP_16K:] = wb[OVERLAP_16K:HOP_16K]
+            seg_v[:OVERLAP_16K] = (self._vcarry + wv[:OVERLAP_16K]) / denom
+            seg_v[OVERLAP_16K:] = wv[OVERLAP_16K:HOP_16K]
+            self._bcarry = wb[HOP_16K:].copy()
+            self._vcarry = wv[HOP_16K:].copy()
+            self._wcarry = self._win[HOP_16K:].copy()
+            self._buf = self._buf[HOP_16K:].copy()
+            out.append((seg_b, seg_v))
+        return out

@@ -132,5 +132,18 @@ class MTModelsTests(unittest.TestCase):
             op_mod.detect_llama_build = old_build
             op_mod.mt_model_spec = old_spec
 
+    def test_mt_launch_plan_builder(self):
+        from mt_launch_plan import build_plan
+        p = build_plan("30B_A3B_Q4_K_M", "large-v3", "Q8_0", total_vram_mb=12288)
+        self.assertEqual(p["cache_mib"], 640)
+        self.assertEqual(p["cache_mode"], "auto")
+        self.assertIn("--moe-cache-mib", p["extra_args"])
+        p0 = build_plan("30B_A3B_Q4_K_M", "large-v3", "Q8_0", total_vram_mb=12288, override_mib=0)
+        self.assertEqual(p0["cache_mode"], "manual")
+        self.assertNotIn("--moe-cache-mib", p0["extra_args"])
+        pd = build_plan("Q8_0", total_vram_mb=12288)
+        self.assertIsNone(pd["cache_mib"])
+        self.assertEqual(pd["extra_args"], ["-ngl", "99"])
+
 if __name__ == "__main__":
     unittest.main()

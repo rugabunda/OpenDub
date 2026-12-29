@@ -156,6 +156,7 @@ from tts_models import (  # noqa: E402
 from model_recommend import recommend_models, describe_recommendation, default_lang_lock  # noqa: E402
 from text_guard import TextGuardState  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
+from language_state import LanguageState  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
     split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
@@ -2470,9 +2471,7 @@ class DubEngine:
             self.log(f"whisper load failed: {e}{hint}")
             self.stop_ev.set()
             return
-        lang = (cfg.get("lang") or "ar").strip().lower()
-        lang_arg = None if lang == "auto" else lang
-        switch_candidate = None     # unlocked Auto: first confident chunk proposing a language switch
+        lang_state = LanguageState(cfg.get("lang") or "ar")  # shared locked/unlocked Auto logic
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
@@ -2484,27 +2483,6 @@ class DubEngine:
             collapse_enabled=bool(self.cfg.get("collapse_repeats", True)))
         with self._overlap_cfg_lock:
             overlap_cfg_version = self._overlap_cfg_version
-        # tail audio paired with source text for boundary dedupe
-
-        def _update_language_from_info(info, dur_chunk, lock_now_chunk):
-            nonlocal lang_arg
-            if lang != "auto" or info is None:
-                return lang_arg
-            det = getattr(info, "language", None)
-            try:
-                prob = float(getattr(info, "language_probability", 0.0) or 0.0)
-            except Exception:
-                prob = 0.0
-            if lang_arg is None:
-                if det and prob >= 0.80 and dur_chunk >= 1.5:
-                    lang_arg = det
-                    if lock_now_chunk:
-                        self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, locked for this session)")
-                    else:
-                        self.log(f"auto language detected: {lang_arg} (confidence {prob:.2f}, unlocked — follows audio)")
-                elif det:
-                    self.log(f"auto language uncertain: {det} ({prob:.2f}) — keeping Auto")
-            return lang_arg
 
         # ---- optional CPU voice assistants (session-local state; off unless the Voice checkboxes are on) ----
         g_state = {"clf": None, "failed": False, "last": None, "voice": None}   # speaker gender -> voice
@@ -2702,40 +2680,9 @@ class DubEngine:
                     if not self.stop_ev.is_set():
                         self.log("translator server not ready — chunk skipped")
                     continue
-            lock_now = (lang != "auto") or bool(self.cfg.get("lang_lock", True))
-            use_language = lang_arg
-            if lang == "auto" and not lock_now:
-                # Unlocked Auto: detect on every chunk (one extra Whisper encoder pass). Switch only on
-                # strong evidence or two agreeing chunks, so short/noisy/music chunks do not flap.
-                try:
-                    det, det_p, _ = wm.detect_language(audio=audio)
-                    det = str(det or "").strip().lower()
-                    det_p = float(det_p or 0.0)
-                except Exception:
-                    det, det_p = "", 0.0
-                if det:
-                    if lang_arg is None:
-                        lang_arg = det
-                        self.log(f"auto language detected: {det} (confidence {det_p:.2f}, unlocked — follows audio)")
-                    elif det != lang_arg:
-                        strong = det_p >= 0.95 and dur >= 2.5
-                        pair = det_p >= 0.90 and dur >= 2.0 and switch_candidate == det
-                        if strong or pair:
-                            old = lang_arg
-                            lang_arg = det
-                            switch_candidate = None
-                            self.log(f"source language switched: {old} → {det} (confidence {det_p:.2f})")
-                        elif det_p >= 0.90 and dur >= 2.0:
-                            switch_candidate = det
-                        else:
-                            switch_candidate = None
-                    else:
-                        switch_candidate = None
-                use_language = lang_arg
-            offer_info = None
-            if lang == "auto":
-                def offer_info(_info, _dur=dur, _lock=lock_now):
-                    return _update_language_from_info(_info, _dur, _lock)
+            use_language, _lock_now = lang_state.prepare_chunk(
+                wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log)
+            offer_info = lang_state.callback(log=self.log)
             try:
                 tr = transcribe_with_policy(
                     wm, audio, task=whisper_task, language=use_language,
