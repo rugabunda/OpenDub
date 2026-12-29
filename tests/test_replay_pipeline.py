@@ -171,5 +171,98 @@ class ReplayPipelineTests(unittest.TestCase):
         self.assertEqual(rows[2]["text"], "موسيقى")
         self.assertEqual(rows[2]["collapsed"], 3)
 
+    def test_mt_prompt_body_matches_production(self):
+        body = rp.mt_request_body("abc", "English", 0.7)
+        self.assertEqual(
+            body["messages"][0]["content"],
+            "Translate the following text into English. Note that you should only output the translated "
+            "result without any additional explanation:\n\nabc")
+        self.assertEqual(body["temperature"], 0.7)
+        self.assertEqual(body["top_p"], 0.6)
+        self.assertEqual(body["top_k"], 20)
+        self.assertEqual(body["max_tokens"], 64)
+        self.assertFalse(body["stream"])
+
+    def test_run_sequence_mt_map_and_http_parity(self):
+        import tempfile
+        from types import SimpleNamespace
+        import transcribe_policy as tp
+        chunks = [
+            {"start_s": 0.0, "end_s": 9.0, "max_cut": True, "ranges": [(0, 144000)]},
+            {"start_s": 9.0, "end_s": 18.0, "max_cut": False, "ranges": [(144000, 288000)]},
+            {"start_s": 18.0, "end_s": 27.0, "max_cut": False, "ranges": [(288000, 432000)]},
+        ]
+
+        def run_with(sources, **kw):
+            seq = list(sources)
+
+            class FakeWM:
+                def transcribe(self, audio, **opts):
+                    txt = seq.pop(0)
+                    seg = SimpleNamespace(text=txt, no_speech_prob=0.1, avg_logprob=-0.2)
+                    return iter([seg]), SimpleNamespace(language="ar", language_probability=0.99)
+
+            orig_load, orig_collect, orig_merge, orig_read = (
+                rp._load_model, rp.collect_raw_chunks, rp.merge_raw_chunks, rp.read_absolute_ranges)
+            orig_vad = tp.vad_speech_seconds
+            rp._load_model = lambda *a, **k: FakeWM()
+            rp.collect_raw_chunks = lambda sd, max_seconds=None: ({}, [], {"total_s": 27.0})
+            rp.merge_raw_chunks = lambda raw: chunks
+            rp.read_absolute_ranges = lambda sd, ranges: np.zeros(144000, dtype=np.float32)
+            tp.vad_speech_seconds = lambda a: len(a) / 16000.0
+            try:
+                return rp.run_sequence(Path("."), policy_id="B7", model="large-v3", device="cpu",
+                                       task="transcribe", language="ar", overlap_s=0.0, **kw)
+            finally:
+                rp._load_model, rp.collect_raw_chunks, rp.merge_raw_chunks, rp.read_absolute_ranges = (
+                    orig_load, orig_collect, orig_merge, orig_read)
+                tp.vad_speech_seconds = orig_vad
+
+        s1, s2 = "النص الأول الطويل هنا", "النص الثاني الطويل هنا"
+        with tempfile.TemporaryDirectory() as td:
+            mp = Path(td) / "mt.json"
+            mp.write_text(json.dumps({s1: "First text."}), encoding="utf-8")
+            p = run_with([s1, s2, s2], mt_mode="map", mt_map_path=mp)
+            rows = p["chunks"]
+            self.assertEqual([r["status"] for r in rows], ["emitted", "mt_empty", "mt_empty"])
+            self.assertEqual(rows[0]["mt_text"], "First text.")
+            self.assertEqual(p["summary"]["emitted"], 1)
+            self.assertEqual(p["summary"]["counts"]["mt_missing"], 2)
+            self.assertEqual(p["summary"]["counts"].get("duplicate_skipped", 0), 0)
+
+        import requests as real_requests
+        calls = []
+        guard_calls = []
+
+        class FakeResp:
+            def __init__(self, code, text=""):
+                self.status_code = code
+                self.text = text
+
+            def json(self):
+                return {"choices": [{"message": {"content": "Translated OK"}}]}
+
+        class FakeSession:
+            def post(self, url, json=None, timeout=None, headers=None):
+                calls.append({"url": url, "json": json, "timeout": timeout, "headers": headers})
+                return FakeResp(500, "boom") if len(calls) == 1 else FakeResp(200)
+
+        orig_session = real_requests.Session
+        orig_guard = rp.enforce_benchmark_allowed
+        real_requests.Session = FakeSession
+        rp.enforce_benchmark_allowed = lambda **kw: guard_calls.append(kw) or {}
+        try:
+            p2 = run_with([s1, s1, s1], mt_mode="http", mt_url="http://127.0.0.1:19999", mt_temperature=0.7)
+        finally:
+            real_requests.Session = orig_session
+            rp.enforce_benchmark_allowed = orig_guard
+        rows2 = p2["chunks"]
+        self.assertEqual([r["status"] for r in rows2], ["mt_error", "emitted", "duplicate"])
+        self.assertEqual(rows2[1]["mt_text"], "Translated OK")
+        self.assertTrue(any(g.get("needs_gpu") is True for g in guard_calls))
+        self.assertEqual(calls[0]["timeout"], 20.0)
+        self.assertEqual(calls[0]["json"]["temperature"], 0.7)
+        self.assertEqual(len(calls), 2)
+
 if __name__ == "__main__":
     unittest.main()

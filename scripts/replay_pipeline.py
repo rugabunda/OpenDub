@@ -453,6 +453,42 @@ def token_scores(ref: str, hyp: str) -> dict:
             "ref_tokens": len(r), "hyp_tokens": len(h)}
 
 
+def mt_base_prompt(text: str, target_name: str = "English", glossary_prefix: str = "") -> str:
+    """Exact production `mt_translate` prompt text (before optional glossary prefix semantics)."""
+    base = ("Translate the following text into " + target_name +
+            ". Note that you should only output the translated result without any additional explanation:\n\n" + text)
+    return (glossary_prefix or "") + base
+
+
+def mt_request_body(text: str, target_name: str = "English", temperature: float = 0.7,
+                    glossary_prefix: str = "") -> dict:
+    """Exact production `mt_translate` HTTP JSON body (default temperature 0.7, top_p .6, top_k 20)."""
+    return {"messages": [{"role": "user", "content": mt_base_prompt(text, target_name, glossary_prefix)}],
+            "temperature": float(temperature), "top_p": 0.6, "top_k": 20,
+            "max_tokens": max(64, min(512, len(text) * 3)), "stream": False}
+
+
+def mt_translate_http(text: str, mt_url: str, *, target_name: str = "English",
+                      temperature: float = 0.7, timeout: float = 20.0, session=None) -> str:
+    """Translate via a running llama-server OpenAI chat endpoint using production mt_translate rules.
+
+    Optional API key is read from env `OPENDUB_MT_API_KEY` (never logged). Caller is responsible for
+    calling `enforce_benchmark_allowed(needs_gpu=True)` before using a GPU-backed server.
+    """
+    import os
+    import requests
+    client = session if session is not None else requests
+    api_key = os.environ.get("OPENDUB_MT_API_KEY", "")
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    r = client.post(mt_url.rstrip("/") + "/v1/chat/completions",
+                    json=mt_request_body(text, target_name, temperature),
+                    timeout=float(timeout), headers=headers)
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}: {str(getattr(r, 'text', ''))[:120]}")
+    j = r.json()
+    return (j["choices"][0]["message"].get("content") or "").strip()
+
+
 def _load_model(model: str, device: str, compute_type: str):
     is_cuda = str(device).lower() == "cuda"
     enforce_benchmark_allowed(needs_gpu=is_cuda, cpu_threads=1 if is_cuda else 4)
@@ -629,7 +665,10 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                  end_s: float | None = None, overlap_s: float = 0.3,
                  out_path: Path | None = None, max_seconds: float | None = None,
                  task: str = "translate", language: str | None = "ar",
-                 collapse_enabled: bool = True, lang_lock: bool = False) -> dict:
+                 collapse_enabled: bool = True, lang_lock: bool = False,
+                 mt_mode: str = "none", mt_map_path=None, mt_url: str = "",
+                 mt_target_name: str = "English", mt_temperature: float = 0.7,
+                 mt_timeout: float = 20.0) -> dict:
     """Run a policy over consecutive merged chunks with shared worker TextGuardState.
 
     TTS is stubbed (successful enqueue), so cross-chunk state mirrors the text side of the worker.
@@ -637,6 +676,9 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
     historical default task="translate" mirrors the older direct-Whisper-translate path.
     language="auto" uses shared LanguageState hysteresis (lang_lock controls locked vs unlocked);
     language=None passes raw Whisper language=None without hysteresis.
+    mt_mode: "none" (default, guards only), "map" (offline JSON {source: translation}), or
+    "http" (running llama-server at mt_url using exact production mt_translate request body).
+    With MT enabled, failed/empty MT results do NOT update `recent` (live worker parity).
     """
     sd = Path(capture_dir).resolve()
     duration = end_s if end_s is not None else max_seconds
@@ -649,6 +691,20 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                                  collapse_enabled=collapse_enabled)
     lang_state = (LanguageState("auto")
                   if isinstance(language, str) and language.strip().lower() == "auto" else None)
+    if mt_mode not in ("none", "map", "http"):
+        raise ValueError(f"unknown mt_mode: {mt_mode}")
+    mt_map = {}
+    if mt_mode == "map":
+        raw_map = json.loads(Path(mt_map_path).read_text(encoding="utf-8"))
+        if isinstance(raw_map, dict) and isinstance(raw_map.get("translations"), dict):
+            raw_map = raw_map["translations"]
+        if not isinstance(raw_map, dict):
+            raise ValueError("mt_map JSON must be an object mapping source text to translation")
+        mt_map = raw_map
+    mt_guard_checked = False
+    mt_http_session = None
+    mt_attempts = 0
+    mt_time_total = 0.0
     wm = _load_model(model, device, compute_type)
     outputs = []
     counts = Counter()
@@ -708,8 +764,49 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                 counts["duplicate_skipped"] += 1
             else:
                 rec["text"] = gd.text
-                text_guards.note_emitted(gd.norm)
-                counts["emitted"] += 1
+                if mt_mode == "none":
+                    text_guards.note_emitted(gd.norm)
+                    counts["emitted"] += 1
+                else:
+                    mt_text, mt_err, mt_missing = "", "", False
+                    if mt_mode == "map":
+                        if gd.text in mt_map:
+                            mt_text = str(mt_map.get(gd.text) or "").strip()
+                        else:
+                            mt_missing = True
+                    elif mt_mode == "http":
+                        if not mt_guard_checked:
+                            enforce_benchmark_allowed(needs_gpu=True)
+                            mt_guard_checked = True
+                        if mt_http_session is None:
+                            import requests
+                            mt_http_session = requests.Session()
+                        mt_attempts += 1
+                        tm0 = time.time()
+                        try:
+                            mt_text = mt_translate_http(
+                                gd.text, mt_url, target_name=mt_target_name,
+                                temperature=mt_temperature, timeout=mt_timeout,
+                                session=mt_http_session)
+                        except Exception as exc:
+                            mt_err = str(exc)[:200]
+                        dt_mt = time.time() - tm0
+                        mt_time_total += dt_mt
+                        rec["mt_wall_s"] = round(dt_mt, 4)
+                    rec["mt_text"] = mt_text
+                    if mt_err:
+                        rec["status"] = "mt_error"
+                        rec["mt_error"] = mt_err
+                        counts["mt_error"] += 1
+                    elif not mt_text:
+                        rec["status"] = "mt_empty"
+                        counts["mt_empty"] += 1
+                        if mt_missing:
+                            rec["mt_missing"] = True
+                            counts["mt_missing"] += 1
+                    else:
+                        text_guards.note_emitted(gd.norm)
+                        counts["emitted"] += 1
             outputs.append(rec)
     finally:
         del wm
@@ -720,6 +817,11 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
         "emitted": counts["emitted"],
         "task": task, "language": language, "lang_lock": bool(lang_lock),
         "collapse_enabled": bool(collapse_enabled),
+        "mt": {"mode": mt_mode,
+               "target_name": mt_target_name if mt_mode != "none" else None,
+               "temperature": (float(mt_temperature) if mt_mode != "none" else None),
+               "http_calls": mt_attempts,
+               "mean_http_s": (round(mt_time_total / mt_attempts, 4) if mt_attempts else None)},
     }
     payload = {"summary": summary, "chunks": outputs}
     if out_path:
@@ -929,6 +1031,11 @@ def main(argv=None) -> int:
     s.add_argument("--language", default="ar", help="Whisper source language, or auto (LanguageState hysteresis; default ar)")
     s.add_argument("--lang-lock", action="store_true", help="with --language auto, lock language on first confident detection")
     s.add_argument("--no-collapse", action="store_true", help="disable collapse_repeats like cfg collapse_repeats=False")
+    s.add_argument("--mt-mode", choices=("none", "map", "http"), default="none", help="post-guard MT stage (default none)")
+    s.add_argument("--mt-map", default="", help="JSON file mapping source text -> translation for --mt-mode map")
+    s.add_argument("--mt-url", default="", help="base URL of running llama-server for --mt-mode http (API key via env OPENDUB_MT_API_KEY)")
+    s.add_argument("--mt-target-name", default="English", help="full target language name for MT prompt (default English)")
+    s.add_argument("--mt-temperature", type=float, default=0.7, help="MT temperature for --mt-mode http (default 0.7 = production)")
 
     args = ap.parse_args(argv)
     if args.cmd == "build":
@@ -969,7 +1076,10 @@ def main(argv=None) -> int:
                                out_path=Path(args.out) if args.out else None,
                                task=args.task,
                                language=args.language, lang_lock=args.lang_lock,
-                               collapse_enabled=not args.no_collapse)
+                               collapse_enabled=not args.no_collapse,
+                               mt_mode=args.mt_mode, mt_map_path=(args.mt_map or None),
+                               mt_url=args.mt_url, mt_target_name=args.mt_target_name,
+                               mt_temperature=args.mt_temperature)
         print(json.dumps(payload["summary"], indent=2, ensure_ascii=False))
         return 0
     return 2

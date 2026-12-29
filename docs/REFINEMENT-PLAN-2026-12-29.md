@@ -217,22 +217,32 @@ Goal: make offline replay measure the pipeline the user actually runs, before tu
    - Verified: unit tests reproduce `["ar","fr","fr","de"]` unlocked sequence, locked behavior (no
      `detect_language` calls), short-chunk no-flap, and uncertain-info Auto behavior; 7/7 real-worker
      realtime scenarios pass with `LanguageState` active.
-2. **Exact-chunk mode for audit items (`bench_audit_150_mt.py --exact`)** `[ ]`
-   - Resolve each review item's original capture directory + log event/chunk window (`collect_raw_chunks` /
-     `read_absolute_ranges` / event timestamps) and score the **exact target chunk** in sequence context via
-     `TextGuardState`, keeping the wide padded WAV only as side context in the HTML report.
-   - Items that cannot be mapped unambiguously to exact original chunk bounds go into a separate
-     `unmapped_wide` section and are **never mixed into exact-chunk rates**.
-   - Deduplicate overlap-boundary items by `(capture_dir, start_s, end_s)` and report both `rows` and
-     `independent_windows`.
-3. **MT-in-loop and real-chunker sequence modes** `[ ]`
-   - Add optional `--mt-mode {none,cache,http}` and `--mt-temperature` to sequence replay so post-guard
-     Arabic text can be translated (or looked up from a cache keyed by `sha256(source)+target+model+temp+
-     prompt+glossary_hash`) and scored on MT outputs as well as source decisions. Default `none` keeps
-     Whisper-only runs fast and GPU-single-model.
-   - Add a `--chunker live` mode (or extend `scripts/realtime_paced_replay.py` with a real-Whisper backend)
-     that feeds raw capture audio through real `_VadChunker` at 1× wall clock into real `DubEngine._worker`,
-     rather than reconstructing merged windows from prior logs. **Model-backed runs are “idle GPU”.**
+2. **Exact-chunk mapping for audit items (`scripts/exact_audit_map.py`)** `[x]` (index built; model scoring is Window A)
+   - Standalone mapper writes `exact_index.json` (directly consumable by `bench_audit_150_mt.py --index`),
+     exact-chunk WAVs under `wavs/`, `exact_map_details.json` provenance, `unmapped.json`, and `summary.json`.
+     Uses conservative rules (manifest exact WAV by ID; log-anchor match cross-checked with logged `in N.Ns`
+     duration; explicit target chunk bounds only; manual `live-review` windows expanded to exact subchunks;
+     overlap `next` chunk resolved and deduplicated by physical sample ranges). Unmapped items are never guessed.
+   - **Built on real data** (CPU-only 1 thread while live OpenDub ran; installed untracked
+     `recordings/exact-audit-index-20261229/`): **121 / 150 mapped to 121 independent exact chunks**
+     (`manifest_exact_wav` 22, `log_anchor_chunk` 74, `window_exact_subchunks` 12, `explicit_chunk_range` 1,
+     `overlap_next_exact_chunk` 12; `same_range_rows_merged=8`), **29 conservatively unmapped**
+     (`anchor_match_out_of_tolerance` 11, `no_merged_chunk_near_anchor` 5, `wide_targeted_window_no_explicit_chunk_range`
+     9, `review_file_not_in_manifest_entries` 4). `bench_audit_150_mt.py --index ... --dry-run` exit 0 (`problems: none`).
+   - Empirical proof on extracted exact subchunks for `03_chant`: `856.14–865.14` VAD **0.0 s**, `865.14–874.14`
+     VAD **7.35 s**, `874.14–883.14` VAD **2.37 s** — matching the original live-log inner-chunk VAD values.
+   - Scope of `exact_index` scoring via `bench_audit_150_mt.py`: standalone exact chunk with policy + collapse
+     (no cross-chunk duplicate/overlap state). Full cross-chunk sequence state is covered by `run_sequence`.
+3. **MT-in-loop and real-chunker sequence modes** `[~]` (MT map/http modes done; real-chunker model-backed mode open)
+   - **[x]** `run_sequence` now supports `--mt-mode {none,map,http}`, `--mt-map` (JSON `{source: translation}`),
+     `--mt-url` (running llama-server), `--mt-target-name`, and `--mt-temperature` (default **0.7 = production**).
+     HTTP mode uses `mt_request_body` matching `opendub.pyw` `mt_translate` byte-for-byte (`top_p=0.6`, `top_k=20`,
+     `max_tokens=max(64,min(512,len(text)*3))`, `timeout=20.0`, optional `OPENDUB_MT_API_KEY` env header) and runs
+     `enforce_benchmark_allowed(needs_gpu=True)` before its first HTTP call. Like live worker, MT error/empty
+     results do **not** call `note_emitted` (do not seed `recent`); overlap still commits on accepted source
+     before MT (live semantics, test-documented). Unit-tested with mocked map and HTTP sessions.
+   - Still `[ ]`: `--chunker live` model-backed mode extending `scripts/realtime_paced_replay.py` with a real
+     Whisper backend feeding real `_VadChunker` at 1× wall clock into real `DubEngine._worker` (idle GPU only).
 4. **Live-safety guard coverage check** `[ ]`
    - Ensure any remaining benchmark entry points (`live-dub.py`, `dub-file.py` dev tools, ad-hoc scripts in
      `tmp/`) call `enforce_benchmark_allowed`; document in script docstrings that live OpenDub must be stopped.
@@ -466,7 +476,8 @@ immediately schedule an end-analysis automation timer and record the timer ID in
 |---|---|---|---|
 | **Batch 1 (done)** | Yes (CUDA hidden) | Guard, `TextGuardState` parity refactor, `replay_pipeline` task/language/collapse flags, audit schema/temp/policy flags, `mt_moe_cache_mib` override, `BackgroundSeparator.separate`, tests + docs | Done: 123/123 unit tests, 7/7 real-worker scenarios pass |
 | **Batch 2 (done, this session)** | Yes — ran with CUDA hidden | `LanguageState` shared by worker + replay; `StemStreamer` dual-stem OLA + unit test; `scripts/mt_launch_plan.py` + unit test. Verified **129/129 unit tests** + **7/7 real-worker scenarios pass** (all with `CUDA_VISIBLE_DEVICES=""`) | Done; zero GPU allocation, zero live interference |
-| **Batch 3 (next code turn, still live-safe)** | Yes — code + mocked tests only; CUDA hidden | `bench_audit_150_mt.py --exact` original-chunk mapping + independent-window dedupe; offline sequence MT cache lookup (`--mt-mode cache`) + unit tests | Pure Python + mocked tests; zero GPU and zero model-server launches |
+| **Batch 3 (done, this session)** | Yes — CUDA hidden + CPU-only 1-thread mapping | `scripts/exact_audit_map.py` exact index built (121/150 independent exact chunks, 29 unmapped conservatively, dry-run PASS); `--mt-mode map`/`http` in sequence replay with production request body; **133/133 unit tests** pass | Done; zero GPU allocation |
+| **Batch 4 (next code turn, still live-safe)** | Yes — code + tests only; CUDA hidden | Real-Whisper `--real-models` mode in `realtime_paced_replay.py` (for Window A); synthetic `edge-tts` stress-set builder script (text list, mix recipes, manifest schema) + unit tests without network calls | Pure code + mocked/local tests; no GPU or model-server launches while live |
 | **Passive Live Soak** | Yes — user keeps dubbing normally | 60-min read-only log + `nvidia-smi` (5 s interval) + process memory monitor; summarize MT/TTS p50/p95/p99, timeouts, stale drops, VRAM peaks; no test servers | Runs during normal live use; negligible load |
 | **Idle-GPU Window A (one consolidated GPU/CPU window when user stops OpenDub)** | **No — OpenDub must be fully stopped (user confirms)** | (1) B7/B0–B6 re-baseline on `task="transcribe"` `large-v3` + `medium` sequences + new `transcribe` manifest; (2) concurrent-startup NVML peak test; (3) MT temp study (Q8/7B/30B, greedy + 0.3×5 + 0.7×5, non-English subset); (4) glossary temp-0.7 5-run test; (5) continuous vocal-stem caching of dev captures on CPU after GPU jobs finish | Est. ~1.5–3 h depending on sequence count and MT seed runs; orchestrate with **one** driver script writing a single `report.md`/`results.json` and cleaning up every server child in `finally` |
 | **Idle-GPU Window B (after Arm A–E offline selection)** | **No — OpenDub stopped** | Candidate B8 cross-model exact-chunk + full sequence runs, untouched holdout confirmation, real-Demucs 1×-paced worker test, then (with user consent) installed sync + supervised live soak | Batched into one script; review clips auto-saved for all decision changes |
@@ -487,9 +498,13 @@ python scripts/replay_pipeline.py build --capture-dir <capture-dir> --out-dir <m
 python scripts/replay_pipeline.py run --manifest <manifest-transcribe-dir>/manifest.json \
   --policy B7 --model large-v3 --device cuda --compute-type float16 --out <out>/B7_manifest_transcribe.json
 
-# 3) Audit MT at production sampling temperature 0.7 (new output dir; schema/temperature-safe caches):
-python scripts/bench_audit_150_mt.py --root <installed-root> --out <new-audit-out-dir> \
-  --stage all --policy B7 --temperature 0.7 --cache-mib-30b 8192
+# 3) Audit MT on EXACT-CHUNK index at production temperature 0.7 and at greedy 0.0 (separate output dirs):
+python scripts/bench_audit_150_mt.py --root <installed-root> \
+  --index <installed-root>/recordings/exact-audit-index-20261229/exact_index.json \
+  --out <installed-root>/recordings/exact-audit-mt-07 --stage all --policy B7 --temperature 0.7 --cache-mib-30b 8192
+python scripts/bench_audit_150_mt.py --root <installed-root> \
+  --index <installed-root>/recordings/exact-audit-index-20261229/exact_index.json \
+  --out <installed-root>/recordings/exact-audit-mt-greedy --stage all --policy B7 --temperature 0.0 --cache-mib-30b 8192
 ```
 
 All scripts above now refuse to run GPU stages if an OpenDub process/instance lock is detected, and each
