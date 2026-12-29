@@ -36,6 +36,11 @@ class BackgroundSeparator:
     """
 
     def __init__(self, model_path, threads: int = 8, device: str = "cpu"):
+        try:
+            from ort_dll_paths import activate_gpu_overlay
+            activate_gpu_overlay()
+        except Exception:
+            pass
         import onnxruntime as ort
         so = ort.SessionOptions()
         so.intra_op_num_threads = max(1, int(threads))

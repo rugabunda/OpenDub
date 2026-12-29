@@ -3,7 +3,6 @@ import queue
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +27,7 @@ class _FakeTxt:
 class _DummyApp:
     def __init__(self):
         self.cfg = {}
-        self.engine = SimpleNamespace(cfg={})
+        self.engine = None
         self.logs = []
         self.saved = 0
         self.refreshed = 0
@@ -37,6 +36,7 @@ class _DummyApp:
         self._session_log = ["line1", "line2"]
         self.ui_q = queue.Queue()
         self._bg_gpu_install_state = "idle"
+        self.dialog_ok = True
 
     def _ui_log(self, s):
         self.logs.append(s)
@@ -46,6 +46,9 @@ class _DummyApp:
 
     def _refresh_mt_manager(self):
         self.refreshed += 1
+
+    def _dialog(self, *a, **k):
+        return self.dialog_ok
 
     def _start_bg_gpu_install(self):
         op_mod.OpenDubApp._start_bg_gpu_install(self)
@@ -80,6 +83,7 @@ class UIFeaturesTests(unittest.TestCase):
 
     def test_background_device_toggle_cpu_and_ready_gpu(self):
         d = _DummyApp()
+        d.engine = SimpleNamespace(cfg={})
         old_avail = op_mod.background_cuda_available
         op_mod.background_cuda_available = lambda: True
         try:
@@ -149,7 +153,6 @@ class UIFeaturesTests(unittest.TestCase):
             op_mod.OpenDubApp._pump_one(d, kind, val)
             self.assertEqual(d._bg_gpu_install_state, "idle")
             self.assertEqual(d.cfg["keep_background_device"], "cpu")
-            self.assertEqual(d.engine.cfg["keep_background_device"], "cpu")
             self.assertTrue(any("install failed: boom" in s for s in d.logs))
             self.assertTrue(any("CPU (GPU setup failed)" in s for s in d.logs))
         finally:
@@ -160,6 +163,7 @@ class UIFeaturesTests(unittest.TestCase):
 
     def test_background_device_toggle_refuses_when_ort_already_loaded(self):
         d = _DummyApp()
+        d.engine = SimpleNamespace(cfg={})
         saved_ort = sys.modules.get("onnxruntime")
         sys.modules["onnxruntime"] = object()
         old_avail, old_inst = op_mod.background_cuda_available, op_mod.install_onnxruntime_gpu
@@ -186,36 +190,46 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertEqual(op_mod.normalize_background_device("bogus"), "cpu")
 
     def _mock_flow(self, td: Path, *, download_ok=True, install_ok=True, cuda_after=True,
-                   already_local=False, already_cuda=False):
+                   already_overlay=False, already_cuda=False, need_cudnn=False, need_cuda=False,
+                   preload_error=""):
         base_site, venv, site, py, tmp_root = _layout(td)
-        state = {
-            "calls": [],
-            "installed": already_local,
-            "probe": {
-                "providers": ["CUDAExecutionProvider", "CPUExecutionProvider"] if (already_cuda or (already_local and False)) else ["AzureExecutionProvider", "CPUExecutionProvider"],
+        overlay = site / op_mod._gpu_overlay_dir(site).name
+        state = {"calls": [], "ort": already_overlay, "cudnn": False, "cuda_dlls": False}
+
+        def probe():
+            if state["ort"]:
+                cuda_ok = already_cuda or (cuda_after and (not need_cudnn or state["cudnn"])
+                                           and (not need_cuda or state["cuda_dlls"]))
+                return {
+                    "providers": (["CUDAExecutionProvider", "CPUExecutionProvider"] if cuda_ok
+                                  else ["AzureExecutionProvider", "CPUExecutionProvider"]),
+                    "version": "1.32.0",
+                    "file": str(overlay / "onnxruntime" / "__init__.py"),
+                    "error": "", "preload_error": "" if cuda_ok else preload_error,
+                    "cuda_dlls_ok": bool(cuda_ok),
+                    "missing_dlls": [] if cuda_ok else ["cudnn64_9.dll"],
+                    "gpu_dist": "1.32.0", "gpu_dist_path": str(overlay),
+                    "cpu_dist": "1.32.0", "cpu_dist_path": str(base_site),
+                    "purelib": str(site),
+                }
+            return {
+                "providers": ["AzureExecutionProvider", "CPUExecutionProvider"],
                 "version": "1.32.0",
-                "file": str((site if already_local else base_site) / "onnxruntime" / "__init__.py"),
+                "file": str(base_site / "onnxruntime" / "__init__.py"),
                 "error": "", "preload_error": "",
-                "gpu_dist": "1.32.0" if already_local else "1.22.0",
-                "gpu_dist_path": str(site if already_local else base_site),
+                "cuda_dlls_ok": False, "missing_dlls": ["cudnn64_9.dll"],
+                "gpu_dist": "1.22.0", "gpu_dist_path": str(base_site),
                 "cpu_dist": "1.32.0", "cpu_dist_path": str(base_site),
                 "purelib": str(site),
-            },
-        }
+            }
 
         def fake_run(cmd, **kw):
             cmd = [str(c) for c in cmd]
             state["calls"].append(cmd)
             if "-c" in cmd:
+                self.assertIn("activate_gpu_overlay", cmd[2])
                 self.assertIn("preload_dlls", cmd[2])
-                probe = dict(state["probe"])
-                if state["installed"]:
-                    probe["providers"] = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                                          if cuda_after else ["AzureExecutionProvider", "CPUExecutionProvider"])
-                    probe["file"] = str(site / "onnxruntime" / "__init__.py")
-                    probe["gpu_dist"] = "1.32.0"
-                    probe["gpu_dist_path"] = str(site)
-                return _fake_result(0, json.dumps(probe) + "\n")
+                return _fake_result(0, json.dumps(probe()) + "\n")
             if cmd[1:3] == ["-m", "pip"]:
                 if "download" in cmd:
                     if not download_ok:
@@ -226,79 +240,169 @@ class UIFeaturesTests(unittest.TestCase):
                     return _fake_result(0, "Saved wheel")
                 if "install" in cmd and "onnxruntime-gpu" in cmd:
                     target = Path(cmd[cmd.index("--target") + 1])
+                    self.assertEqual(target, overlay)
                     (target / "onnxruntime").mkdir(parents=True, exist_ok=True)
-                    (target / "onnxruntime" / "__init__.py").write_text("partial", encoding="utf-8")
+                    (target / "onnxruntime" / "__init__.py").write_text("ort", encoding="utf-8")
                     if not install_ok:
+                        (target / "partial-marker").write_text("x", encoding="utf-8")
                         return _fake_result(1, "", "install failed")
-                    state["installed"] = True
+                    state["ort"] = True
                     return _fake_result(0, "Successfully installed onnxruntime-gpu")
+                if "install" in cmd and "nvidia-cudnn-cu13" in cmd:
+                    target = Path(cmd[cmd.index("--target") + 1])
+                    d = target / "nvidia" / "cudnn" / "bin"
+                    d.mkdir(parents=True, exist_ok=True)
+                    (d / "cudnn64_9.dll").write_bytes(b"cudnn")
+                    state["cudnn"] = True
+                    return _fake_result(0, "installed cudnn")
+                if "install" in cmd and any("nvidia-cuda-runtime" in c for c in cmd):
+                    target = Path(cmd[cmd.index("--target") + 1])
+                    for pkg in ("cublas", "cuda_runtime"):
+                        d = target / "nvidia" / pkg / "bin"
+                        d.mkdir(parents=True, exist_ok=True)
+                        (d / "x.dll").write_bytes(b"dll")
+                    state["cuda_dlls"] = True
+                    return _fake_result(0, "installed cuda runtime packages")
             return _fake_result(0, "")
-        return state, fake_run, py, site, base_site, tmp_root
+        return state, fake_run, py, site, overlay, base_site, tmp_root
 
-    def test_install_onnxruntime_gpu_stale_base_conflict_reinstalls_to_venv(self):
+    def test_install_onnxruntime_gpu_overlay_success(self):
         with tempfile.TemporaryDirectory() as td:
-            state, fake_run, py, site, _base, tmp_root = self._mock_flow(Path(td))
+            state, fake_run, py, site, overlay, _base, tmp_root = self._mock_flow(Path(td))
             logs = []
             with mock.patch.object(op_mod.subprocess, "run", side_effect=fake_run):
                 ok, msg = op_mod.install_onnxruntime_gpu(log=logs.append, python_exe=str(py), tmp_root=str(tmp_root))
             self.assertTrue(ok, msg)
             self.assertIn("CUDAExecutionProvider available", msg)
+            self.assertTrue((overlay / "onnxruntime" / "__init__.py").is_file())
+            self.assertFalse((site / "onnxruntime").exists())  # CPU site-packages dir not created/modified
             pip_cmds = [c for c in state["calls"] if c[1:3] == ["-m", "pip"]]
-            install_cmds = [c for c in pip_cmds if "install" in c]
-            self.assertEqual(len(install_cmds), 1)
-            cmd = install_cmds[0]
-            self.assertIn("--target", cmd)
-            self.assertEqual(cmd[cmd.index("--target") + 1], str(site))
-            self.assertIn("--no-index", cmd)
-            self.assertIn("--no-deps", cmd)
+            self.assertTrue(any("download" in c and "--no-deps" in c for c in pip_cmds))
+            inst = [c for c in pip_cmds if "install" in c]
+            self.assertEqual(len(inst), 1)
+            self.assertIn("--target", inst[0])
+            self.assertEqual(inst[0][inst[0].index("--target") + 1], str(overlay))
+            self.assertIn("--no-index", inst[0])
+            self.assertIn("--no-deps", inst[0])
             self.assertTrue(any("downloading onnxruntime-gpu" in s for s in logs))
             self.assertTrue(any("onnxruntime-gpu 1.32.0 ready" in s for s in logs))
             self.assertEqual(list(tmp_root.glob("ortgpu-*")), [])
 
-    def test_install_onnxruntime_gpu_download_failure_no_install(self):
+    def test_install_onnxruntime_gpu_fresh_machine_installs_cudnn_then_cuda(self):
         with tempfile.TemporaryDirectory() as td:
-            state, fake_run, py, site, _base, tmp_root = self._mock_flow(Path(td), download_ok=False)
+            state, fake_run, py, site, overlay, _base, tmp_root = self._mock_flow(
+                Path(td), need_cudnn=True, need_cuda=True)
+            logs = []
+            with mock.patch.object(op_mod.subprocess, "run", side_effect=fake_run):
+                ok, msg = op_mod.install_onnxruntime_gpu(log=logs.append, python_exe=str(py), tmp_root=str(tmp_root))
+            self.assertTrue(ok, msg)
+            self.assertTrue((overlay / "nvidia" / "cudnn").is_dir())
+            pip_installs = [c for c in state["calls"] if c[1:3] == ["-m", "pip"] and "install" in c]
+            self.assertTrue(any("nvidia-cudnn-cu13" in c for c in pip_installs))
+            self.assertTrue(any("nvidia-cuda-runtime" in c and "nvidia-cublas" in c for c in pip_installs))
+            self.assertTrue(all(str(overlay) in c for c in pip_installs))
+            self.assertTrue(any("cuDNN 9" in s for s in logs))
+            self.assertTrue(any("CUDA 13 runtime DLL" in s for s in logs))
+
+    def test_install_onnxruntime_gpu_download_failure_no_overlay(self):
+        with tempfile.TemporaryDirectory() as td:
+            state, fake_run, py, site, overlay, _base, tmp_root = self._mock_flow(Path(td), download_ok=False)
             with mock.patch.object(op_mod.subprocess, "run", side_effect=fake_run):
                 ok, msg = op_mod.install_onnxruntime_gpu(log=lambda _s: None, python_exe=str(py), tmp_root=str(tmp_root))
             self.assertFalse(ok)
             self.assertIn("pip download failed", msg)
-            self.assertFalse((site / "onnxruntime").exists())
+            self.assertFalse(overlay.exists())
             self.assertEqual(list(tmp_root.glob("ortgpu-*")), [])
             self.assertFalse(any("--target" in c for c in state["calls"]))
 
-    def test_install_onnxruntime_gpu_install_failure_rolls_back_new_files(self):
+    def test_install_onnxruntime_gpu_install_failure_removes_partial_overlay(self):
         with tempfile.TemporaryDirectory() as td:
-            state, fake_run, py, site, _base, tmp_root = self._mock_flow(Path(td), install_ok=False)
+            state, fake_run, py, site, overlay, _base, tmp_root = self._mock_flow(Path(td), install_ok=False)
             with mock.patch.object(op_mod.subprocess, "run", side_effect=fake_run):
                 ok, msg = op_mod.install_onnxruntime_gpu(log=lambda _s: None, python_exe=str(py), tmp_root=str(tmp_root))
             self.assertFalse(ok)
             self.assertIn("pip install onnxruntime-gpu failed", msg)
-            self.assertFalse((site / "onnxruntime").exists())  # rolled back partial shadow package
+            self.assertFalse(overlay.exists())  # rollback removes partial overlay; CPU onnxruntime untouched
             self.assertEqual(list(tmp_root.glob("ortgpu-*")), [])
 
-    def test_install_onnxruntime_gpu_local_but_cuda_unavailable_does_not_redownload(self):
+    def test_install_onnxruntime_gpu_overlay_complete_but_cuda_missing_no_redownload(self):
         with tempfile.TemporaryDirectory() as td:
-            state, fake_run, py, site, _base, tmp_root = self._mock_flow(
-                Path(td), already_local=True, cuda_after=False)
-            state["probe"]["preload_error"] = "CUDA driver missing"
-            state["probe"]["providers"] = ["AzureExecutionProvider", "CPUExecutionProvider"]
+            state, fake_run, py, site, overlay, _base, tmp_root = self._mock_flow(
+                Path(td), already_overlay=True, cuda_after=False, preload_error="CUDA driver missing")
+            # Overlay present + runtime packages already present: installer must not re-download.
+            (overlay / "onnxruntime").mkdir(parents=True, exist_ok=True)
+            (overlay / "onnxruntime" / "__init__.py").write_text("gpu", encoding="utf-8")
+            for pkg in ("cudnn", "cublas"):
+                (overlay / "nvidia" / pkg / "bin").mkdir(parents=True, exist_ok=True)
+            state["cudnn"] = True
+            state["cuda_dlls"] = True
             with mock.patch.object(op_mod.subprocess, "run", side_effect=fake_run):
                 ok, msg = op_mod.install_onnxruntime_gpu(log=lambda _s: None, python_exe=str(py), tmp_root=str(tmp_root))
             self.assertFalse(ok)
-            self.assertIn("installed in the app environment", msg)
             self.assertIn("CUDAExecutionProvider is unavailable", msg)
             self.assertIn("CPU fallback remains", msg)
-            self.assertFalse(any(c[1:3] == ["-m", "pip"] for c in state["calls"]))  # no pip download/install
-            self.assertEqual(list(tmp_root.glob("ortgpu-*")), [])
+            self.assertFalse(any(c[1:3] == ["-m", "pip"] for c in state["calls"]))
 
-    def test_probe_and_background_cuda_available(self):
+    def test_remove_onnxruntime_gpu_deletes_overlay_keeps_cpu(self):
+        with tempfile.TemporaryDirectory() as td:
+            base_site, venv, site, py, _tmp = _layout(Path(td))
+            overlay = site / "opendub_ort_gpu"
+            (overlay / "onnxruntime").mkdir(parents=True)
+            (overlay / "onnxruntime" / "__init__.py").write_bytes(b"x" * 2048)
+            (overlay / "nvidia" / "cudnn" / "bin").mkdir(parents=True)
+            (overlay / "nvidia" / "cudnn" / "bin" / "cudnn64_9.dll").write_bytes(b"y" * 2048)
+            (base_site / "onnxruntime").mkdir(parents=True)
+            (base_site / "onnxruntime" / "__init__.py").write_text("cpu", encoding="utf-8")
+            info = {"purelib": str(site), "providers": ["CPUExecutionProvider"], "version": "1.32.0"}
+            logs = []
+            with mock.patch.object(op_mod, "_probe_ort_details", return_value=info):
+                ok, msg = op_mod.remove_onnxruntime_gpu(python_exe=str(py), log=logs.append)
+            self.assertTrue(ok, msg)
+            self.assertFalse(overlay.exists())
+            self.assertTrue((base_site / "onnxruntime" / "__init__.py").is_file())  # CPU ORT untouched
+            self.assertIn("MiB freed", msg)
+            self.assertIn("CPU onnxruntime active", msg)
+            with mock.patch.object(op_mod, "_probe_ort_details", return_value=info):
+                ok2, msg2 = op_mod.remove_onnxruntime_gpu(python_exe=str(py), log=lambda _s: None)
+            self.assertFalse(ok2)
+            self.assertIn("not installed", msg2)
+
+    def test_remove_gpu_runtime_app_handler(self):
+        d = _DummyApp()
+        d.cfg["keep_background_device"] = "cuda"
+        old_remove = op_mod.remove_onnxruntime_gpu
+        op_mod.remove_onnxruntime_gpu = lambda log=None: (True, "removed overlay (230 MiB freed)")
+        try:
+            op_mod.OpenDubApp._remove_onnxruntime_gpu(d)
+            self.assertEqual(d.cfg["keep_background_device"], "cpu")
+            self.assertEqual(d.saved, 1)
+            self.assertGreaterEqual(d.refreshed, 1)
+            self.assertTrue(any("removed overlay" in s for s in d.logs))
+        finally:
+            op_mod.remove_onnxruntime_gpu = old_remove
+        # Refuses while an engine is running, without calling remove.
+        d2 = _DummyApp()
+        d2.engine = SimpleNamespace(cfg={})
+        called = []
+        op_mod.remove_onnxruntime_gpu = lambda log=None: called.append(1) or (True, "x")
+        try:
+            op_mod.OpenDubApp._remove_onnxruntime_gpu(d2)
+            self.assertEqual(called, [])
+        finally:
+            op_mod.remove_onnxruntime_gpu = old_remove
+
+    def test_probe_includes_overlay_activation_and_preload(self):
         info = {"providers": ["CPUExecutionProvider", "CUDAExecutionProvider"], "version": "1.32.0",
-                "file": "x", "gpu_dist": "1.32.0", "gpu_dist_path": "y", "purelib": "y"}
+                "file": "x", "gpu_dist": "1.32.0", "gpu_dist_path": "y", "purelib": "z",
+                "cuda_dlls_ok": True, "missing_dlls": []}
         with mock.patch.object(op_mod.subprocess, "run",
                                return_value=_fake_result(0, json.dumps(info) + "\n")) as m:
             self.assertTrue(op_mod.background_cuda_available())
-            self.assertIn("preload_dlls", m.call_args[0][0][2])
-        info2 = dict(info, providers=["AzureExecutionProvider", "CPUExecutionProvider"])
+            code = m.call_args[0][0][2]
+            self.assertIn("activate_gpu_overlay", code)
+            self.assertIn("preload_dlls", code)
+            self.assertNotIn("__SCRIPTS_DIR__", code)
+        info2 = dict(info, providers=["AzureExecutionProvider", "CPUExecutionProvider"], cuda_dlls_ok=False)
         with mock.patch.object(op_mod.subprocess, "run",
                                return_value=_fake_result(0, json.dumps(info2) + "\n")):
             self.assertFalse(op_mod.background_cuda_available())
@@ -316,7 +420,10 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("install_onnxruntime_gpu", src)
         self.assertIn("installing onnxruntime-gpu", src)
         self.assertIn("preload_dlls", src)
+        self.assertIn("Remove GPU runtime", src)
+        self.assertIn("remove_onnxruntime_gpu", src)
         bgsep = (ROOT / "scripts" / "background_sep.py").read_text(encoding="utf-8")
+        self.assertIn("activate_gpu_overlay", bgsep)
         self.assertIn("preload_dlls", bgsep)
 
 

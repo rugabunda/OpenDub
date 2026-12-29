@@ -25,20 +25,42 @@ class OrtDllPathsTests(unittest.TestCase):
             cudnn_bin = site / "nvidia" / "cudnn" / "bin"
             cudnn_bin.mkdir(parents=True)
             (cudnn_bin / "cudnn64_9.dll").write_bytes(b"x")
-            cublas_bin = site / "nvidia" / "cublas" / "bin"
-            cublas_bin.mkdir(parents=True)
-            (cublas_bin / "cublasLt64_13.dll").write_bytes(b"x")
+            nested_bin = site / "nvidia" / "cublas" / "bin" / "x64"
+            nested_bin.mkdir(parents=True)
+            (nested_bin / "cublasLt64_13.dll").write_bytes(b"x")
+            app = root / "app"
+            llama_bin = app / "llama-cpp" / "bin"
+            llama_bin.mkdir(parents=True)
+            (llama_bin / "cudart64_13.dll").write_bytes(b"x")
             dirs = ort_dll_paths.discover_cuda_dll_dirs(
                 env={"CUDA_PATH": str(cuda), "PATH": os.pathsep.join([str(path_cuda), str(root / "missing")])},
                 path_entries=[str(path_cuda), str(root / "missing")],
                 sys_path=[str(site), str(root / "other")],
+                app_root=str(app),
             )
             self.assertIn(str(cuda64.resolve()), dirs)
             self.assertIn(str(cuda_bin.resolve()), dirs)
             self.assertIn(str(path_cuda.resolve()), dirs)
             self.assertIn(str(cudnn_bin.resolve()), dirs)
-            self.assertIn(str(cublas_bin.resolve()), dirs)
+            self.assertIn(str(nested_bin.resolve()), dirs)
+            self.assertIn(str(llama_bin.resolve()), dirs)
             self.assertEqual(len(dirs), len(set(dirs)))
+
+    def test_activate_gpu_overlay_prepends_only_when_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            purelib = Path(td) / "site"
+            purelib.mkdir()
+            self.assertFalse(ort_dll_paths.activate_gpu_overlay(purelib=str(purelib)))
+            overlay = purelib / ort_dll_paths.ORT_GPU_DIR_NAME
+            (overlay / "onnxruntime").mkdir(parents=True)
+            old_path = list(sys.path)
+            try:
+                self.assertTrue(ort_dll_paths.activate_gpu_overlay(purelib=str(purelib)))
+                self.assertEqual(sys.path[0], str(overlay))
+                self.assertTrue(ort_dll_paths.activate_gpu_overlay(purelib=str(purelib)))
+                self.assertEqual(sys.path.count(str(overlay)), 1)
+            finally:
+                sys.path[:] = old_path
 
     def test_prepare_registers_dll_directories_once(self):
         old_done, old_handles = ort_dll_paths._DONE, list(ort_dll_paths._HANDLES)
@@ -54,8 +76,10 @@ class OrtDllPathsTests(unittest.TestCase):
                 cudnn_bin = site / "nvidia" / "cudnn" / "bin"
                 cudnn_bin.mkdir(parents=True)
                 (cudnn_bin / "cudnn64_9.dll").write_bytes(b"x")
-                h1 = ort_dll_paths.prepare_cuda_dll_paths(env={}, path_entries=[], sys_path=[str(site)])
-                h2 = ort_dll_paths.prepare_cuda_dll_paths(env={}, path_entries=[], sys_path=[str(site)])
+                h1 = ort_dll_paths.prepare_cuda_dll_paths(env={}, path_entries=[], sys_path=[str(site)],
+                                                          app_root=str(Path(td) / "noapp"))
+                h2 = ort_dll_paths.prepare_cuda_dll_paths(env={}, path_entries=[], sys_path=[str(site)],
+                                                          app_root=str(Path(td) / "noapp"))
                 self.assertEqual(h1, h2)  # cached; no second registration
                 if os.name == "nt":
                     self.assertIn(str(cudnn_bin.resolve()), registered)
