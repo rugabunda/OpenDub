@@ -182,6 +182,14 @@ class ServerCancelTests(unittest.TestCase):
         finally:
             set_ui_lang("en")
 
+    def test_info_body_markup_blocks(self):
+        blocks = mod._info_body_blocks(
+            "Intro line.\n\n## Optional larger builds:\n\n- 7B Q4_K_M: fast.\n- 30B-A3B: hybrid.")
+        self.assertEqual(blocks, [
+            ("text", "Intro line."), ("gap", ""), ("heading", "Optional larger builds:"),
+            ("gap", ""), ("bullet", "7B Q4_K_M: fast."), ("bullet", "30B-A3B: hybrid."),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3849,6 +3849,24 @@ UI_FAMILY = "Segoe UI" if IS_WIN else "DejaVu Sans"
 MONO_FAMILY = "Consolas" if IS_WIN else "DejaVu Sans Mono"
 INFO_WRAP = 320          # px wordwrap width for the click-only info cards
 
+
+def _info_body_blocks(body: str) -> list[tuple[str, str]]:
+    """Parse simple info-card markup: blank line=gap, '## '=section heading, '- '=bullet."""
+    blocks = []
+    for raw in str(body or "").splitlines():
+        line = raw.rstrip()
+        if not line.strip():
+            blocks.append(("gap", ""))
+        elif line.startswith("## "):
+            blocks.append(("heading", line[3:].strip()))
+        elif line.startswith("- "):
+            blocks.append(("bullet", line[2:].strip()))
+        elif line.startswith("• "):
+            blocks.append(("bullet", line[2:].strip()))
+        else:
+            blocks.append(("text", line))
+    return blocks
+
 # Click-only (i) info-card text lives in scripts/ui_i18n.py (INFO_TIPS); English strings are i18n keys.
 
 
@@ -3962,12 +3980,14 @@ class OpenDubApp(_TkStub):
             P = dict(bg="#1e1e22", fg="#e8e8ea", field="#2c2c34", btn="#33333d", btn_act="#454556",
                      bord="#3c3c46", trough="#2a2a31", sel="#4a6fa5", sel_fg="#ffffff",
                      txt_bg="#16161b", txt_fg="#d9d9de", head="#9fd0ff", dim="#a0a0aa", prog="#3b82f6",
-                     accent="#2f6fed", accent_act="#4a84ff", accent_press="#1e54c4")
+                     accent="#2f6fed", accent_act="#4a84ff", accent_press="#1e54c4",
+                     info_head="#8aa4c2", info_body="#e8e8ea")
         else:
             P = dict(bg="#f0f0f0", fg="#000000", field="#ffffff", btn="#e4e4e4", btn_act="#d0d0d0",
                      bord="#b8b8b8", trough="#d9d9d9", sel="#cce0ff", sel_fg="#000000",
                      txt_bg="#ffffff", txt_fg="#000000", head="#0a4f8f", dim="#555555", prog="#2f7fe0",
-                     accent="#0b57d0", accent_act="#2f6fed", accent_press="#0842a0")
+                     accent="#0b57d0", accent_act="#2f6fed", accent_press="#0842a0",
+                     info_head="#2f4055", info_body="#3f4855")
         st.configure(".", background=P["bg"], foreground=P["fg"], fieldbackground=P["field"],
                      bordercolor=P["bord"], lightcolor=P["bg"], darkcolor=P["bg"],
                      troughcolor=P["trough"], selectbackground=P["sel"], selectforeground=P["sel_fg"],
@@ -4167,6 +4187,36 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
 
+    def _pack_info_body(self, parent, body, P):
+        """Pack parsed info-card blocks with distinct heading/body colors and spacing."""
+        field = P["field"]
+        head_fg = P.get("info_head", P.get("head", P["fg"]))
+        body_fg = P.get("info_body", P["fg"])
+        blocks = _info_body_blocks(_t(body))
+        # Drop leading/trailing blanks; collapse repeated gaps.
+        while blocks and blocks[0][0] == "gap":
+            blocks.pop(0)
+        while blocks and blocks[-1][0] == "gap":
+            blocks.pop()
+        prev_gap = False
+        for kind, text in blocks:
+            if kind == "gap":
+                if not prev_gap:
+                    tk.Frame(parent, bg=field, height=5, width=1).pack(fill="x")
+                prev_gap = True
+                continue
+            prev_gap = False
+            if kind == "heading":
+                tk.Label(parent, text=text, bg=field, fg=head_fg, font=(UI_FAMILY, 9, "bold"),
+                         justify="left", anchor="w", wraplength=INFO_WRAP).pack(fill="x", pady=(4, 3))
+            elif kind == "bullet":
+                tk.Label(parent, text="•  " + text, bg=field, fg=body_fg, font=(UI_FAMILY, 9),
+                         justify="left", anchor="w", wraplength=INFO_WRAP - 12).pack(
+                             fill="x", padx=(8, 0), pady=(0, 2))
+            else:
+                tk.Label(parent, text=text, bg=field, fg=body_fg, font=(UI_FAMILY, 9),
+                         justify="left", anchor="w", wraplength=INFO_WRAP).pack(fill="x", pady=(0, 2))
+
     def _info_show(self, btn):
         info = getattr(self, "_info_map", {}).get(btn)
         if not info:
@@ -4179,7 +4229,8 @@ class OpenDubApp(_TkStub):
         self._info_hide()
         title, body = info
         P = getattr(self, "_pal", None) or dict(bg="#1e1e22", fg="#e8e8ea", field="#2c2c34",
-                                                bord="#3c3c46", head="#9fd0ff", accent="#2f6fed")
+                                                bord="#3c3c46", head="#9fd0ff", accent="#2f6fed",
+                                                info_head="#8aa4c2", info_body="#e8e8ea")
         try:
             top = tk.Toplevel(self)
             top.withdraw()
@@ -4198,11 +4249,12 @@ class OpenDubApp(_TkStub):
             hdr.pack(fill="x")
             tk.Label(hdr, text="i", bg=P["accent"], fg="#ffffff", font=(UI_FAMILY, 8, "bold"),
                      width=2, height=1).pack(side="left")
-            tk.Label(hdr, text=_t(title), bg=P["field"], fg=P["head"],
+            tk.Label(hdr, text=_t(title), bg=P["field"], fg=P.get("info_head", P["head"]),
                      font=(UI_FAMILY, 10, "bold"), justify="left", anchor="w",
                      wraplength=INFO_WRAP).pack(side="left", padx=(8, 0))
-            tk.Label(inner, text=_t(body), bg=P["field"], fg=P["fg"], font=(UI_FAMILY, 9),
-                     justify="left", anchor="w", wraplength=INFO_WRAP).pack(fill="x", pady=(7, 0))
+            body_fr = tk.Frame(inner, bg=P["field"])
+            body_fr.pack(fill="x", pady=(8, 0))
+            self._pack_info_body(body_fr, body, P)
             top.bind("<ButtonPress-1>", lambda _e: self._info_hide(), add="+")
             top.update_idletasks()
             tw, th = top.winfo_reqwidth(), top.winfo_reqheight()
@@ -7261,12 +7313,14 @@ class OpenDubApp(_TkStub):
                           "deleting frees disk space and you must Download it again before TTS/translation work."),
                 "tts_model": ("Qwen3-TTS backbone",
                               "Text-to-speech voice model (Qwen3-TTS-12Hz-1.7B-Base). Converts translated "
-                              "text into the spoken dub using the selected voice. Quants: Q8_0 (~1.72 GB) "
-                              "highest quality default; IQ4_XS (~886 MiB) recommended low-VRAM pick with "
-                              "quality near/above Q4_K_M; Q4_K_M (~988 MiB) safe fallback. Use Q4_K_M or "
-                              "Q8_0 instead of IQ4_XS on NVIDIA Blackwell (RTX 50-series, sm_120): IQ4_XS "
-                              "CUDA kernels have known issues there, forcing slower paths. Shares the "
-                              "Q8_0 mmproj companion; selection saved as tts_quant and applies next Start."),
+                              "text into the spoken dub using the selected voice.\n\n"
+                              "- Q8_0 (~1.72 GB): highest quality default.\n"
+                              "- IQ4_XS (~886 MiB): recommended low-VRAM pick, quality near/above Q4_K_M. "
+                              "Avoid on NVIDIA Blackwell (RTX 50-series, sm_120) — CUDA kernel issues force "
+                              "slower paths.\n"
+                              "- Q4_K_M (~988 MiB): safe fallback; use this or Q8_0 on Blackwell.\n\n"
+                              "Shares the Q8_0 mmproj companion. Selection is saved as tts_quant and applies "
+                              "on next Start."),
                 "tts_mmproj": ("Qwen3-TTS mmproj (0.42 GB)",
                                "Multimodal projector paired with the Qwen3-TTS backbone for voice "
                                "conditioning/reference audio. Required together with the backbone."),
@@ -7274,24 +7328,26 @@ class OpenDubApp(_TkStub):
                               "Bundled reference clip with known transcript used by the Bundled voice "
                               "option. Tiny; always available from assets/ and copied to models/ if needed."),
                 "whisper": ("Whisper (speech recognition)",
-                            "Captures speech -> text before translation. small (~0.5 GB): fastest/lowest "
-                            "VRAM, CPU-friendly, less accurate on dialects/noise. medium (~1.5 GB): "
-                            "balanced, ~1.5x faster than large-v3 on GPU, ~0.2 s less per 9 s chunk. "
-                            "large-v3 (~3.1 GB): most accurate (100 languages) but heaviest VRAM/latency "
-                            "(recommended default on 12 GB). Stored in Hugging Face cache; switching applies next Start."),
+                            "Captures speech and transcribes it before translation.\n\n"
+                            "- small (~0.5 GB): fastest / CPU-friendly; less accurate on dialects/noise.\n"
+                            "- medium (~1.5 GB): balanced; ~1.5x faster than large-v3 on GPU "
+                            "(~0.2 s less per 9 s chunk).\n"
+                            "- large-v3 (~3.1 GB): most accurate (100 languages); heaviest VRAM/latency "
+                            "(recommended on 12 GB).\n\n"
+                            "Stored in the Hugging Face cache; switching applies on next Start."),
                 "translator": ("Hy-MT3 translator",
                                "Hy-MT3 translates the Whisper source transcript for all targets "
-                               "(including English by default). 1.8B Q8_0 (~1.82 GB): highest quality/safest "
-                               "default, ~2.2 GB VRAM. 1.8B Q4_K_M (~1.29 GB): near-Q8 quality (benchmark "
-                               "F1 0.606 vs 0.610, chrF 62.06 vs 61.93), faster (~0.098 s vs 0.109 s), "
-                               "~0.54 GB less VRAM — best low-VRAM choice. Optional larger builds: 7B Q4_K_M "
-                               "(~4.79 GiB, ~5.6 GB VRAM; best on 16 GB+ GPUs — on 12 GB with Q8 TTS + large-v3 "
-                               "it peaks ~98.7% and is too tight) and 30B-A3B Q4_K_M (~18.17 GiB MoE; on CUDA "
-                               "runs CPU experts with an automatically sized GPU expert cache targeting "
-                               "90-94% VRAM, ~1.3-1.6 s/chunk live on 12 GB and faster on 24 GB+). Larger "
-                               "models fixed hard-case terms (drones/headlines) in testing without a glossary. "
-                               "Selection saved as mt_model; applies next Start. Optional terminology hints: "
-                               "models/mt_glossary.txt (source term = target term)."),
+                               "(including English by default).\n\n"
+                               "- 1.8B Q8_0 (~1.82 GB): default, best quality, ~2.2 GB VRAM.\n"
+                               "- 1.8B Q4_K_M (~1.29 GB): near-Q8 quality, faster, ~0.54 GB less VRAM.\n\n"
+                               "## Optional larger builds:\n\n"
+                               "- 7B Q4_K_M (~4.79 GiB): ~5.6 GB VRAM. Best on 16 GB+; too tight on 12 GB "
+                               "with Q8 TTS + large-v3 (~98.7%).\n"
+                               "- 30B-A3B Q4_K_M (~18.17 GiB MoE): CUDA uses CPU experts + auto GPU cache "
+                               "(90-94% VRAM). Live on 12 GB (~1.3-1.6 s/chunk); faster on 24 GB+.\n\n"
+                               "Larger models fixed drones/headlines in testing without a glossary. Selection "
+                               "is saved as mt_model and applies on next Start.\n\n"
+                               "Glossary: models/mt_glossary.txt (source term = target term)."),
                 "gender": ("Gender voice classifier (0.64 MB)",
                            "Tiny ONNX classifier used by Match voice to speaker gender to pick a "
                            "male/female bank voice per chunk. Optional; deleting only disables automatic "
@@ -7301,9 +7357,11 @@ class OpenDubApp(_TkStub):
                             "to track speakers across the session. Optional; needs polyvoice on Python 3.12. "
                             "Deleting disables diarization until Download."),
                 "background": ("Background voice remover (HT-Demucs, ~158 MB)",
-                               "Vocal separation ONNX model used by Keep background music/noise in App "
-                               "mode to remove speech and play the music/noise bed under the dub. Optional; "
-                               "CPU by default (GPU mode optional). Deleting disables the bed until Download."),
+                               "App mode only: removes voices with HT-Demucs and plays the music/noise bed "
+                               "under the dub. First bed appears after ~9-15 s.\n\n"
+                               "- CPU (default): no extra VRAM.\n"
+                               "- GPU (optional): needs ~8 GB free VRAM; set in opendub-config.json.\n\n"
+                               "Deleting disables the bed until Download."),
             }
 
             def add_download_button(inner, cmd, disabled=False):
