@@ -266,13 +266,136 @@ def normalize_background_device(value) -> str:
     return "cuda" if str(value or "").strip().lower() in ("cuda", "gpu") else "cpu"
 
 
-def background_cuda_available() -> bool:
-    """True when onnxruntime in this environment exposes the CUDA provider for Demucs."""
+def _app_python_exe() -> str:
+    """Interpreter owning this app's packages (venv python when running from .venv)."""
     try:
-        import onnxruntime as ort
-        return "CUDAExecutionProvider" in set(ort.get_available_providers())
+        rel = ("Scripts", "python.exe") if IS_WIN else ("bin", "python")
+        cand = Path(sys.prefix).joinpath(*rel)
+        if cand.is_file():
+            return str(cand)
     except Exception:
-        return False
+        pass
+    return sys.executable
+
+
+def _probe_ort_providers(python_exe: str, timeout: float = 60.0):
+    """Fresh-subprocess ONNX Runtime provider probe.
+
+    Keeps the parent app process from importing onnxruntime so pip can safely replace the CPU
+    distribution with onnxruntime-gpu on Windows (loaded DLLs would block replacement).
+    """
+    try:
+        r = subprocess.run(
+            [str(python_exe), "-c",
+             "import onnxruntime as o; print(','.join(o.get_available_providers()))"],
+            capture_output=True, text=True, timeout=timeout,
+            creationflags=(NO_WINDOW if IS_WIN else 0))
+        if r.returncode != 0:
+            lines = (r.stderr or r.stdout or "").strip().splitlines()
+            return set(), (lines[-1] if lines else f"probe exit {r.returncode}")
+        provs = {p.strip() for p in (r.stdout or "").strip().split(",") if p.strip()}
+        return provs, ""
+    except Exception as e:
+        return set(), _short_err(e)
+
+
+def background_cuda_available() -> bool:
+    """True when the app interpreter's ONNX Runtime exposes CUDAExecutionProvider (out-of-process probe)."""
+    provs, _err = _probe_ort_providers(_app_python_exe(), timeout=15.0)
+    return "CUDAExecutionProvider" in provs
+
+
+def _pip_run(python_exe: str, args: list, timeout: float = 600.0):
+    return subprocess.run([str(python_exe), "-m", "pip"] + list(args),
+                          capture_output=True, text=True, timeout=timeout,
+                          creationflags=(NO_WINDOW if IS_WIN else 0))
+
+
+def install_onnxruntime_gpu(log=print, python_exe=None, timeout: float = 600.0,
+                            tmp_root=None):
+    """Download and install onnxruntime-gpu in the app interpreter, replacing CPU onnxruntime safely.
+
+    Returns `(cuda_provider_available, message)`. Pre-downloads into a temp folder before swapping
+    packages; restores CPU onnxruntime if the local install fails; always deletes the temp folder.
+    """
+    import tempfile
+    emit = log if callable(log) else (lambda _s: None)
+    py = str(python_exe or _app_python_exe())
+
+    def _tail(r, limit=260):
+        txt = ((getattr(r, "stderr", "") or "") + "\n" + (getattr(r, "stdout", "") or "")).strip()
+        lines = [ln for ln in txt.splitlines() if ln.strip()]
+        return " | ".join(lines[-3:])[-limit:] if lines else f"exit {getattr(r, 'returncode', '?')}"
+
+    provs, probe_err = _probe_ort_providers(py)
+    if "CUDAExecutionProvider" in provs:
+        return True, "onnxruntime CUDAExecutionProvider is already available"
+    try:
+        show_gpu = _pip_run(py, ["show", "onnxruntime-gpu"], 60.0)
+    except Exception as e:
+        return False, f"pip unavailable ({_short_err(e)})"
+    if show_gpu.returncode == 0:
+        return False, (f"onnxruntime-gpu is installed but CUDAExecutionProvider is unavailable "
+                       f"(providers: {','.join(sorted(provs)) or probe_err or 'none'}); needs a compatible "
+                       "NVIDIA CUDA/cuDNN runtime — CPU fallback remains")
+    root = Path(tmp_root) if tmp_root is not None else TMP
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="ortgpu-", dir=str(root)))
+    except Exception:
+        work = Path(tempfile.mkdtemp(prefix="ortgpu-"))
+    install_err = ""
+    try:
+        emit("background GPU: downloading onnxruntime-gpu (~200–300 MB, one-time)…")
+        try:
+            dl = _pip_run(py, ["download", "--only-binary=:all:", "--dest", str(work), "onnxruntime-gpu"], timeout)
+        except Exception as e:
+            return False, f"pip download failed: {_short_err(e)}"
+        if dl.returncode != 0:
+            return False, f"pip download failed (network/disk or pip unavailable): {_tail(dl)}"
+        if not list(work.glob("onnxruntime_gpu-*.whl")):
+            return False, "pip download produced no onnxruntime-gpu wheel"
+        try:
+            show_cpu = _pip_run(py, ["show", "onnxruntime"], 60.0)
+            cpu_installed = show_cpu.returncode == 0
+        except Exception:
+            cpu_installed = False
+        if cpu_installed:
+            emit("background GPU: replacing CPU onnxruntime with onnxruntime-gpu…")
+            try:
+                un = _pip_run(py, ["uninstall", "-y", "onnxruntime"], 180.0)
+            except Exception as e:
+                return False, f"pip uninstall onnxruntime failed: {_short_err(e)}"
+            if un.returncode != 0:
+                return False, f"pip uninstall onnxruntime failed: {_tail(un)}"
+        emit("background GPU: installing onnxruntime-gpu…")
+        inst = None
+        try:
+            inst = _pip_run(py, ["install", "--no-index", "--find-links", str(work), "onnxruntime-gpu"], timeout)
+        except Exception as e:
+            install_err = _short_err(e)
+        if inst is None or inst.returncode != 0:
+            reason = install_err if inst is None else _tail(inst)
+            if cpu_installed:
+                emit("background GPU: install failed — restoring CPU onnxruntime…")
+                try:
+                    _pip_run(py, ["install", "onnxruntime"], 300.0)
+                except Exception:
+                    pass
+            return False, f"pip install onnxruntime-gpu failed: {reason}"
+        provs2, err2 = _probe_ort_providers(py)
+        if "CUDAExecutionProvider" in provs2:
+            emit(f"background GPU: onnxruntime-gpu ready (providers: {','.join(sorted(provs2))})")
+            return True, ("onnxruntime-gpu installed (CUDAExecutionProvider available) — GPU background "
+                          "separator is ready")
+        return False, (f"onnxruntime-gpu installed, but CUDAExecutionProvider is unavailable "
+                       f"(providers: {','.join(sorted(provs2)) or err2 or 'none'}); needs a compatible "
+                       "NVIDIA CUDA/cuDNN runtime — CPU fallback remains")
+    finally:
+        try:
+            shutil.rmtree(work, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def bank_voice_files() -> dict:
@@ -3859,6 +3982,7 @@ class OpenDubApp(_TkStub):
         self._t0 = time.time()
         self._setup_thread = None
         self._setup_cancel = None
+        self._bg_gpu_install_state = "idle"
         self.ui_q = queue.Queue()
         self._tts_setup_downloading = None
         self._output_recorder = OutputRecorder(RECORDINGS_DIR, preroll_seconds=15.0, log=self._ui_log)
@@ -5574,6 +5698,27 @@ class OpenDubApp(_TkStub):
                 self._dialog("OpenDub — download failed",
                              f"{spec['file']} did not finish downloading.\n\nPartial files are kept — try again.")
             self._refresh_mt_manager()
+        elif kind == "bg_gpu_install_done":
+            ok, msg = val
+            self._bg_gpu_install_state = "idle"
+            if ok:
+                self._ui_log(msg or "onnxruntime-gpu installed — GPU background separator ready")
+                self._ui_log("background voice remover device: GPU (CUDA) — needs ~8 GB free VRAM")
+            else:
+                self._ui_log(f"onnxruntime-gpu install failed: {msg}")
+                if self.cfg.get("keep_background_device") == "cuda":
+                    self.cfg["keep_background_device"] = "cpu"
+                    if self.engine is not None:
+                        try:
+                            self.engine.cfg["keep_background_device"] = "cpu"
+                        except Exception:
+                            pass
+                    self._save_cfg()
+                    self._ui_log("background voice remover device: CPU (GPU setup failed)")
+            try:
+                self._refresh_mt_manager()
+            except Exception:
+                pass
         elif kind == "whisper_manager_done":
             self._whisper_setup_downloading = None
             key, ok = val
@@ -6155,23 +6300,64 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
 
     def _on_background_device_toggle(self, use_gpu=None):
-        """Background separator CPU/GPU toggle from Setup / Models: save and apply live."""
-        dev = "cuda" if bool(use_gpu) else "cpu"
+        """Background separator CPU/GPU toggle from Setup / Models: save, auto-install ORT GPU, apply live."""
+        dev = normalize_background_device("cuda" if use_gpu else "cpu")
+        if dev == "cuda" and getattr(self, "_bg_gpu_install_state", "idle") == "installing":
+            self._ui_log("background voice remover GPU: onnxruntime-gpu install already in progress…")
+            return
         self.cfg["keep_background_device"] = dev
         if self.engine is not None:
             try:
                 self.engine.cfg["keep_background_device"] = dev
             except Exception:
                 pass
+        if dev == "cuda" and not background_cuda_available():
+            if "onnxruntime" in sys.modules:
+                # A running CPU background separator already loaded onnxruntime DLLs; Windows cannot
+                # replace loaded DLLs in place. Revert and ask for one restart before auto-install.
+                self.cfg["keep_background_device"] = "cpu"
+                if self.engine is not None:
+                    try:
+                        self.engine.cfg["keep_background_device"] = "cpu"
+                    except Exception:
+                        pass
+                self._ui_log("background GPU: onnxruntime is already loaded in this session — restart "
+                             "OpenDub, then tick Use GPU in Setup / Models to auto-install onnxruntime-gpu")
+                self._save_cfg()
+                try:
+                    self._refresh_mt_manager()
+                except Exception:
+                    pass
+                return
+            self._save_cfg()
+            self._start_bg_gpu_install()
+            return
         if dev == "cuda":
-            if background_cuda_available():
-                self._ui_log("background voice remover device: GPU (CUDA) — needs ~8 GB free VRAM")
-            else:
-                self._ui_log("background voice remover device: GPU requested — CUDA provider not installed "
-                             "(needs onnxruntime-gpu); CPU fallback until installed")
+            self._ui_log("background voice remover device: GPU (CUDA) — needs ~8 GB free VRAM")
         else:
             self._ui_log("background voice remover device: CPU")
         self._save_cfg()
+
+    def _start_bg_gpu_install(self):
+        """Start one background download+install of onnxruntime-gpu for the Use GPU toggle."""
+        if getattr(self, "_bg_gpu_install_state", "idle") == "installing":
+            return
+        self._bg_gpu_install_state = "installing"
+        self._ui_log("background voice remover GPU: installing onnxruntime-gpu automatically "
+                     "(one-time download ~200–300 MB; see log)…")
+        try:
+            self._refresh_mt_manager()
+        except Exception:
+            pass
+
+        def run():
+            try:
+                ok, msg = install_onnxruntime_gpu(log=self._ui_log)
+            except Exception as e:
+                ok, msg = False, f"install error: {_short_err(e)}"
+            self.ui_q.put(("bg_gpu_install_done", (bool(ok), str(msg or ""))))
+
+        threading.Thread(target=run, daemon=True, name="opendub-ortgpu-install").start()
 
     def _on_mic_guard_change(self, *_):
         """Microphone bleed guard toggled: save and apply to a live engine."""
@@ -7352,7 +7538,11 @@ class OpenDubApp(_TkStub):
                                "under the dub. First bed appears after ~9-15 s.\n\n"
                                "- CPU (default): no extra VRAM.\n"
                                "- GPU (optional): needs ~8 GB free VRAM and onnxruntime-gpu; tick "
-                               "'Use GPU' on this row (falls back to CPU if CUDA is unavailable).\n\n"
+                               "'Use GPU' on this row — OpenDub automatically downloads and installs "
+                               "onnxruntime-gpu (~200-300 MB one-time; needs a compatible NVIDIA CUDA/cuDNN "
+                               "runtime) and falls back to CPU if CUDA is unavailable. If background "
+                               "separation is already running on CPU, restart OpenDub first so the loaded "
+                               "CPU package can be replaced.\n\n"
                                "Deleting disables the bed until Download."),
             }
 
@@ -7482,14 +7672,20 @@ class OpenDubApp(_TkStub):
                 if key in infos:
                     self._info_btn(inner, *infos[key]).pack(side="left", padx=(1, 0))
                 if key == "background":
+                    bg_install = getattr(self, "_bg_gpu_install_state", "idle")
                     bg_gpu_var = tk.BooleanVar(
                         value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"))
                     self.v_setup_bg_gpu = bg_gpu_var
                     ttk.Checkbutton(inner, text="Use GPU", variable=bg_gpu_var,
-                                    command=lambda v=bg_gpu_var: self._on_background_device_toggle(v.get())
+                                    command=lambda v=bg_gpu_var: self._on_background_device_toggle(v.get()),
+                                    state=("disabled" if bg_install == "installing" else "normal")
                                     ).pack(side="left", padx=(10, 0))
-                    if not background_cuda_available():
-                        tk.Label(inner, text="CUDA provider missing (needs onnxruntime-gpu) — CPU fallback",
+                    if bg_install == "installing":
+                        tk.Label(inner, text="installing onnxruntime-gpu… (see log)",
+                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                    elif not background_cuda_available():
+                        tk.Label(inner, text="CUDA provider missing (needs onnxruntime-gpu) — "
+                                             "auto-installs on selection / CPU fallback",
                                  bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
                 targets = self._component_delete_targets(key)
                 if ok and any(Path(t).exists() for t in targets):

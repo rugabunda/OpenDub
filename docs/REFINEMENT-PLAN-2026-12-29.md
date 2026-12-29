@@ -298,10 +298,15 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
 
 ### Phase C — Root-cause speech/music separation study (vocal stems, not phrase lists) (`[ ]`, mostly idle-window)
 
-1. **Product decision boundary (ask user once, non-blocking for offline metrics)**
-   - Should **sung/chant lyrics** be dubbed into the target language, or left untranslated with the music bed?
-   - Until answered, compute singing metrics in a **separate bucket** and never trade news-speech precision
-     or non-speech suppression to boost singing recall.
+1. **Product decision boundary — lyric dubbing is a desired future option, not the default yet**
+   - User (2026-12-29): "the lyric idea sounds great" — keep **dubbing sung/chant lyrics** as a
+     documented future opt-in feature candidate to evaluate after Window A; current default stays
+     background music (conservative), singing metrics stay in a separate bucket, and news-speech
+     precision / non-speech suppression must not be traded to boost singing recall.
+   - If Phase C validates vocal-stem/language gating without CTA/credit false dubs and meets live CPU/
+     latency gates, add an opt-in toggle (e.g. `"dub_singing": false` default) reusing the shared
+     continuous Demucs pass (vocals stem) only when background separation is active; document
+     latency/VRAM implications and keep it off by default until live-verified.
 2. **Exact-chunk labeled pools (no padded-window leakage, split by capture and contiguous time block)**
    - Split rule: group by source capture session and contiguous time blocks (no adjacent/overlapping windows
      across dev and holdout). Reserve at least one full capture session (e.g. `debug-live-20261227-1536` or a
@@ -512,8 +517,8 @@ stops only the server/model process it started (`proc.terminate()` in `finally`,
 
 ## 6. Decisions deferred to the user (non-blocking for Batches 2 and passive soak)
 
-1. **Singing policy:** dub sung/chant lyrics into the target language, or keep singing untranslated in the
-   background music bed (while still recovering spoken speech and poems)? Plan keeps singing metrics in a
-   separate bucket until this is answered.
-2. **Idle-GPU maintenance window:** when the user is ready to stop live OpenDub for one consolidated offline
-   benchmark run (Window A). Until then, only repo code/tests (CUDA hidden), docs, and passive monitoring run.
+1. **Singing policy (updated 2026-12-29):** user likes the lyric-dubbing idea — record it as a **future
+   optional feature to consider** after Window A validation (opt-in only). Default remains background music
+   until vocal-stem gating, CTA/credit false-dub checks, and live pacing gates pass.
+2. **Idle-GPU maintenance window:** user will restart installed OpenDub and confirm before Window A starts;
+   until then, only repo code/tests (CUDA hidden), docs, and passive monitoring run.
