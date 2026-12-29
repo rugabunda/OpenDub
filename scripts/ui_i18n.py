@@ -918,7 +918,7 @@ _INFO_EN = [
     "Audio input device OpenDub listens to (a system loopback or monitor source). Refresh rescans devices.",
     "The running app whose audio is captured (and muted in App mode), e.g. your browser or player.",
     "Output device for the dubbed speech. Pick a separate device or headphones if you don't want the original to leak.",
-    "App mode only: removes voices with HT-Demucs and plays the music/noise bed under the dub. First bed appears after ~9–15 s. Runs on the CPU by default; GPU mode is optional and needs ~8 GB of free graphics-card memory (set in opendub-config.json).",
+    "App mode only: removes voices with HT-Demucs and plays the music/noise bed under the dub. First bed appears after ~9–15 s. CPU (default) needs no VRAM; GPU needs ~8 GB free VRAM and onnxruntime-gpu — tick 'Use GPU' in Setup / Models.",
     "Timbre for the dub. Presets and cloned reference clips work with every target language — the spoken language follows Target language.",
     "Per chunk, picks a male/female voice from the selected voice bank that matches the detected speaker; keeps your chosen voice if its gender fits.",
     "Tracks speakers across the session with polyvoice and assigns each a different bank voice, gender-matched on first detection.",
@@ -947,7 +947,7 @@ _INFO_T = {
         "Dispositivo de entrada de audio que escucha OpenDub (loopback del sistema o fuente de monitor). Refresh vuelve a buscar dispositivos.",
         "La app en ejecución cuyo audio se captura (y silencia en modo App), p. ej. tu navegador o reproductor.",
         "Dispositivo de salida para la voz doblada. Elige otro dispositivo o auriculares si no quieres que se escape el original.",
-        "Solo modo App: quita las voces con HT-Demucs y reproduce la música/ruido de fondo bajo el doblaje. El primer fondo aparece tras ~9–15 s. Usa el procesador (CPU) por defecto; el modo GPU es opcional y necesita ~8 GB de memoria libre de la tarjeta gráfica (se activa en opendub-config.json).",
+        "Solo modo App: quita las voces con HT-Demucs y reproduce la música/ruido de fondo bajo el doblaje. El primer fondo aparece tras ~9–15 s. CPU (por defecto) no necesita VRAM; GPU necesita ~8 GB de VRAM libre y onnxruntime-gpu — marca «Use GPU» en Setup / Models.",
         "Timbre para el doblaje. Los ajustes y clips clonados funcionan con todos los idiomas de destino — el idioma hablado sigue al idioma de destino.",
         "Por fragmento, elige una voz masculina/femenina del banco seleccionado que coincida con el hablante detectado; conserva tu voz elegida si su género encaja.",
         "Sigue a los hablantes durante la sesión con polyvoice y asigna a cada uno una voz distinta del banco, ajustada por género en la primera detección.",
@@ -974,7 +974,7 @@ _INFO_T = {
         "Périphérique d'entrée audio écouté par OpenDub (loopback système ou source de monitoring). Refresh relance la recherche.",
         "L'application en cours dont l'audio est capturé (et coupé en mode App), p. ex. votre navigateur ou lecteur.",
         "Périphérique de sortie pour la voix doublée. Choisissez un autre périphérique ou un casque si vous ne voulez pas que l'original fuite.",
-        "Mode App uniquement : retire les voix avec HT-Demucs et joue le lit musique/bruit sous le doublage. Premier lit après ~9–15 s. Utilise le processeur (CPU) par défaut ; le mode GPU est optionnel et demande ~8 Go de mémoire libre de la carte graphique (à activer dans opendub-config.json).",
+        "Mode App uniquement : retire les voix avec HT-Demucs et joue le lit musique/bruit sous le doublage. Premier lit après ~9–15 s. CPU (par défaut) n'utilise pas de VRAM ; GPU demande ~8 Go de VRAM libre et onnxruntime-gpu — cochez « Use GPU » dans Setup / Models.",
         "Timbre du doublage. Les préréglages et clips clonés fonctionnent avec toutes les langues cibles — la langue parlée suit la langue cible.",
         "Par segment, choisit une voix masculine/féminine de la banque sélectionnée correspondant au locuteur détecté ; garde votre voix choisie si son genre convient.",
         "Suit les locuteurs pendant la session avec polyvoice et attribue à chacun une voix différente de la banque, accordée au genre dès la première détection.",
@@ -1001,7 +1001,7 @@ _INFO_T = {
         "Audioeingabegerät, das OpenDub abhört (System-Loopback oder Monitor-Quelle). Refresh sucht Geräte neu.",
         "Die laufende App, deren Ton aufgenommen (und im App-Modus stummgeschaltet) wird, z. B. Browser oder Player.",
         "Ausgabegerät für die gedubbte Stimme. Wähle ein anderes Gerät oder Kopfhörer, wenn das Original nicht durchklingen soll.",
-        "Nur App-Modus: entfernt Stimmen mit HT-Demucs und spielt Musik/Rauschen unter dem Dub ab. Erste Bettschicht nach ~9–15 s. Läuft standardmäßig auf der CPU; GPU-Modus ist optional und braucht ~8 GB freien Grafikkartenspeicher (in opendub-config.json aktivieren).",
+        "Nur App-Modus: entfernt Stimmen mit HT-Demucs und spielt Musik/Rauschen unter dem Dub ab. Erste Bettschicht nach ~9–15 s. CPU (Standard) braucht keinen VRAM; GPU braucht ~8 GB freien VRAM und onnxruntime-gpu — in Setup / Models „Use GPU“ anhaken.",
         "Klangfarbe für den Dub. Presets und geklonte Referenzclips funktionieren mit jeder Zielsprache — die gesprochene Sprache folgt der Zielsprache.",
         "Wählt pro Block eine männliche/weibliche Stimme aus der gewählten Bank passend zum erkannten Sprecher; behält die eigene Stimme, wenn deren Geschlecht passt.",
         "Verfolgt Sprecher über die Sitzung mit polyvoice und weist jedem eine eigene Bankstimme zu, beim ersten Erkennen geschlechtsangepasst.",
@@ -1028,7 +1028,7 @@ _INFO_T = {
         "Dispositivo di ingresso audio ascoltato da OpenDub (loopback di sistema o sorgente monitor). Refresh ripete la ricerca.",
         "L'app in esecuzione di cui viene catturato l'audio (e silenziato in modalità App), es. browser o player.",
         "Dispositivo di uscita per la voce doppiata. Scegli un altro dispositivo o cuffie se non vuoi che l'originale sfugga.",
-        "Solo modalità App: rimuove le voci con HT-Demucs e riproduce musica/rumore sotto il doppiaggio. Primo letto dopo ~9–15 s. Usa la CPU per default; la modalità GPU è opzionale e richiede ~8 GB di memoria libera della scheda grafica (si attiva in opendub-config.json).",
+        "Solo modalità App: rimuove le voci con HT-Demucs e riproduce musica/rumore sotto il doppiaggio. Primo letto dopo ~9–15 s. CPU (predefinita) non usa VRAM; GPU richiede ~8 GB di VRAM libera e onnxruntime-gpu — spunta «Use GPU» in Setup / Models.",
         "Timbro del doppiaggio. Preset e clip clonati funzionano con ogni lingua di destinazione — la lingua parlata segue la lingua di destinazione.",
         "Per blocco, sceglie una voce maschile/femminile dalla banca selezionata che corrisponda all'interlocutore rilevato; mantiene la voce scelta se il genere è adatto.",
         "Traccia gli interlocutori durante la sessione con polyvoice e assegna a ciascuno una voce diversa dalla banca, abbinata al genere al primo rilevamento.",
@@ -1055,7 +1055,7 @@ _INFO_T = {
         "Dispositivo de entrada de áudio que o OpenDub escuta (loopback do sistema ou fonte de monitoramento). Refresh procura dispositivos de novo.",
         "O app em execução cujo áudio é capturado (e silenciado no modo App), ex. seu navegador ou player.",
         "Dispositivo de saída para a fala dublada. Escolha outro dispositivo ou fones se não quiser que o original vaze.",
-        "Só modo App: remove as vozes com HT-Demucs e toca a música/ruído de fundo sob a dublagem. Primeiro leito após ~9–15 s. Usa a CPU por padrão; o modo GPU é opcional e precisa de ~8 GB de memória livre da placa de vídeo (ative em opendub-config.json).",
+        "Só modo App: remove as vozes com HT-Demucs e toca a música/ruído de fundo sob a dublagem. Primeiro leito após ~9–15 s. CPU (padrão) não usa VRAM; GPU precisa de ~8 GB de VRAM livre e onnxruntime-gpu — marque «Use GPU» em Setup / Models.",
         "Timbre da dublagem. Presets e clipes clonados funcionam com todos os idiomas de destino — o idioma falado segue o idioma de destino.",
         "Por trecho, escolhe uma voz masculina/feminina do banco selecionado que combine com o falante detectado; mantém sua voz escolhida se o gênero bater.",
         "Acompanha os falantes na sessão com polyvoice e atribui a cada um uma voz diferente do banco, ajustada ao gênero na primeira detecção.",
@@ -1082,7 +1082,7 @@ _INFO_T = {
         "Аудиовход, который слушает OpenDub (системный loopback или источник мониторинга). Refresh заново ищет устройства.",
         "Запущенное приложение, звук которого захватывается (и глушится в режиме App), напр. браузер или плеер.",
         "Устройство вывода для дубляжа. Выберите другое устройство или наушники, если не хотите слышать оригинал.",
-        "Только режим App: удаляет голоса через HT-Demucs и играет музыку/шум под дубляжом. Первый слой через ~9–15 с. По умолчанию используется процессор (CPU); режим GPU включается вручную и требует ~8 ГБ свободной памяти видеокарты (в opendub-config.json).",
+        "Только режим App: удаляет голоса через HT-Demucs и играет музыку/шум под дубляжом. Первый слой через ~9–15 с. CPU (по умолчанию) не использует VRAM; GPU требует ~8 ГБ свободной VRAM и onnxruntime-gpu — отметьте «Use GPU» в Setup / Models.",
         "Тембр для дубляжа. Пресеты и клонированные клипы работают с любым целевым языком — язык речи задаётся целевым языком.",
         "На каждый фрагмент выбирает мужской/женский голос из выбранного банка под определённого говорящего; оставляет ваш голос, если его пол подходит.",
         "Отслеживает говорящих в течение сессии через polyvoice и назначает каждому свой голос из банка с подбором по полу при первом определении.",
@@ -1109,7 +1109,7 @@ _INFO_T = {
         "OpenDub が聞き取る音声入力デバイス（システム loopback またはモニターソース）。Refresh で再検索。",
         "音声を取得（App モードでは消音）する実行中のアプリ。例：ブラウザやプレーヤー。",
         "ダブ音声の出力デバイス。元音を漏らしたくなければ別デバイスやヘッドホンを使用。",
-        "App モード限定：HT-Demucs で声を除去し、音楽/ノイズのベッドをダブの下に再生。最初のベッドは約 9〜15 秒後。既定では CPU を使用。GPU モードは任意で、グラフィックカードの空きメモリ約 8 GB が必要です（opendub-config.json で設定）。",
+        "App モード限定：HT-Demucs で声を除去し、音楽/ノイズのベッドをダブの下に再生。最初のベッドは約 9〜15 秒後。CPU（既定）は VRAM 不要。GPU は空き VRAM 約 8 GB と onnxruntime-gpu が必要です — Setup / Models で「Use GPU」にチェック。",
         "ダブの声質。プリセットやクローンクリップは全ターゲット言語で使用可能 — 話す言語はターゲット言語に従います。",
         "チャンクごとに、検出した話者に合う男性/女性の声を選択中のボイスバンクから選びます。選択中の声の性別が一致すればそれを維持。",
         "polyvoice でセッション中の話者を追跡し、初回検出時に性別を合わせた別々のバンク音声を割り当てます。",
@@ -1136,7 +1136,7 @@ _INFO_T = {
         "OpenDub이 수신하는 오디오 입력 장치(시스템 loopback 또는 모니터 소스). Refresh로 장치를 다시 검색.",
         "오디오를 캡처(및 App 모드에서 음소거)할 실행 중 앱. 예: 브라우저, 플레이어.",
         "더빙 음성 출력 장치. 원본이 새는 게 싫으면 다른 장치나 헤드폰을 사용하세요.",
-        "App 모드 전용: HT-Demucs로 목소리를 제거하고 음악/소음 베드를 더빙 아래에 재생. 첫 베드는 ~9–15초 후. 기본은 CPU 사용; GPU 모드는 선택 사항이며 그래픽카드 여유 메모리 ~8 GB가 필요합니다(opendub-config.json에서 설정).",
+        "App 모드 전용: HT-Demucs로 목소리를 제거하고 음악/소음 베드를 더빙 아래에 재생. 첫 베드는 ~9–15초 후. CPU(기본)는 VRAM이 필요 없습니다. GPU는 여유 VRAM ~8 GB와 onnxruntime-gpu가 필요합니다 — Setup / Models에서 'Use GPU'를 선택하세요.",
         "더빙 음색. 프리셋과 복제 참조 클립은 모든 대상 언어에서 작동 — 말하는 언어는 대상 언어를 따릅니다.",
         "청크마다 감지된 화자에 맞는 남성/여성 음성을 선택된 음성 은행에서 고르며, 선택한 음성의 성별이 맞으면 유지.",
         "polyvoice로 세션 중 화자를 추적하고 첫 감지 시 성별을 맞춘 서로 다른 은행 음성을 각자에게 배정.",
@@ -1163,7 +1163,7 @@ _INFO_T = {
         "OpenDub 监听的音频输入设备（系统 loopback 或监听源）。Refresh 会重新扫描设备。",
         "被捕获（并在 App 模式下静音）的正在运行的应用，例如浏览器或播放器。",
         "配音语音的输出设备。不想漏出原声就选其他设备或耳机。",
-        "仅 App 模式：用 HT-Demucs 去除人声，并在配音下播放音乐/噪声底。第一段底声约 9–15 秒后出现。默认使用 CPU；GPU 模式为可选项，需要约 8 GB 空闲显卡内存（在 opendub-config.json 中设置）。",
+        "仅 App 模式：用 HT-Demucs 去除人声，并在配音下播放音乐/噪声底。第一段底声约 9–15 秒后出现。CPU（默认）不占显存；GPU 需要约 8 GB 空闲显存和 onnxruntime-gpu — 在 Setup / Models 中勾选“Use GPU”。",
         "配音音色。预设和克隆参考片段适用于所有目标语言 — 说的语言由目标语言决定。",
         "每个片段从所选声音库中挑选与检测到的说话人性别匹配的男/女声；若当前声音性别匹配则保留。",
         "使用 polyvoice 在会话中跟踪说话人，并在首次检测时按性别为每人分配不同的声音库音色。",
@@ -1190,7 +1190,7 @@ _INFO_T = {
         "جهاز إدخال الصوت الذي يستمع إليه OpenDub (loopback النظام أو مصدر مراقبة). Refresh يعيد البحث عن الأجهزة.",
         "التطبيق قيد التشغيل الذي يُلتقط صوته (ويُكتم في وضع App)، مثل المتصفح أو المشغّل.",
         "جهاز إخراج الصوت المدبلج. اختر جهازاً آخر أو سماعات إذا لم تُرد تسرّب الأصل.",
-        "وضع App فقط: يزيل الأصوات عبر HT-Demucs ويشغّل خلفية الموسيقى/الضوضاء تحت الدبلجة. أول خلفية بعد ~9–15 ثانية. يستخدم المعالج (CPU) افتراضياً؛ وضع GPU اختياري ويحتاج ~8 غ.ب من ذاكرة كرت الرسوميات الحرة (يُفعَّل في opendub-config.json).",
+        "وضع App فقط: يزيل الأصوات عبر HT-Demucs ويشغّل خلفية الموسيقى/الضوضاء تحت الدبلجة. أول خلفية بعد ~9–15 ثانية. CPU (افتراضي) لا يحتاج VRAM؛ GPU يحتاج ~8 غ.ب VRAM حرة وonnxruntime-gpu — فعّل «Use GPU» في Setup / Models.",
         "جرس صوت الدبلجة. الإعدادات والمقاطع المستنسخة تعمل مع كل لغة هدف — اللغة المنطوقة تتبع لغة الهدف.",
         "لكل مقطع، يختار صوتاً ذكراً/أنثوياً من مكتب الأصوات المحدد يطابق المتحدث المكتشف؛ ويُبقي صوتك المختار إن كان جنسه مناسباً.",
         "يتابع المتحدثين خلال الجلسة عبر polyvoice ويخصص لكل واحد صوتاً مختلفاً من المكتب، مع مطابقة الجنس عند أول اكتشاف.",
@@ -1813,6 +1813,22 @@ _SPEED_T = {
 }
 for _lang, (_lbl, _body) in _SPEED_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Speed": _lbl, _SPEED_EN: _body})
+
+# ---------- Clear log button ----------
+_CLEAR_LOG_T = {
+    "es": "Borrar",
+    "fr": "Effacer",
+    "de": "Leeren",
+    "it": "Cancella",
+    "pt": "Limpar",
+    "ru": "Очистить",
+    "ja": "クリア",
+    "ko": "지우기",
+    "zh": "清除",
+    "ar": "مسح",
+}
+for _lang, _txt in _CLEAR_LOG_T.items():
+    UI_STRINGS.setdefault(_lang, {})["Clear"] = _txt
 
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.

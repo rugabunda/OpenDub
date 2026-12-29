@@ -30,6 +30,14 @@ class InfoTipsTests(unittest.TestCase):
             self.assertTrue(table.get(ui_i18n.TARGET_HINT_EN), lang)
         self.assertIn("englishmt", ui_i18n.INFO_TIPS)
 
+    def test_clear_button_and_demucs_toggle_strings(self):
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Clear"), lang)
+        bg_tip = ui_i18n.INFO_TIPS["bg"][1]
+        self.assertIn("Use GPU", bg_tip)
+        self.assertIn("Setup / Models", bg_tip)
+        self.assertIn("onnxruntime-gpu", bg_tip)
+
     def test_shared_info_tips_and_single_source(self):
         self.assertGreaterEqual(len(ui_i18n.INFO_TIPS), 30)
         for key in ("wmodel", "overlap", "rampup", "warmup", "logfile", "updates", "voice"):

@@ -261,6 +261,20 @@ DEMUCS_MODEL_URL = ("https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/
                     "htdemucs_ft_vocals_fp16weights.onnx")
 
 
+def normalize_background_device(value) -> str:
+    """Background separator device config -> canonical "cpu" or "cuda"."""
+    return "cuda" if str(value or "").strip().lower() in ("cuda", "gpu") else "cpu"
+
+
+def background_cuda_available() -> bool:
+    """True when onnxruntime in this environment exposes the CUDA provider for Demucs."""
+    try:
+        import onnxruntime as ort
+        return "CUDAExecutionProvider" in set(ort.get_available_providers())
+    except Exception:
+        return False
+
+
 def bank_voice_files() -> dict:
     """{display label: Path} for assets/voices/*.wav."""
     out = {}
@@ -2923,6 +2937,7 @@ class DubEngine:
         model run (~1.4 s), then one 5.85 s segment per 5.85 s of audio. Live-switchable via cfg.
         """
         sep = None
+        sep_want = None
         streamer = None
         active_prev = False
         warned_mode = False
@@ -2949,6 +2964,15 @@ class DubEngine:
                 self.stop_ev.wait(0.1)
                 continue
             warned_mode = False
+            want_dev = normalize_background_device(self.cfg.get("keep_background_device"))
+            if sep is not None and sep_want is not None and want_dev != sep_want:
+                # Device toggled live (Setup / Models): rebuild separator on the requested device.
+                self.log(f"background separator: switching device to {want_dev} — reloading (bed restarts after ~9–15 s)")
+                self._drain_bed_q()
+                sep = None
+                sep_want = None
+                streamer = None
+                logged_missing = False
             if sep is None:
                 if not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
                     if not logged_missing:
@@ -2959,14 +2983,15 @@ class DubEngine:
                 try:
                     import background_sep
                     t0 = time.time()
-                    dev = str(self.cfg.get("keep_background_device") or "cpu").strip().lower()
-                    sep = background_sep.BackgroundSeparator(str(DEMUCS_MODEL), threads=8, device=dev)
+                    sep = background_sep.BackgroundSeparator(str(DEMUCS_MODEL), threads=8, device=want_dev)
+                    sep_want = want_dev
                     streamer = background_sep.BedStreamer(sep)
                     logged_missing = False
                     self.log(f"background separator ready (demucs vocals, {sep.device}) in {time.time() - t0:.1f}s")
                 except Exception as e:
                     self.log(f"background separator unavailable: {_short_err(e)}")
                     sep = None
+                    sep_want = None
                     self.stop_ev.wait(3.0)
                     continue
             if not active_prev:
@@ -5026,8 +5051,14 @@ class OpenDubApp(_TkStub):
         self.lbl_git.pack(side="right", padx=(0, 8))
         self.lbl_git.bind("<Button-1>", self._on_repo_link_click)
         lg.pack(fill="both", expand=True)
-        self.txt = tk.Text(lg, height=10, state="disabled", wrap="word", font=(MONO_FAMILY, 9))
-        sb = ttk.Scrollbar(lg, command=self.txt.yview)
+        logbar = ttk.Frame(lg)
+        logbar.pack(side="bottom", fill="x", pady=(2, 0))
+        self.btn_clear_log = ttk.Button(logbar, text=_t("Clear"), width=8, command=self._on_clear_log)
+        self.btn_clear_log.pack(side="right")
+        logwrap = ttk.Frame(lg)
+        logwrap.pack(side="top", fill="both", expand=True)
+        self.txt = tk.Text(logwrap, height=10, state="disabled", wrap="word", font=(MONO_FAMILY, 9))
+        sb = ttk.Scrollbar(logwrap, command=self.txt.yview)
         self.txt.configure(yscrollcommand=sb.set)
         self.txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -5251,6 +5282,20 @@ class OpenDubApp(_TkStub):
                 pass
             self._log_fh = None
             self._log_path = ""
+
+    def _on_clear_log(self):
+        """Clear the visible log box and in-memory session buffer (open log files keep prior lines)."""
+        try:
+            self.txt.configure(state="normal")
+            self.txt.delete("1.0", "end")
+            self.txt.configure(state="disabled")
+        except Exception:
+            pass
+        try:
+            with self._log_lock:
+                self._session_log.clear()
+        except Exception:
+            pass
 
     def _open_log_file(self):
         """Create this session's log file under logs/ and flush the current session log into it."""
@@ -6107,6 +6152,25 @@ class OpenDubApp(_TkStub):
             self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9–15 s)")
         else:
             self._ui_log("background layer: off")
+        self._save_cfg()
+
+    def _on_background_device_toggle(self, use_gpu=None):
+        """Background separator CPU/GPU toggle from Setup / Models: save and apply live."""
+        dev = "cuda" if bool(use_gpu) else "cpu"
+        self.cfg["keep_background_device"] = dev
+        if self.engine is not None:
+            try:
+                self.engine.cfg["keep_background_device"] = dev
+            except Exception:
+                pass
+        if dev == "cuda":
+            if background_cuda_available():
+                self._ui_log("background voice remover device: GPU (CUDA) — needs ~8 GB free VRAM")
+            else:
+                self._ui_log("background voice remover device: GPU requested — CUDA provider not installed "
+                             "(needs onnxruntime-gpu); CPU fallback until installed")
+        else:
+            self._ui_log("background voice remover device: CPU")
         self._save_cfg()
 
     def _on_mic_guard_change(self, *_):
@@ -7259,7 +7323,7 @@ class OpenDubApp(_TkStub):
                             "- medium (~1.5 GB): balanced; ~1.5x faster than large-v3 on GPU "
                             "(~0.2 s less per 9 s chunk).\n"
                             "- large-v3 (~3.1 GB): most accurate (100 languages); heaviest VRAM/latency "
-                            "(recommended on 12 GB).\n\n"
+                            "(recommended on 12 GB; with the optional 7B translator, choose medium to fit 12 GB).\n\n"
                             "Stored in the Hugging Face cache; switching applies on next Start."),
                 "translator": ("Hy-MT3 translator",
                                "Hy-MT3 translates the Whisper source transcript for all targets "
@@ -7267,8 +7331,9 @@ class OpenDubApp(_TkStub):
                                "- 1.8B Q8_0 (~1.82 GB): default, best quality, ~2.2 GB VRAM.\n"
                                "- 1.8B Q4_K_M (~1.29 GB): near-Q8 quality, faster, ~0.54 GB less VRAM.\n\n"
                                "## Optional larger builds:\n\n"
-                               "- 7B Q4_K_M (~4.79 GiB): ~5.6 GB VRAM. Best on 16 GB+; too tight on 12 GB "
-                               "with Q8 TTS + large-v3 (~98.7%).\n"
+                               "- 7B Q4_K_M (~4.79 GiB): ~5.6 GB VRAM. Works on 12 GB with Whisper medium + "
+                               "Q8 TTS (~93.8% VRAM measured live); with large-v3 on 12 GB it reaches ~98.7% "
+                               "and is too tight. Best on 16 GB+ with large-v3.\n"
                                "- 30B-A3B Q4_K_M (~18.17 GiB MoE): CUDA uses CPU experts + auto GPU cache "
                                "(90-94% VRAM). Live on 12 GB (~1.3-1.6 s/chunk); faster on 24 GB+.\n\n"
                                "Larger models fixed drones/headlines in testing without a glossary. Selection "
@@ -7286,7 +7351,8 @@ class OpenDubApp(_TkStub):
                                "App mode only: removes voices with HT-Demucs and plays the music/noise bed "
                                "under the dub. First bed appears after ~9-15 s.\n\n"
                                "- CPU (default): no extra VRAM.\n"
-                               "- GPU (optional): needs ~8 GB free VRAM; set in opendub-config.json.\n\n"
+                               "- GPU (optional): needs ~8 GB free VRAM and onnxruntime-gpu; tick "
+                               "'Use GPU' on this row (falls back to CPU if CUDA is unavailable).\n\n"
                                "Deleting disables the bed until Download."),
             }
 
@@ -7415,6 +7481,16 @@ class OpenDubApp(_TkStub):
                          fg=P["fg"], font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
                 if key in infos:
                     self._info_btn(inner, *infos[key]).pack(side="left", padx=(1, 0))
+                if key == "background":
+                    bg_gpu_var = tk.BooleanVar(
+                        value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"))
+                    self.v_setup_bg_gpu = bg_gpu_var
+                    ttk.Checkbutton(inner, text="Use GPU", variable=bg_gpu_var,
+                                    command=lambda v=bg_gpu_var: self._on_background_device_toggle(v.get())
+                                    ).pack(side="left", padx=(10, 0))
+                    if not background_cuda_available():
+                        tk.Label(inner, text="CUDA provider missing (needs onnxruntime-gpu) — CPU fallback",
+                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
                 targets = self._component_delete_targets(key)
                 if ok and any(Path(t).exists() for t in targets):
                     ttk.Button(inner, text="Delete", width=7,

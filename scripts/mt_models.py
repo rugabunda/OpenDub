@@ -31,7 +31,8 @@ MT_MODELS = {
         "url": "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q4_K_M.gguf",
         "dl": "~4.79 GiB",
         "vram": "~5.6 GB",
-        "note": "Optional larger 7B; best on 16 GB+ GPUs (~98.7% VRAM with Q8 TTS + large-v3 on 12 GB)",
+        "note": ("Optional larger 7B; works on 12 GB with Whisper medium (~93.8% VRAM measured live); "
+                 "best on 16 GB+ with large-v3 (~98.7% on 12 GB with large-v3)"),
         "kind": "dense",
     },
     "30B_A3B_Q4_K_M": {
