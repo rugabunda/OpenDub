@@ -94,3 +94,24 @@ Not only “drones”: outputs differed on **all 27 items** (0/27 byte-identical
 **Implementation:** optional `models/mt_glossary.txt`, one `source term = target term` per line (`=`, `=>`, `->`, `→` accepted; `#` comments). Matching ignores Arabic diacritics/tatweel/case and searches substrings so prefixes like `بمسيرات` match. Only matching entries (max 12 / 400 chars) are prepended as `Terminology preferences (use these translations when applicable): source → target; …`; with no `models/mt_glossary.txt` or no matching terms, the prompt is unchanged. File is re-read per translation (no restart needed). Tests: `tests/test_mt_glossary.py`; 99/99 pass; commit `65ec2e8`. Q8_0 remains default; no quant downgrade.
 
 **Limitations:** same-stream/proxy-reference eval, greedy vs app sampling temp .7; context carry only tested on documented hard-case predecessors; glossary effectiveness depends on user-supplied entries and target-language wording and does not automatically discover terms.
+
+## Larger Hy-MT3 models and 30B-A3B MoE tuning — 2026-12-29
+
+Full setup, continuous-VRAM tables, scaling formula, and community-tip triage: **[`docs/HY-MT3-LARGE-MODELS.md`](HY-MT3-LARGE-MODELS.md)**. Artifacts: `D:\AI\Audio\Zen-Audio\recordings\mt-bench-20261229\`.
+
+**Quality (40 manifest speech items, greedy, proxy-reference F1):** 7B Q4_K_M mean F1 **.5917** (vs Q8_0 .5970; 19 better/17 worse/4 tied), 30B-A3B Q4_K_M **.6011** (18/18/4). Both larger models fixed the hard cases `drones` and `headlines` without a glossary, where 1.8B Q8/Q4 miss both. Overall F1 gain is marginal; Q8_0 stays the default and the larger builds are optional.
+
+**Speed and continuous-sampled peak VRAM (RTX 3080 Ti 12 GB; NVML every 150 ms across load + requests):**
+
+| Configuration | Peak VRAM | Avg latency | Gen tok/s |
+|---|---:|---:|---:|
+| 30B standalone, `-cmoe --moe-cache-mib 8192 -lm none --moe-cache-cpu-share 0.5` | 11,372 MiB (92.5%) | 0.737 s | 52–71 |
+| 30B standalone, cache 8704 (too tight) | 11,884 MiB (96.7%) | 0.709 s | 55–73 |
+| 30B standalone, plain `-ngl 99` (bad spill) | 12,127 MiB (98.7%) | 3.142 s | 10–11 |
+| Live TTS Q8 + Whisper large-v3 baseline | 8,286 MiB (67.4%) | — | — |
+| Live + 30B `-cmoe --moe-cache-mib 640 --moe-cache-cpu-share 0.6` (auto 12 GB policy) | **11,233 MiB (91.4%)** | **1.443 s** | **25–29** |
+| Live + 30B cache 768, cpu-share .6 | 11,361 MiB (92.5%) | 1.331 s | 28–31 |
+| Live + 30B cache 1024, cpu-share .6 | 11,574 MiB (94.2%) | 1.420 s | 28–30 |
+| Live + 7B full GPU (unsafe on 12 GB) | 12,130 MiB (98.7%) | 0.240 s | 104–121 |
+
+**Policy:** 1.8B Q8_0 default. On CUDA, 30B-A3B runs CPU experts (`-cmoe -lm none`) with an auto-sized `--moe-cache-mib` from measured TTS/Whisper reserve, target 94% total VRAM, 128 MiB steps, cap 16,384 MiB (12 GB + Q8 TTS + large-v3 → 640 MiB). 7B Q4_K_M uses normal full-GPU and is recommended on 16 GB+, not 12 GB with the full Q8+large-v3 stack. Tests: 105/105 pass; code commit `8a416f2`.
