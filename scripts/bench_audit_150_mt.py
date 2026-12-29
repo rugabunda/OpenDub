@@ -2,14 +2,17 @@
 """Evaluate the 150 indexed human-audit clips with standalone Hy-MT3 7B and 30B-A3B.
 
 Pipeline (resumable, saved under --out):
-  1. Whisper large-v3 transcribe (B7 policy, default language ar) each indexed WAV in an
-     isolated child process; cache the source text in cache/source.json.
+  1. Whisper large-v3 transcribe (--policy, default B7; default language ar) each indexed WAV in an
+     isolated child process, then apply policy-aware collapse_repeats; cache in cache/source.json.
   2. Standalone llama-server for Hy-MT3-7B-Q4_K_M (full GPU) -> English for every
      non-empty source; cache in cache/model_7B_Q4_K_M.json.
   3. Standalone llama-server for Hy-MT3-30B-A3B-Q4_K_M (CPU experts + 8192 MiB GPU
      expert cache) -> English for every non-empty source; cache in cache/model_30B_A3B_Q4_K_M.json.
   4. Build report.html (audio + existing evidence + source + both model outputs), results.json,
-     results.csv, and summary.json. No glossary is applied; greedy decoding.
+     results.csv, and summary.json. No glossary is applied; --temperature (default 0.0 greedy;
+     production live mt_translate uses 0.7). Scope is isolated WAVs (policy + collapse only, no
+     cross-chunk overlap/duplicate guards); review WAVs are wide padded windows, not exact chunks.
+     GPU stages refuse to run while a live OpenDub process/instance lock is detected.
 
 The 30B/7B Hy-MT3 models are text translators, not speech recognizers: Whisper creates the
 source transcript first, then both models translate that same source text.
@@ -38,6 +41,10 @@ from pathlib import Path
 import numpy as np
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from text_guard import collapse_repeats  # noqa: E402
+from bench_guard import enforce_benchmark_allowed  # noqa: E402
+
 MODELS = {
     "7B": {
         "key": "7B_Q4_K_M",
@@ -54,6 +61,8 @@ MODELS = {
         "args": ["-ngl", "99", "-cmoe", "-lm", "none", "--moe-cache-cpu-share", "0.6"],
     },
 }
+
+SOURCE_SCHEMA = 2
 
 PROMPT_TEMPLATE = ("Translate the following text into English. Note that you should only output the translated "
                    "result without any additional explanation:\n\n{text}")
@@ -134,6 +143,21 @@ def cache_valid(entry) -> bool:
     return isinstance(entry, dict) and not entry.get("error")
 
 
+def source_cache_valid(entry) -> bool:
+    """Current source cache schema (post-collapse source, worker guard scope recorded)."""
+    return cache_valid(entry) and entry.get("schema") == SOURCE_SCHEMA
+
+
+def model_cache_valid(entry, temperature: float) -> bool:
+    """MT cache entries are only reusable for the same decoding temperature."""
+    if not cache_valid(entry) or "temperature" not in entry:
+        return False
+    try:
+        return abs(float(entry["temperature"]) - float(temperature)) < 1e-9
+    except Exception:
+        return False
+
+
 def find_llama_server(root: Path, override: str | None) -> Path | None:
     candidates = []
     if override:
@@ -194,15 +218,16 @@ def wait_health(port: int, proc: subprocess.Popen, timeout: float = 240.0) -> bo
 def stage_transcribe(root: Path, args, items: list[dict], out: Path) -> None:
     cache_path = out / "cache" / "source.json"
     cache = load_cache(cache_path)
-    todo = [it for it in items if args.force or not cache_valid(cache.get(it["uid"]))]
+    todo = [it for it in items if args.force or not source_cache_valid(cache.get(it["uid"]))]
     log(f"transcribe stage: {len(todo)}/{len(items)} item(s) to do ({len(cache)} cached)")
     if not todo:
         return
+    enforce_benchmark_allowed(needs_gpu=True)
     from faster_whisper import WhisperModel
     from transcribe_policy import get_whisper_policy, transcribe_with_policy
 
     language = None if str(args.language).lower() == "auto" else str(args.language)
-    policy = get_whisper_policy("B7")
+    policy = get_whisper_policy(args.policy)
     log("loading Whisper large-v3 (CUDA float16)…")
     wm = WhisperModel("large-v3", device="cuda", compute_type="float16")
     try:
@@ -221,8 +246,16 @@ def stage_transcribe(root: Path, args, items: list[dict], out: Path) -> None:
                     wm, audio, task="transcribe", language=language, model_name="large-v3",
                     policy=policy, log=logs.append)
                 info = res.info
+                post_text, n_rep = (collapse_repeats(
+                    res.text, refined=bool(getattr(policy, "repetition_refinement", False)))
+                    if res.text else ("", 0))
                 entry = {
-                    "source": res.text or "",
+                    "schema": SOURCE_SCHEMA,
+                    "source": post_text or "",
+                    "raw_policy_text": res.text or "",
+                    "collapse_removed": n_rep,
+                    "guards_scope": ("transcribe_with_policy+collapse_repeats on isolated WAV; "
+                                     "no cross-chunk overlap/duplicate state"),
                     "policy": res.policy_id,
                     "language": getattr(info, "language", None) if info is not None else None,
                     "language_probability": round(float(getattr(info, "language_probability", 0.0) or 0.0), 4)
@@ -259,21 +292,23 @@ def stage_model(root: Path, args, items: list[dict], out: Path, which: str, serv
     for it in items:
         uid = it["uid"]
         src_entry = source_cache.get(uid)
-        if not cache_valid(src_entry):
+        if not source_cache_valid(src_entry):
             continue
         source = (src_entry.get("source") or "").strip()
         if not source:
-            if not cache_valid(cache.get(uid)):
-                cache[uid] = {"source": "", "output": "", "skipped": "empty_source"}
+            if not model_cache_valid(cache.get(uid), args.temperature):
+                cache[uid] = {"source": "", "output": "", "skipped": "empty_source",
+                              "temperature": float(args.temperature)}
                 save_cache(cache_path, cache)
             continue
         old = cache.get(uid)
-        if (not args.force) and cache_valid(old) and old.get("source") == source:
+        if (not args.force) and model_cache_valid(old, args.temperature) and old.get("source") == source:
             continue
         pending.append((it, source))
     log(f"{which} stage: {len(pending)}/{len(items)} item(s) to translate ({len(cache)} cached)")
     if not pending:
         return
+    enforce_benchmark_allowed(needs_gpu=True)
     port = args.port or free_port()
     launch = [str(server), "-m", str(model_path)] + model_launch_args(cfg, args.cache_mib_30b) + [
         "-c", "2048", "-np", "1", "--jinja", "--host", "127.0.0.1", "--port", str(port)]
@@ -291,7 +326,7 @@ def stage_model(root: Path, args, items: list[dict], out: Path, which: str, serv
             uid = it["uid"]
             body = {
                 "messages": [{"role": "user", "content": PROMPT_TEMPLATE.format(text=source)}],
-                "temperature": 0.0, "top_p": 0.6, "top_k": 20,
+                "temperature": float(args.temperature), "top_p": 0.6, "top_k": 20,
                 "max_tokens": max(64, min(512, len(source) * 3)), "stream": False,
             }
             req0 = time.time()
@@ -304,6 +339,7 @@ def stage_model(root: Path, args, items: list[dict], out: Path, which: str, serv
                 tim = j.get("timings") or {}
                 usage = j.get("usage") or {}
                 entry = {
+                    "schema": SOURCE_SCHEMA, "temperature": float(args.temperature),
                     "source": source, "output": text, "wall_s": round(dt, 3),
                     "usage": usage, "prompt_tok_s": tim.get("prompt_per_second"),
                     "gen_tok_s": tim.get("predicted_per_second"),
@@ -351,7 +387,14 @@ def stage_report(index_path: Path, out: Path, args) -> None:
         "sections": {},
         "source_done": 0, "source_nonempty": 0,
         "7B_done": 0, "30B_done": 0,
-        "B7_policy": "B7", "language": args.language, "cache_mib_30b": args.cache_mib_30b,
+        "B7_policy": args.policy, "policy": args.policy,
+        "temperature": float(args.temperature), "top_p": 0.6, "top_k": 20,
+        "language": args.language, "cache_mib_30b": args.cache_mib_30b,
+        "guards_scope": ("isolated WAVs: transcribe_with_policy + collapse_repeats; no cross-chunk "
+                         "overlap/duplicate state. Review clips are wide padded windows, not exact live chunks."),
+        "legacy_source_entries": sum(
+            1 for it in all_items
+            if cache_valid(source_cache.get(it["uid"])) and not source_cache_valid(source_cache.get(it["uid"]))),
         "models": {k: v["label"] for k, v in MODELS.items()},
     }
     merged = []
@@ -414,9 +457,11 @@ def stage_report(index_path: Path, out: Path, args) -> None:
         existing = row["existing_note_or_verdict"] or ""
         src_meta = ""
         if src_entry:
-            src_meta = (f"B7 {row['source_entry'].get('policy', '')} · lang {src_entry.get('language')} "
+            src_meta = (f"{src_entry.get('policy', '')} · lang {src_entry.get('language')} "
                         f"({src_entry.get('language_probability')}) · VAD {src_entry.get('vad_speech_s')}s"
                         f" · retry={src_entry.get('retry_used')} · {src_entry.get('transcribe_s')}s")
+            if "collapse_removed" in src_entry:
+                src_meta += f" · collapsed_removed={src_entry.get('collapse_removed')} (guards: policy+collapse only)"
         if cache_valid(src_entry) and src_entry.get("error"):
             src_meta = f"ASR ERROR: {src_entry.get('error')}"
         def out_block(entry, label):
@@ -469,7 +514,7 @@ details{{margin:6px 0;color:#c7cedd}} pre{{white-space:pre-wrap;background:#1519
 <div class="summary">
 <b>Progress:</b> source {summary['source_done']}/{summary['total_items']} (non-empty {summary['source_nonempty']}),
 7B {summary['7B_done']}/{summary['total_items']}, 30B {summary['30B_done']}/{summary['total_items']}.
-<b>Method:</b> Whisper large-v3 B7 transcribe ({esc(args.language)}) → greedy translation, no glossary;
+<b>Method:</b> Whisper large-v3 {esc(summary['policy'])} transcribe ({esc(args.language)}) + collapse_repeats → temperature={esc(summary['temperature'])} translation, no glossary (isolated WAVs, no cross-chunk overlap/dup guards);
 standalone 7B full GPU and standalone 30B CPU experts + {summary['cache_mib_30b']} MiB GPU cache.
 <b>Generated:</b> {esc(summary['created'])}.
 </div>
@@ -492,6 +537,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--section", choices=("disputed_manifest", "review_clip", "overlap_boundary"), default=None)
     ap.add_argument("--limit", type=int, default=None, help="process only the first N filtered items (pilot test)")
     ap.add_argument("--language", default="ar", help="Whisper source language (default ar; pass auto to detect)")
+    ap.add_argument("--policy", default="B7", help="Whisper policy ID (default B7; must be registered in transcribe_policy)")
+    ap.add_argument("--temperature", type=float, default=0.0,
+                    help="MT decoding temperature (default 0.0 greedy; production live mt_translate uses 0.7)")
     ap.add_argument("--force", action="store_true", help="ignore existing caches for the selected stage")
     ap.add_argument("--dry-run", action="store_true", help="validate paths/counts/models and exit without GPU work")
     ap.add_argument("--llama-server", default=None, help="override llama-server executable path")
@@ -535,7 +583,8 @@ def main() -> int:
     if args.stage == "all":
         child = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--stage", "transcribe",
                  "--root", str(root), "--index", str(index_path), "--out", str(out),
-                 "--language", str(args.language), "--cache-mib-30b", str(args.cache_mib_30b)]
+                 "--language", str(args.language), "--cache-mib-30b", str(args.cache_mib_30b),
+                 "--policy", str(args.policy), "--temperature", str(args.temperature)]
         if args.section:
             child += ["--section", args.section]
         if args.limit is not None:

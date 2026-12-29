@@ -147,14 +147,14 @@ from config_store import (  # noqa: E402
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
     MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, mt_model_display_key,
-    format_size as format_mt_size, live_stack_peak_mib, moe_cache_mib, mt_extra_args,
+    format_size as format_mt_size, live_stack_peak_mib, moe_cache_mib, mt_extra_args, normalize_moe_cache_override,
 )
 from tts_models import (  # noqa: E402
     TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
     tts_quant_key, tts_model_meta, is_blackwell,
 )
 from model_recommend import recommend_models, describe_recommendation, default_lang_lock  # noqa: E402
-from text_guard import collapse_repeats, strip_overlap_prefix, is_near_duplicate, duplicate_source  # noqa: E402
+from text_guard import TextGuardState  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -793,6 +793,7 @@ DEFAULTS = {
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
+    "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
@@ -1849,6 +1850,9 @@ class TTSServer(_LlamaServer):
         return args
 
 
+_MT_UNSET = object()
+
+
 class MTTServer(_LlamaServer):
     """Starts the selected Hy-MT3 translator llama-server on demand.
 
@@ -1866,11 +1870,13 @@ class MTTServer(_LlamaServer):
         self.total_vram_mb = None
         self.reserve_mb = None
         self.launch_detail = ""
+        self.cache_override_mib = None
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return mt_healthy(timeout)
 
-    def ensure(self, log=print, model_key=None, total_vram_mb=None, reserve_mb=None) -> bool:
+    def ensure(self, log=print, model_key=None, total_vram_mb=None, reserve_mb=None,
+               cache_override_mib=_MT_UNSET) -> bool:
         key = mt_model_key(model_key or self.model_key)
         spec = mt_model_spec(key)
         self.model_key = key
@@ -1879,6 +1885,8 @@ class MTTServer(_LlamaServer):
             self.total_vram_mb = total_vram_mb
         if reserve_mb is not None:
             self.reserve_mb = reserve_mb
+        if cache_override_mib is not _MT_UNSET:
+            self.cache_override_mib = cache_override_mib
         self.LABEL = f"starting translator server (llama-server · {spec['label']})…"
         if self.HEALTH():
             if self.loaded_key is None or self.loaded_key == key:
@@ -1907,12 +1915,14 @@ class MTTServer(_LlamaServer):
         reserve = self.reserve_mb
         if reserve is None:
             reserve = live_stack_peak_mib("large-v3", "Q8_0")
-        extra = mt_extra_args(self.model_key, build=build, total_vram_mb=total_vram, reserve_mb=reserve)
+        extra = mt_extra_args(self.model_key, build=build, total_vram_mb=total_vram,
+                              reserve_mb=reserve, cache_override_mib=self.cache_override_mib)
         self.launch_detail = ""
         if spec.get("kind") == "moe" and str(build).startswith("cuda"):
-            cache = moe_cache_mib(total_vram, reserve)
-            self.launch_detail = (f"MoE CPU experts + {cache} MiB GPU cache" if cache
-                                  else "MoE CPU experts, no GPU cache")
+            cache = moe_cache_mib(total_vram, reserve, override_mib=self.cache_override_mib)
+            tag = " (manual)" if normalize_moe_cache_override(self.cache_override_mib) is not None else ""
+            self.launch_detail = (f"MoE CPU experts + {cache} MiB GPU cache{tag}" if cache
+                                  else f"MoE CPU experts, no GPU cache{tag}")
         args = [str(exe), "-m", str(self.model_path)] + extra + [
                 "-c", "2048", "-np", "1", "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
         if build == "cpu":
@@ -2463,17 +2473,15 @@ class DubEngine:
         lang = (cfg.get("lang") or "ar").strip().lower()
         lang_arg = None if lang == "auto" else lang
         switch_candidate = None     # unlocked Auto: first confident chunk proposing a language switch
-        recent = []         # last emitted normalized texts (appended on TTS success); cleared on gaps
-        recent_dups = []    # [(norm, epoch)] recently skipped duplicate texts (B7 memory)
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
         HOLD_CAP = 9.0
         whisper_policy = get_whisper_policy()
-        dup_mem_size = int(getattr(whisper_policy, "duplicate_memory_size", 0) or 0)
-        dup_mem_age = float(getattr(whisper_policy, "duplicate_memory_age_s", 0.0) or 0.0)
-        overlap_state = OverlapState(int(round(effective_overlap_seconds(cfg) * 16000)))
+        text_guards = TextGuardState(
+            whisper_policy, overlap_samples=int(round(effective_overlap_seconds(cfg) * 16000)),
+            collapse_enabled=bool(self.cfg.get("collapse_repeats", True)))
         with self._overlap_cfg_lock:
             overlap_cfg_version = self._overlap_cfg_version
         # tail audio paired with source text for boundary dedupe
@@ -2645,8 +2653,7 @@ class DubEngine:
                 break
             if item is _GAP:
                 pending = None           # stale chunks were dropped: never splice non-contiguous audio
-                overlap_state.clear()    # no overlap audio/text across a gap
-                recent.clear()           # duplicates from before a gap must not suppress new speech
+                text_guards.clear_gap()  # clears overlap + recent emitted (B7 duplicate memory kept)
                 continue
             seg_is_max_cut = False
             if isinstance(item, tuple) and len(item) == 2:
@@ -2675,9 +2682,9 @@ class DubEngine:
                 ov_ver = self._overlap_cfg_version
                 if ov_ver != overlap_cfg_version:
                     overlap_cfg_version = ov_ver
-                    overlap_state.resize(int(round(effective_overlap_seconds(self.cfg) * 16000)))
+                    text_guards.resize_overlap(int(round(effective_overlap_seconds(self.cfg) * 16000)))
             overlap_s = 0.0
-            overlap_tail, overlap_prev_text = overlap_state.take()
+            overlap_tail, overlap_prev_text = text_guards.take_overlap()
             if overlap_tail is not None and len(overlap_tail):
                 audio = np.concatenate([overlap_tail, audio])
                 overlap_s = len(overlap_tail) / 16000.0
@@ -2739,47 +2746,18 @@ class DubEngine:
                 self.log(f"whisper error: {e}")
                 continue
             t2 = time.time()
-            if not text:
-                self.log(f"in {dur:.1f}s → no speech detected (skipped)")
+            # Shared TextGuardState (same code path as offline sequence replay). Guards run on
+            # source text (Arabic when transcribe -> Hy-MT3 is active). Only max-cut chunks that
+            # survive guards seed overlap; emitted history updates after TTS output is queued.
+            text_guards.collapse_enabled = bool(self.cfg.get("collapse_repeats", True))
+            gd = text_guards.evaluate(text, combined_audio=audio, seg_is_max_cut=seg_is_max_cut,
+                                      now=time.time(), dur_s=dur)
+            for line in gd.logs:
+                self.log(line)
+            if gd.status != "accepted":
                 continue
-            if self.cfg.get("collapse_repeats", True):
-                refined_rep = getattr(whisper_policy, "repetition_refinement", False)
-                text, n_rep = collapse_repeats(text, refined=refined_rep)  # Whisper loop hallucination
-                if n_rep:
-                    if text:
-                        self.log(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
-                    else:
-                        self.log(f"whisper repetition loop discarded ({n_rep} repeated) — skipped")
-                if not text:
-                    continue
-            if overlap_s > 0.0 and overlap_prev_text and text:
-                text, removed = strip_overlap_prefix(overlap_prev_text, text)
-                if removed:
-                    self.log(f"overlap: removed repeated boundary text | {removed[:80]}")
-                if not text:
-                    self.log(f"in {dur:.1f}s → overlap-only speech (skipped)")
-                    continue
-            # Unicode-aware (Arabic, Chinese, Japanese, Russian, ... produced "" with [a-z0-9]).
-            # Substring matching needs BOTH texts to be substantial: a short entry in `recent` ("B", "Yes", …)
-            # must never mark a long, different sentence as duplicate just because it contains those letters.
-            norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            dup_cov_cut = getattr(whisper_policy, "duplicate_substring_coverage_cut", 0.0)
-            now_dup = time.time()
-            if dup_mem_age > 0 and recent_dups:
-                recent_dups[:] = [(p, ts) for p, ts in recent_dups if now_dup - ts <= dup_mem_age]
-            dup_src = duplicate_source(norm, recent, memory=recent_dups, now=now_dup,
-                                       memory_age_s=dup_mem_age,
-                                       substring_coverage_cut=dup_cov_cut)
-            if dup_src:
-                self.log(f"skipped duplicate | {text}")
-                if dup_src == "recent" and dup_mem_size > 0:
-                    recent_dups.append((norm, now_dup))
-                    recent_dups[:] = recent_dups[-dup_mem_size:]
-                continue
-            # Only max-cut chunks that survived guards seed overlap; the tail is paired with the
-            # accepted source text so the next chunk can strip repeated boundary words safely.
-            if seg_is_max_cut:
-                overlap_state.commit(audio, text)
+            text = gd.text
+            norm = gd.norm
             spoken = text
             mt_t = 0.0
             if use_mt:
@@ -2953,8 +2931,7 @@ class DubEngine:
             if self.stop_ev.is_set():
                 break                    # stopped while TTS was generating: never enqueue after Stop
             self.audio_q.put((au, spoken))
-            recent.append(norm)
-            del recent[:-3]
+            text_guards.note_emitted(norm)
             mt_part = f" → mt {mt_t:.1f}s" if use_mt else ""
             self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s | {spoken}")
 
@@ -4628,6 +4605,7 @@ class OpenDubApp(_TkStub):
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
+            "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
             "tts_quant": self._tts_quant_key(),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": max(0.2, min(2.0, fnum(self.v_silence, 2.0))),
@@ -6602,7 +6580,8 @@ class OpenDubApp(_TkStub):
             prev = getattr(self.mt_server, "loaded_key", None)
             self.mt_server.clear_cancel()
             ok = self.mt_server.ensure(self._ui_log, model_key=key,
-                                       total_vram_mb=vram, reserve_mb=reserve)
+                                       total_vram_mb=vram, reserve_mb=reserve,
+                                       cache_override_mib=self.cfg.get("mt_moe_cache_mib"))
             if ok and prev != key:
                 detail = getattr(self.mt_server, "launch_detail", "")
                 suffix = f", {detail}" if detail else ""

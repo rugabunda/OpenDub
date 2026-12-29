@@ -177,5 +177,66 @@ class TextGuardTests(unittest.TestCase):
         self.assertTrue(is_near_duplicate(short3, prev3, substring_coverage_cut=0.5))
 
 
+    def test_text_guard_state_arabic_collapse_and_b7_memory(self):
+        from text_guard import TextGuardState
+        from transcribe_policy import get_whisper_policy
+        pol = get_whisper_policy("B7")
+        st = TextGuardState(pol, overlap_samples=16000, collapse_enabled=True)
+        audio = [0.0] * 48000
+
+        # Two repeats of one word are intentional emphasis (kept, like 'no no'); >=4 collapse.
+        d0 = st.evaluate("موسيقى موسيقى", combined_audio=audio, seg_is_max_cut=False, now=50.0)
+        self.assertEqual(d0.text, "موسيقى موسيقى")
+        st2x = TextGuardState(pol, overlap_samples=16000, collapse_enabled=True)
+        d1 = st2x.evaluate("موسيقى " * 4, combined_audio=audio, seg_is_max_cut=True, now=100.0)
+        self.assertEqual(d1.status, "accepted")
+        self.assertEqual(d1.text, "موسيقى")  # live collapse runs before MT on Arabic source
+        self.assertEqual(d1.n_rep, 3)
+        self.assertTrue(st2x.overlap_state.active)
+        st2x.note_emitted(d1.norm)
+
+        # Overlap prefix strip on Arabic words from the committed tail.
+        tail, prev = st2x.take_overlap()
+        self.assertIsNotNone(tail)
+        self.assertEqual(prev, "موسيقى")
+        st.recent.clear()  # isolate overlap behavior from duplicate guard in this assertion
+        st2 = TextGuardState(pol, overlap_samples=16000)
+        st2.overlap_state.commit([0.0] * 48000, "مرحبا بالعالم هذا")
+        st2.take_overlap()
+        d2 = st2.evaluate("مرحبا بالعالم هذا خبر جديد", combined_audio=audio,
+                          seg_is_max_cut=False, now=110.0)
+        self.assertEqual(d2.status, "accepted")
+        self.assertEqual(d2.text, "خبر جديد")
+        self.assertEqual(d2.removed_overlap, "مرحبا بالعالم هذا")
+
+        # B7 memory survives clear_gap (matching live worker) and expires on injected clock.
+        st3 = TextGuardState(pol, overlap_samples=0)
+        s = "اشتركوا في القناة الآن"
+        a = st3.evaluate(s, combined_audio=audio, seg_is_max_cut=False, now=1000.0)
+        st3.note_emitted(a.norm)
+        b = st3.evaluate(s, combined_audio=audio, seg_is_max_cut=False, now=1005.0)
+        self.assertEqual((b.status, b.dup_source), ("duplicate", "recent"))
+        st3.clear_gap()
+        c = st3.evaluate(s, combined_audio=audio, seg_is_max_cut=False, now=1500.0)
+        self.assertEqual((c.status, c.dup_source), ("duplicate", "memory"))
+        d = st3.evaluate(s, combined_audio=audio, seg_is_max_cut=False, now=2000.0)
+        self.assertEqual(d.status, "accepted")
+
+    def test_text_guard_state_loop_discard_and_collapse_toggle(self):
+        from text_guard import TextGuardState
+        from transcribe_policy import get_whisper_policy
+        pol = get_whisper_policy("B7")
+        st = TextGuardState(pol, collapse_enabled=True)
+        d = st.evaluate("a " + "long, " * 110, combined_audio=[0.0] * 48000,
+                        seg_is_max_cut=False, now=1.0, dur_s=3.0)
+        self.assertEqual(d.status, "loop_discarded")
+        self.assertEqual(d.text, "")
+        self.assertTrue(any("discarded" in line for line in d.logs))
+        st.collapse_enabled = False
+        d2 = st.evaluate("مرحبا مرحبا", combined_audio=[0.0] * 48000,
+                         seg_is_max_cut=False, now=2.0, dur_s=2.0)
+        self.assertEqual(d2.text, "مرحبا مرحبا")
+        self.assertEqual(d2.n_rep, 0)
+
 if __name__ == "__main__":
     unittest.main()

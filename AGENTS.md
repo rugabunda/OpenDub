@@ -48,6 +48,13 @@ Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, an
 - Always save padded review clips of flagged/suspicious audio sections (retry rejected/low-confidence, repetition collapse, overlap/duplicate flags, suspicious sign-off/hallucination, user-reported missing text) under untracked `recordings/...` with metadata using `scripts/review_clips.py` (or `replay_capture.py`), while keeping full capture segments intact for re-extraction and benchmarks.
 - While live dubbing continues, keep a rolling capture running and **always** schedule an automation timer for its end analysis immediately when the capture starts (and before ending any turn that starts a new capture). After analyzing a capture, start the next capture and schedule its timer before finishing; never leave live capture without a scheduled analysis timer. Timers/automation IDs go in the status snapshot.
 - When a release mistake happens, update the relevant doc **and** this file's checklist in the same fix so it cannot recur.
+- Next-phase refinement plan and gates: `docs/REFINEMENT-PLAN-2026-12-29.md` (alongside `docs/REFINEMENT-NOTES-*.md`). Update phase status and exact evidence there without erasing older baseline rows or frozen policies.
+
+## Live dubbing safety during benchmarks (mandatory)
+
+- **Never run GPU inference benchmarks, load a second Whisper/CUDA model, or run a second multi-threaded Demucs job while OpenDub is dubbing live**, unless the user explicitly authorizes CPU-only overlap (GPU overlap is never allowed). On 2026-12-29 a concurrent test `large-v3` CUDA process + second 8-thread Demucs session pushed a live 30B-A3B session to 97% VRAM, caused 78.7 s / 112.9 s TTS stalls, 3 MT 20 s read timeouts, and 19 stale-drop log lines; it recovered immediately when the probe exited.
+- New benchmark/model-loading scripts must call `enforce_benchmark_allowed` from `scripts/bench_guard.py` before loading models (GPU stages always refuse while any `opendub.pyw` process or held instance lock is present). Passive log reads and `nvidia-smi`/NVML memory queries (no CUDA context) are safe during live dubbing.
+- Do **not** sync code into or restart a running live OpenDub without explicit user confirmation. Edit in the repo checkout, run unit/worker tests with `CUDA_VISIBLE_DEVICES=""`, and sync to the installed app only when the user stops OpenDub or authorizes a restart. Never kill OpenDub-owned PIDs from a benchmark cleanup path.
 
 ## Release notes style
 

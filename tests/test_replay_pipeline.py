@@ -124,5 +124,52 @@ class ReplayPipelineTests(unittest.TestCase):
             self.assertLess(float(np.max(np.abs(x - y))), 1e-3)
 
 
+    def test_run_sequence_transcribe_language_and_shared_guards(self):
+        from types import SimpleNamespace
+        chunks = [
+            {"start_s": 0.0, "end_s": 9.0, "max_cut": True, "ranges": [(0, 144000)]},
+            {"start_s": 9.0, "end_s": 18.0, "max_cut": False, "ranges": [(144000, 288000)]},
+            {"start_s": 18.0, "end_s": 27.0, "max_cut": False, "ranges": [(288000, 432000)]},
+        ]
+        texts = ["مرحبا بالعالم هذا اختبار", "بالعالم هذا اختبار خبر جديد", "موسيقى " * 4]
+        calls = []
+
+        class FakeWM:
+            def transcribe(self, audio, **kw):
+                calls.append({"task": kw.get("task"), "language": kw.get("language")})
+                txt = texts[len(calls) - 1]
+                seg = SimpleNamespace(text=txt, no_speech_prob=0.1, avg_logprob=-0.2)
+                info = SimpleNamespace(language="ar", language_probability=0.99)
+                return iter([seg]), info
+
+        import transcribe_policy as tp
+        orig_load, orig_collect, orig_merge, orig_read = (
+            rp._load_model, rp.collect_raw_chunks, rp.merge_raw_chunks, rp.read_absolute_ranges)
+        orig_vad = tp.vad_speech_seconds
+        rp._load_model = lambda *a, **k: FakeWM()
+        rp.collect_raw_chunks = lambda sd, max_seconds=None: ({}, [], {"total_s": 27.0})
+        rp.merge_raw_chunks = lambda raw: chunks
+        rp.read_absolute_ranges = lambda sd, ranges: np.zeros(144000, dtype=np.float32)
+        tp.vad_speech_seconds = lambda a: len(a) / 16000.0  # isolate text guards from Silero on silence
+        try:
+            payload = rp.run_sequence(Path("."), policy_id="B7", model="large-v3", device="cpu",
+                                      task="transcribe", language=None)
+        finally:
+            rp._load_model, rp.collect_raw_chunks, rp.merge_raw_chunks, rp.read_absolute_ranges = (
+                orig_load, orig_collect, orig_merge, orig_read)
+            tp.vad_speech_seconds = orig_vad
+
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(c["task"] == "transcribe" and c["language"] is None for c in calls))
+        s = payload["summary"]
+        self.assertEqual(s["task"], "transcribe")
+        self.assertIsNone(s["language"])
+        rows = payload["chunks"]
+        self.assertEqual([r["status"] for r in rows], ["emitted", "emitted", "emitted"])
+        self.assertEqual(rows[1]["removed_overlap"], "بالعالم هذا اختبار")
+        self.assertEqual(rows[1]["text"], "خبر جديد")
+        self.assertEqual(rows[2]["text"], "موسيقى")
+        self.assertEqual(rows[2]["collapsed"], 3)
+
 if __name__ == "__main__":
     unittest.main()

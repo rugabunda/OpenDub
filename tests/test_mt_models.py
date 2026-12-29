@@ -83,5 +83,54 @@ class MTModelsTests(unittest.TestCase):
         self.assertEqual(format_size(512 * 1024 ** 2), "512 MiB")
 
 
+    def test_moe_cache_manual_override(self):
+        from mt_models import normalize_moe_cache_override
+        self.assertIsNone(normalize_moe_cache_override(None))
+        self.assertIsNone(normalize_moe_cache_override("auto"))
+        self.assertIsNone(normalize_moe_cache_override("bad"))
+        self.assertEqual(normalize_moe_cache_override(0), 0)
+        self.assertEqual(normalize_moe_cache_override(300), 256)   # floor to 128 MiB step
+        self.assertEqual(normalize_moe_cache_override(999999), 16384)
+        self.assertEqual(normalize_moe_cache_override(-50), 0)
+        # Explicit 0 disables GPU expert cache even on CUDA MoE; auto formula unchanged when None.
+        self.assertEqual(moe_cache_mib(12288, 8286, override_mib=0), 0)
+        self.assertEqual(moe_cache_mib(None, 8286, override_mib=384), 384)
+        self.assertEqual(moe_cache_mib(12288, 8286, override_mib=None), 640)
+        self.assertEqual(
+            mt_extra_args("30B_A3B_Q4_K_M", build="cuda-13.5",
+                          total_vram_mb=12288, reserve_mb=8286, cache_override_mib=256),
+            ["-ngl", "99", "-cmoe", "-lm", "none",
+             "--moe-cache-cpu-share", "0.6", "--moe-cache-mib", "256"])
+        self.assertEqual(
+            mt_extra_args("Q8_0", build="cuda-13.5", cache_override_mib=256), ["-ngl", "99"])
+
+    def test_mt_server_args_honors_manual_cache_override(self):
+        from test_server_cancel import mod as op_mod
+        old_build = op_mod.detect_llama_build
+        old_spec = op_mod.mt_model_spec
+        op_mod.detect_llama_build = lambda: "cuda-13.5"
+        op_mod.mt_model_spec = lambda key: {"kind": "moe", "label": "30B", "path": Path("m.gguf")}
+        try:
+            srv = op_mod.MTTServer()
+            srv.model_key = "30B_A3B_Q4_K_M"
+            srv.model_path = Path("m.gguf")
+            srv.total_vram_mb = 12288
+            srv.reserve_mb = 8286
+            srv.cache_override_mib = 256
+            args = srv._args(Path("."))
+            self.assertEqual(args[args.index("--moe-cache-mib") + 1], "256")
+            self.assertIn("(manual)", srv.launch_detail)
+            srv.cache_override_mib = 0
+            args0 = srv._args(Path("."))
+            self.assertNotIn("--moe-cache-mib", args0)
+            self.assertIn("no GPU cache", srv.launch_detail)
+            srv.cache_override_mib = None
+            args_auto = srv._args(Path("."))
+            self.assertEqual(args_auto[args_auto.index("--moe-cache-mib") + 1], "640")
+            self.assertNotIn("(manual)", srv.launch_detail)
+        finally:
+            op_mod.detect_llama_build = old_build
+            op_mod.mt_model_spec = old_spec
+
 if __name__ == "__main__":
     unittest.main()

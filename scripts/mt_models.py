@@ -134,9 +134,30 @@ def live_stack_peak_mib(whisper_model="large-v3", tts_quant="Q8_0") -> int:
     return int(table.get(w, table["large-v3"]))
 
 
+def normalize_moe_cache_override(value, max_mib=MOE_CACHE_MAX_MIB,
+                                 step_mib=MOE_CACHE_STEP_MIB) -> int | None:
+    """Normalize manual `mt_moe_cache_mib` config: None/''/'auto' -> auto; number -> [0, max] in step."""
+    if value is None or (isinstance(value, str) and value.strip().lower() in ("", "auto")):
+        return None
+    try:
+        v = int(float(value))
+    except Exception:
+        return None
+    step = max(1, int(step_mib))
+    v = max(0, min(int(max_mib), v))
+    return (v // step) * step
+
+
 def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT,
-                  base_mib=MOE_BASE_VRAM_MIB, max_mib=MOE_CACHE_MAX_MIB) -> int:
-    """GPU expert-cache MiB for the 30B MoE, filling the VRAM target without crowding live use."""
+                  base_mib=MOE_BASE_VRAM_MIB, max_mib=MOE_CACHE_MAX_MIB, override_mib=None) -> int:
+    """GPU expert-cache MiB for the 30B MoE, filling the VRAM target without crowding live use.
+
+    `override_mib` (config `mt_moe_cache_mib`) wins when set to a number (including 0 to
+    disable the GPU expert cache); None/'auto' uses the automatic VRAM-target formula.
+    """
+    ov = normalize_moe_cache_override(override_mib, max_mib=max_mib)
+    if ov is not None:
+        return ov
     try:
         total = float(total_vram_mb)
     except Exception:
@@ -156,12 +177,13 @@ def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT
     return max(0, min(cache, int(max_mib)))
 
 
-def mt_extra_args(key=None, build=None, total_vram_mb=None, reserve_mb=None) -> list:
+def mt_extra_args(key=None, build=None, total_vram_mb=None, reserve_mb=None,
+                  cache_override_mib=None) -> list:
     """Extra llama-server args for the selected translator model and runtime/VRAM budget."""
     spec = mt_model_meta(key)
     is_cuda = str(build or "").strip().lower().startswith("cuda")
     if spec.get("kind") == "moe" and is_cuda:
-        cache = moe_cache_mib(total_vram_mb, reserve_mb)
+        cache = moe_cache_mib(total_vram_mb, reserve_mb, override_mib=cache_override_mib)
         args = ["-ngl", "99", "-cmoe", "-lm", "none"]
         if cache > 0:
             args += ["--moe-cache-cpu-share", MOE_CPU_SHARE, "--moe-cache-mib", str(cache)]

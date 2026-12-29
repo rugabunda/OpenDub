@@ -63,8 +63,8 @@ class BackgroundSeparator:
         # warm up (allocates arenas / loads kernels once so the first real window is not slower)
         self._sess.run(["stems"], {"mix": np.zeros((1, 2, SEGMENT_SAMPLES), dtype=np.float32)})
 
-    def instrumental(self, x16: np.ndarray) -> np.ndarray:
-        """x16: mono float32 16 kHz, SEG_16K samples -> same-length mono float32 16 kHz instrumental bed."""
+    def _stems_16k(self, x16: np.ndarray):
+        """Run the ONNX session once on one 7.8 s window -> (vocals_16k, inst_16k) before slicing."""
         from scipy.signal import resample_poly
         x16 = np.asarray(x16, dtype=np.float32)
         x44 = resample_poly(x16, 441, 160).astype(np.float32)       # 124800 -> 343980 samples, 16k -> 44.1k
@@ -74,11 +74,30 @@ class BackgroundSeparator:
             x44 = x44[:SEGMENT_SAMPLES]
         mix = np.stack([x44, x44])[None]                            # (1, 2, N) stereo (mono duplicated)
         stems = self._sess.run(["stems"], {"mix": mix})[0][0]       # (4, 2, N)
-        inst = mix[0] - stems[VOCALS_ROW]                           # instrumental = mix - vocals estimate
-        y = resample_poly(inst.mean(axis=0), 160, 441).astype(np.float32)   # 343980 -> 124800, 44.1k -> 16k
-        if len(y) < len(x16):
-            y = np.pad(y, (0, len(x16) - len(y)))
-        return y[:len(x16)]
+        voc44 = stems[VOCALS_ROW]                                   # (2, N)
+        inst44 = mix[0] - voc44                                     # instrumental = mix - vocals estimate
+        voc16 = resample_poly(voc44.mean(axis=0), 160, 441).astype(np.float32)
+        inst16 = resample_poly(inst44.mean(axis=0), 160, 441).astype(np.float32)
+        return voc16, inst16
+
+    def separate(self, x16: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """One ONNX inference -> `(vocals_16k, instrumental_16k)` (both `len(x16)` samples).
+
+        Useful for ASR experiments that need the vocals stem as well as the bed without
+        running Demucs a second time.
+        """
+        n = len(x16)
+        voc16, inst16 = self._stems_16k(x16)
+        out_v = np.zeros(n, dtype=np.float32)
+        out_i = np.zeros(n, dtype=np.float32)
+        m = min(n, len(voc16), len(inst16))
+        out_v[:m] = voc16[:m]
+        out_i[:m] = inst16[:m]
+        return out_v, out_i
+
+    def instrumental(self, x16: np.ndarray) -> np.ndarray:
+        """x16: mono float32 16 kHz, SEG_16K samples -> same-length mono float32 16 kHz instrumental bed."""
+        return self.separate(x16)[1]
 
 
 class BedStreamer:

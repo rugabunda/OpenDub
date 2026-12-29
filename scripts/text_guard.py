@@ -324,3 +324,130 @@ def strip_overlap_prefix(prev_text: str, cur_text: str, max_words: int = 6):
                 if cut:
                     return cur[cut:].lstrip(" \t\r\n,.;:!?，。、；：！？"), cur[:cut]
     return cur, ""
+
+
+class GuardDecision:
+    """Structured result of post-ASR worker guards (`TextGuardState.evaluate`)."""
+
+    def __init__(self, status: str, text: str, *, norm: str = "", policy_text: str = "",
+                 n_rep: int = 0, removed_overlap: str = "", dup_source: str = "", logs=None):
+        self.status = status
+        self.text = text
+        self.norm = norm
+        self.policy_text = policy_text
+        self.n_rep = n_rep
+        self.removed_overlap = removed_overlap
+        self.dup_source = dup_source
+        self.logs = list(logs or [])
+
+
+class TextGuardState:
+    """Shared post-ASR state for live `DubEngine._worker` and offline sequence replay.
+
+    Keeps overlap pairing, repetition collapse (with live toggle), overlap-prefix strip,
+    and B5/B7 duplicate + time-bounded memory behavior identical in both callers. The
+    caller supplies `now` (epoch wall time in live, media seconds in offline replay) so
+    15-minute duplicate memory windows follow media time offline.
+    """
+
+    def __init__(self, policy, *, overlap_samples: int = 0, collapse_enabled: bool = True):
+        from chunker import OverlapState
+        self.policy = policy
+        self.collapse_enabled = bool(collapse_enabled)
+        self.overlap_state = OverlapState(overlap_samples)
+        self.recent: list[str] = []
+        self.recent_dups: list[tuple[str, float]] = []
+        self._taken_prev_text = ""
+        self._taken_overlap_len = 0.0
+
+    def clear_gap(self) -> None:
+        """Live `_GAP` semantics: clear overlap and recent emitted; keep B7 duplicate memory."""
+        self.overlap_state.clear()
+        self.recent.clear()
+        self._taken_prev_text = ""
+        self._taken_overlap_len = 0.0
+
+    def resize_overlap(self, max_samples: int) -> None:
+        self.overlap_state.resize(max_samples)
+        if self.overlap_state.max_samples <= 0:
+            self._taken_prev_text = ""
+            self._taken_overlap_len = 0.0
+
+    def take_overlap(self):
+        tail, prev = self.overlap_state.take()
+        self._taken_prev_text = prev or ""
+        self._taken_overlap_len = (len(tail) / 16000.0) if (tail is not None and len(tail)) else 0.0
+        return tail, prev
+
+    def evaluate(self, policy_text: str, *, combined_audio, seg_is_max_cut: bool,
+                 now: float, overlap_prev_text: str | None = None,
+                 overlap_len: float | None = None, dur_s: float | None = None) -> GuardDecision:
+        if overlap_prev_text is None:
+            overlap_prev_text = self._taken_prev_text
+        if overlap_len is None:
+            overlap_len = self._taken_overlap_len
+        self._taken_prev_text = ""
+        self._taken_overlap_len = 0.0
+        if dur_s is None:
+            try:
+                dur_s = len(combined_audio) / 16000.0 if combined_audio is not None else 0.0
+            except Exception:
+                dur_s = 0.0
+
+        policy = self.policy
+        text = str(policy_text or "").strip()
+        logs: list[str] = []
+        if not text:
+            logs.append(f"in {dur_s:.1f}s → no speech detected (skipped)")
+            return GuardDecision("empty", "", policy_text=policy_text or "", logs=logs)
+
+        n_rep = 0
+        if self.collapse_enabled:
+            refined = bool(getattr(policy, "repetition_refinement", False))
+            text, n_rep = collapse_repeats(text, refined=refined)
+            if n_rep:
+                if text:
+                    logs.append(f"whisper repetition collapsed ({n_rep} repeated) | {text[:80]}")
+                else:
+                    logs.append(f"whisper repetition loop discarded ({n_rep} repeated) — skipped")
+            if not text:
+                return GuardDecision("loop_discarded", "", policy_text=policy_text,
+                                     n_rep=n_rep, logs=logs)
+
+        removed = ""
+        if overlap_len > 0.0 and overlap_prev_text:
+            text, removed = strip_overlap_prefix(overlap_prev_text, text)
+            if removed:
+                logs.append(f"overlap: removed repeated boundary text | {removed[:80]}")
+            if not text:
+                logs.append(f"in {dur_s:.1f}s → overlap-only speech (skipped)")
+                return GuardDecision("overlap_only", "", policy_text=policy_text, n_rep=n_rep,
+                                     removed_overlap=removed, logs=logs)
+
+        norm = "".join(ch for ch in text.lower() if ch.isalnum())
+        dup_cov_cut = float(getattr(policy, "duplicate_substring_coverage_cut", 0.0) or 0.0)
+        dup_mem_size = int(getattr(policy, "duplicate_memory_size", 0) or 0)
+        dup_mem_age = float(getattr(policy, "duplicate_memory_age_s", 0.0) or 0.0)
+        now_dup = float(now)
+        if dup_mem_age > 0 and self.recent_dups:
+            self.recent_dups[:] = [(p, ts) for p, ts in self.recent_dups if now_dup - ts <= dup_mem_age]
+        dup_src = duplicate_source(norm, self.recent, memory=self.recent_dups, now=now_dup,
+                                   memory_age_s=dup_mem_age, substring_coverage_cut=dup_cov_cut)
+        if dup_src:
+            logs.append(f"skipped duplicate | {text}")
+            if dup_src == "recent" and dup_mem_size > 0:
+                self.recent_dups.append((norm, now_dup))
+                self.recent_dups[:] = self.recent_dups[-dup_mem_size:]
+            return GuardDecision("duplicate", text, norm=norm, policy_text=policy_text,
+                                 n_rep=n_rep, removed_overlap=removed, dup_source=dup_src, logs=logs)
+
+        if seg_is_max_cut:
+            self.overlap_state.commit(combined_audio, text)
+        return GuardDecision("accepted", text, norm=norm, policy_text=policy_text,
+                             n_rep=n_rep, removed_overlap=removed, logs=logs)
+
+    def note_emitted(self, norm: str) -> None:
+        """Record a chunk only after TTS output succeeded/was queued (live semantics)."""
+        if norm:
+            self.recent.append(norm)
+            del self.recent[:-3]

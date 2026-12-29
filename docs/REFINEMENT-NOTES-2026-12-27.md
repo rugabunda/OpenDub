@@ -1,5 +1,67 @@
 # Whisper refinement notes — 2026-12-27
 
+## Post-blueprint correction, live-interference incident, vocal-stem pilot & guard-parity code — 2026-12-29 (later same day)
+
+Full next-phase plan with pass/fail gates and batched execution windows: **`docs/REFINEMENT-PLAN-2026-12-29.md`**.
+Historical sections below are preserved verbatim; where this section corrects an earlier interpretation, this section supersedes that interpretation only.
+
+### A. Live interference incident (my probes disrupted the user's live 30B session) and intrinsic 30B health
+
+- User live session log `logs/OpenDub-v0.1.28-20261229-041635.log` (installed app): engine child PID `42952`, launcher parent PID `44872` (6 MB wrapper — **one** OpenDub instance, not two), instance lock held. 30B launched with `-ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib 640 -c 2048 -np 1` (exact auto policy for 12 GB + Q8 TTS + large-v3). 30B `llama-server` working set observed ~18.1 GB (mmap-backed CPU experts; working set ≠ private commit). Background bed Demucs was already running on CPU (8 threads).
+- **Before our probe (`04:17:47–04:26:42`):** 0 stale-drop lines, 0 MT timeouts; MT ~0.8–5.7 s (mostly 1–3 s), TTS ~0.7–2.5 s.
+- **Our concurrent probe:** a second Whisper `large-v3` CUDA model + second 8-thread Demucs session (`recordings/vocal-stem-probe-20261229/`; last artifact written `04:32:11`) overlapped live dubbing:
+  - `04:27:42–04:32:09` in live log: **19 stale-drop log lines**, **3 `translator error ... port=8082 ... Read timed out (read timeout=20.0)`**, TTS **78.7 s** and **112.9 s**; user-observed **97% VRAM**. Our probe's own Whisper calls also slowed to 8–45 s on items normally <1 s (GPU contention in both directions).
+  - **Recovery immediately after probe exit:** `04:32:16–04:32:30` back to `mt` ~1.1–1.6 s / `tts` ~1.5–2.1 s; GPU dropped from user's observed 97% to **11,154 MiB (90.8%)**. Later `04:36:12–04:36:49` healthy (`mt` 1.7–2.1 s, `tts` 1.8–2.8 s, overlap strip active, GPU 11,218 MiB ≈91.3%).
+- **Conclusion:** the 97% VRAM spike and live stalls were **external probe interference**, not failure of the cache-640 30B auto policy. Whisper preload also runs concurrently with MT startup (`04:17:01–04:17:39` vs MT start `04:17:08`, ready `04:17:38`), unlike sequential offline load sweeps — concurrent-startup NVML peak still needs clean measurement (only when live OpenDub is stopped). Passive `nvidia-smi` sampling allocates no CUDA context and is safe.
+
+### B. Corrections to the 150-item audit interpretation (section below at “150-item audit run”)
+
+1. **Padded windows + missing post-policy guards in v1 harness:** `bench_audit_150_mt.py` v1 ran `transcribe_with_policy` on whole WAVs and sent `res.text` straight to MT — **no** `collapse_repeats`, overlap-prefix strip, or duplicate/B7-memory state. 108 review WAVs are wide context windows (median **25 s**, range ~20–55 s), not exact live chunks; 20 overlap-boundary rows come from correlated model-labeled cuts (16 unique basenames, shared timestamps). Not 150 independent exact-chunk samples.
+2. **The 4 empty-source skips do NOT show `min_speech_s=1.0` false negatives:**
+   - `c0018` (exact 9 s, VAD 0.864 s): large-v3 `Subscribe to the channel`, medium `Thank you for watching!`, small `Thank you for watching this video.` → consistent CTA on non-speech/music; **skip likely correct** (vocal-stem probe also gave vocal VAD 0, max prob .024). Lowering mix `min_speech_s=0` produced `اشتركوا في القناة` — a false dub.
+   - `03_chant_858-886s.wav` (wide 28 s, VAD 0.0 s): user said it is **genuine singing** (suspicion as hallucination false positive), and original inner live chunks `865.1–874.1` (VAD 7.35 s) and `874.1–883.1` (VAD 2.37 s) **passed B7 precheck and emitted** sung lines. Wide-window VAD 0.0 is a window/context artifact, not a live `min_speech_s` miss. Whether sung lyrics should be dubbed at all is a **product policy** question.
+   - `04_duplicate_920-945s.wav` (wide 25 s, VAD 0.0 s): user verdict explicitly said the duplicate skip of `Thank you for watching!` at 928.1 s **was correct hallucination suppression** on a music-laden poem window → skip desired on that target.
+   - `review-21-25-19-replay-thankyou-hallucination.wav` (wide 25 s, VAD 0.0 s): known replay `Thank you for watching!` hallucination in low-speech block → skip **correct**.
+   - **0 of 4 are confirmed `min_speech_s` false negatives.** Do not lower mix `min_speech_s` from this evidence.
+3. **Music-only raw sources & collapse fact:** 19:57:28 source was `موسيقى موسيقى` → 7B `Music music`, 30B `Music Music`; 20:41:17 source was `موسيقى` → both `Music` (earlier note conflated these into source `موسيقى` → “Music”/“Music Music”). Verified in unit tests: single-word collapse needs **≥4 repeats** (2× is intentional emphasis like `no no`), so `موسيقى موسيقى` is **not** collapsed to one word even in live worker. Still, original live log evidence for `20:41:17` on the exact 9.3 s chunk was `I don't know what's going on,` after collapse — `موسيقى` came from the 25 s wide-window re-decode. Exact-chunk frequency of music-label dubs is unmeasured.
+
+### C. Harness parity gaps found (B4–B7 sequence numbers vs live default)
+
+- Frozen `manifest.json` (140 clips) has **`task="translate"`**; `run_sequence` hardcoded `task="translate", language="ar"` and always ran collapse. Those sequences tested guards on **English Whisper translate text** (mostly `medium`), while live default `english_via_mt=True` runs **`task="transcribe"` (Arabic)** and applies collapse/overlap-strip/duplicate guards to **Arabic** before Hy-MT3. User currently runs `large-v3`.
+- Live `mt_translate` uses **`temperature=0.7`** (`top_p=0.6`, `top_k=20`, timeout 20 s); all MT F1 / hard-case “drones & headlines fixed” results used **greedy `temperature=0.0`**.
+- `models/mt_glossary.txt` **does not exist** on disk in repo or installed app → no glossary active in live or the 150-run.
+- Therefore B7 stays active (no regression evidence), but re-baselining B0–B7 on live-mode `large-v3 transcribe` sequences is **Phase 1 priority** (see plan doc).
+
+### D. Vocal-stem pilot (8 wide windows; non-promotional; Whisper timings discarded due live contention)
+
+Artifacts: installed untracked `recordings/vocal-stem-probe-20261229/` (`vad_demucs_probe.json`, `whisper_mix_vs_vocals.json`, `vocals/*_vocals.wav`). Demucs wall RTF .27–.47 on non-aligned ad-hoc windows **while live Demucs was also running** (ONNX ~2.4 s per two 7.8 s windows on `clean_c0001`; ~7.1–7.7 s per 25 s window set) — clean continuous-stream RTF not measured here.
+
+| Clip | Mix VAD s (pmax) | Vocal VAD s (pmax) | Mix text (`min_speech_s=0` if different) | Vocal B7 text |
+|---|---:|---:|---|---|
+| `chant_03` (28 s) | 0.0 (.466) | 25.744 (.922) | `''` (also `''` at min=0) | `موطني موطني الجلال والجمال والسناء والبهاء…` (recovers coherent chant lyrics matching user's known chant) |
+| `poem_04` (25 s) | 0.0 (.323) | 1.856 (.892) | `''` (also `''` at min=0) | `اشتركوا في القناة` (**CTA hallucination risk** at vocal-VAD ratio .074) |
+| `halluc_2125` (25 s) | 0.0 (.440) | 0.0 (.038) | `''` | `''` (good) |
+| `c0018` (9 s) | 0.864 (.585) | 0.0 (.024) | mix B7 `''`; min=0 → `اشتركوا في القناة` | `''` (vocal VAD suppresses false CTA) |
+| `music_195728` (24.8 s) | 23.42 (.989) | 20.25 (.992) | `موسيقى موسيقى` | `ترجمة نانسي قنقر` (credit phrase; unverified spoken vs hallucinated; live log also emitted English `Translation by Nancy Qanqar` at 04:26:42) |
+| `music_204117` (25 s) | 12.70 (.988) | 11.10 (.949) | `موسيقى` | `موسيقى موسيقى` |
+| `clean_c0001` (9 s) | 9.0 (.996) | 9.0 (.996) | full Arabic sentence | **identical** Arabic sentence |
+| `speech_02` (20 s) | 7.15 (.996) | 6.19 (.991) | `خانتي مصيسك أحد أقاليم روسيا 89 وأشدها بردا` | `خنطي مصيسك أحد أقاليم روسيا 89 وأشدها بردا` |
+
+Takeaway: vocal separation fixes VAD confusion on singing and rejects `c0018`/`halluc_2125`, but vocal-only ASR can hallucinate CTA/credit text on low-VAD/music spans. Test vocal-VAD ratio gates (`vad_voc/dur ≥0.15–0.25` hypothesis — pilot CTA `.074` vs chant/speech `.31–1.0`), mix-ASR with vocal-VAD gating, and cross-view variants on **exact chunks** with dev/holdout split, never phrase blocklists and never raw `min_speech_s` lowering.
+
+### E. Code & tests completed in repo `dev` (installed live app intentionally NOT synced or restarted)
+
+- New `scripts/bench_guard.py` (`enforce_benchmark_allowed`): GPU benchmarks **always refuse** when any `opendub.pyw` python process or held instance lock is detected (no GPU override); CPU `>2`-thread jobs refuse during live unless `allow_live_cpu=True`. Wired into `replay_pipeline._load_model`, `overlap_study` model loader, and `bench_audit_150_mt.py` GPU stages. Verified against the real running instance: detected PIDs `[42952, 44872]` + held lock and raised `LiveSessionActiveError` for GPU; CPU-light allowed.
+- `scripts/text_guard.py` **`TextGuardState` / `GuardDecision`**: single implementation of collapse (respecting live `collapse_repeats` toggle), overlap-prefix strip, B5 coverage cut, B7 duplicate memory (injected `now`: epoch live, media time in replay), overlap commit on accepted max-cut, post-TTS `note_emitted`, and live `_GAP` clearing (`recent`/overlap cleared, `recent_dups` kept). Used by **both** `opendub.pyw` `DubEngine._worker` and `replay_pipeline.run_sequence` (eliminates worker/replay guard drift).
+- `replay_pipeline.py sequence`: `--task {translate,transcribe}` (default `translate` kept for historical comparability), `--language` (`auto` → `None`), `--no-collapse`; summary records `task`/`language`/`collapse_enabled`. Remaining replay gaps (`LanguageState` unlocked-Auto hysteresis sharing, exact-chunk `--exact` audit mapping, MT-in-loop sequence mode, real `_VadChunker` sequence mode) are scheduled in Phase A of the plan doc.
+- `bench_audit_150_mt.py`: `SOURCE_SCHEMA=2` sources apply `collapse_repeats` before MT and record `raw_policy_text`/`collapse_removed`/`guards_scope`; old uncollapsed source cache entries are invalidated for new model stages; `--policy` (default `B7`) and `--temperature` (default `0.0`, pass `0.7` for production) flags; MT cache entries keyed by temperature + source; summary/report state isolated-WAV guard scope and `legacy_source_entries`.
+- Optional config **`mt_moe_cache_mib`** (default `None`/`"auto"` auto budget; manual integer floored to 128 MiB step in 0–16384; `0` disables GPU expert cache) wired through `mt_models.py`, `MTTServer`, `_ensure_mt_server`, `_collect_cfg`, `DEFAULTS`; log detail marks `(manual)`; README config/troubleshooting updated. Applies on next translator start.
+- `BackgroundSeparator.separate(x16)` returns `(vocals_16k, instrumental_16k)` from **one** ONNX run; `instrumental()` delegates to it (one run per call, same math); `BedStreamer` unchanged.
+- Verification (all run with **`CUDA_VISIBLE_DEVICES=""`**, zero GPU allocation while live OpenDub ran):
+  - `python -m unittest discover -s tests` → **123/123 OK** (110 prior + 13 new tests).
+  - `scripts/realtime_paced_replay.py` on capture-4 slice → **7/7 scenarios pass** against the refactored real `DubEngine._worker` (`normal`, `overload_gap`, `overlap_gap_reset`, `auto_reset_timed`, `auto_reset_graceful`, `shutdown_relaunch`, `cpu_vad` at 550× realtime). Artifacts in installed untracked `recordings/realtime-replay-20261229-guardrefactor/`.
+  - `bench_audit_150_mt.py --root <installed> --dry-run` → exit 0, `problems: none`. Temporary patch scripts in repo `tmp/` removed. Live OpenDub and its servers were never killed or restarted.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:
@@ -31,6 +93,8 @@ Each timer prompt includes: dev-only push; permission to launch/stop/restart Ope
 - **Verification:** **105/105 tests pass**; actual installed `MTTServer` 30B launch used cache 640 (args verified), translated one Arabic chunk in **1.41 s**, peaked 3,961 MiB standalone, stopped cleanly. Artifacts under `recordings/mt-bench-20261229/` (big-bench, vram-verified, live-combined-vram, live-variants-vram, live-reserve-vram, integration). Code commit **`8a416f2`**; docs commit follows. Residual: 16/24/32 GB+ values are formula projections only; other GPUs/runtimes, long live 30B sessions, and human review of larger-model outputs remain open. Installed copy synced; user must restart OpenDub to load.
 
 ## 150-item audit run — 7B vs 30B standalone and refinement signals (2026-12-29)
+
+> **Correction notice:** this section's raw run counts/latencies remain as measured, but its interpretation of the 4 empty skips (`03_chant`, `04_duplicate` as VAD false negatives), `موسيقى` collapse, and wide-window music outputs is **superseded by section B of the newer top section above** and `docs/REFINEMENT-PLAN-2026-12-29.md`. Historical text kept verbatim for audit trail.
 
 - **Run:** `scripts/bench_audit_150_mt.py` ran all 150 indexed human-audit clips (22 disputed + 108 review clips + 20 overlap boundaries): Whisper large-v3 B7 Arabic source in isolated child, then standalone 7B (`-ngl 99`) and standalone 30B (`-ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib 8192`), greedy, no glossary. 150/150 source done; 146 non-empty translated by both with **0 errors**; **7B** mean .421 s (median .478, max 1.08); **30B** mean 1.137 s (median 1.194, max 2.48). Artifacts: `recordings/audit-150-7b-30b-20261229/` (`report.html`, `results.json`, `results.csv`, `summary.json`, server logs); total runtime 7m36s.
 - **Empty-source skips (4):** `c0018` (disputed, VAD 0.86 s <1.0) and three review clips with VAD 0.0 s: `03_chant_858-886s.wav`, `04_duplicate_920-945s.wav`, `review-21-25-19-replay-thankyou-hallucination.wav`. Two of these (`03_chant`, `04_duplicate`) have documented user verdicts as **genuine singing / real speech/poem** → candidate B7 VAD-precheck false-negative refinement (test lower threshold / fallback); do not blindly lower without re-running hallucination set.

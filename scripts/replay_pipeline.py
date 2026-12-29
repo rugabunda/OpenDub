@@ -31,7 +31,8 @@ if str(SCRIPTS) not in sys.path:
 
 from chunker import OverlapState, _VadChunker, chunk_ramp_limits  # noqa: E402
 from replay_capture import load_segments  # noqa: E402
-from text_guard import collapse_repeats, is_near_duplicate, duplicate_source, strip_overlap_prefix  # noqa: E402
+from text_guard import TextGuardState, collapse_repeats  # noqa: E402
+from bench_guard import enforce_benchmark_allowed  # noqa: E402
 from transcribe_policy import (  # noqa: E402
     WhisperPolicy, get_whisper_policy, policy_call_kwargs, transcribe_with_policy,
     vad_speech_seconds,
@@ -452,6 +453,8 @@ def token_scores(ref: str, hyp: str) -> dict:
 
 
 def _load_model(model: str, device: str, compute_type: str):
+    is_cuda = str(device).lower() == "cuda"
+    enforce_benchmark_allowed(needs_gpu=is_cuda, cpu_threads=1 if is_cuda else 4)
     from faster_whisper import WhisperModel
     return WhisperModel(model, device=device, compute_type=compute_type)
 
@@ -623,10 +626,15 @@ def cache_decodes(manifest_path: Path, *, models: list[str], device: str = "cuda
 def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str = "cuda",
                  compute_type: str = "float16", start_s: float = 0.0,
                  end_s: float | None = None, overlap_s: float = 0.3,
-                 out_path: Path | None = None, max_seconds: float | None = None) -> dict:
-    """Run a policy over consecutive merged chunks with real overlap/duplicate/repetition guards.
+                 out_path: Path | None = None, max_seconds: float | None = None,
+                 task: str = "translate", language: str | None = "ar",
+                 collapse_enabled: bool = True) -> dict:
+    """Run a policy over consecutive merged chunks with shared worker TextGuardState.
 
     TTS is stubbed (successful enqueue), so cross-chunk state mirrors the text side of the worker.
+    Pass task="transcribe" to mirror live transcribe -> Hy-MT3 (guards run on source-language text);
+    historical default task="translate" mirrors the older direct-Whisper-translate path.
+    language=None ("auto" on CLI) lets Whisper detect language per chunk.
     """
     sd = Path(capture_dir).resolve()
     duration = end_s if end_s is not None else max_seconds
@@ -635,24 +643,21 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
     chunks = [c for c in merged if c["end_s"] > start_s and (end_s is None or c["start_s"] < end_s)]
     policy = get_whisper_policy(policy_id)
     overlap_n = int(round(max(0.0, overlap_s) * SAMPLE_RATE))
-    overlap_state = OverlapState(overlap_n)
-    recent: list[str] = []
-    recent_dups: list[tuple[str, float]] = []
-    dup_mem_size = int(getattr(policy, "duplicate_memory_size", 0) or 0)
-    dup_mem_age = float(getattr(policy, "duplicate_memory_age_s", 0.0) or 0.0)
+    text_guards = TextGuardState(policy, overlap_samples=overlap_n,
+                                 collapse_enabled=collapse_enabled)
     wm = _load_model(model, device, compute_type)
     outputs = []
     counts = Counter()
     try:
         for c in chunks:
-            overlap_tail, overlap_prev_text = overlap_state.take()
+            overlap_tail, _prev_text = text_guards.take_overlap()
             audio = read_absolute_ranges(sd, c["ranges"])
             base_audio = audio
             if overlap_tail is not None and len(overlap_tail):
                 audio = np.concatenate([overlap_tail, audio])
             logs = []
             t0 = time.time()
-            res = transcribe_with_policy(wm, audio, task="translate", language="ar",
+            res = transcribe_with_policy(wm, audio, task=task, language=language,
                                          model_name=model, policy=policy, log=logs.append,
                                          base_audio=base_audio)
             elapsed = time.time() - t0
@@ -666,57 +671,33 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
             counts["chunks"] += 1
             if res.retry_used:
                 counts["retry_used"] += 1
-            text = res.text
-            if not text:
-                rec["status"] = "empty"
-                counts["empty"] += 1
-                outputs.append(rec)
-                continue
-            refined_rep = getattr(policy, "repetition_refinement", False)
-            text, n_rep = collapse_repeats(text, refined=refined_rep) if text else ("", 0)
-            rec["collapsed"] = n_rep
-            if n_rep:
+            text_guards.collapse_enabled = bool(collapse_enabled)
+            gd = text_guards.evaluate(res.text, combined_audio=audio,
+                                      seg_is_max_cut=bool(c["max_cut"]),
+                                      now=float(c.get("end_s", 0.0)), dur_s=rec["dur_s"])
+            rec["collapsed"] = gd.n_rep
+            rec["removed_overlap"] = gd.removed_overlap
+            rec["guard_logs"] = gd.logs
+            if gd.n_rep:
                 counts["repetition_collapsed"] += 1
-            if not text:
+            if gd.removed_overlap:
+                counts["overlap_removed"] += 1
+            if gd.status in ("empty", "loop_discarded"):
                 rec["status"] = "empty"
                 counts["empty"] += 1
-                outputs.append(rec)
-                continue
-            if overlap_n > 0 and overlap_prev_text and text:
-                text, removed = strip_overlap_prefix(overlap_prev_text, text)
-                rec["removed_overlap"] = removed
-                if removed:
-                    counts["overlap_removed"] += 1
-                if not text:
-                    rec["status"] = "overlap_only"
-                    counts["overlap_only"] += 1
-                    outputs.append(rec)
-                    continue
-            norm = "".join(ch for ch in text.lower() if ch.isalnum())
-            dup_cov_cut = getattr(policy, "duplicate_substring_coverage_cut", 0.0)
-            now_dup = float(c.get("end_s", 0.0))
-            if dup_mem_age > 0 and recent_dups:
-                recent_dups[:] = [(p, ts) for p, ts in recent_dups if now_dup - ts <= dup_mem_age]
-            dup_src = duplicate_source(norm, recent, memory=recent_dups, now=now_dup,
-                                       memory_age_s=dup_mem_age,
-                                       substring_coverage_cut=dup_cov_cut)
-            if dup_src:
+            elif gd.status == "overlap_only":
+                rec["status"] = "overlap_only"
+                counts["overlap_only"] += 1
+            elif gd.status == "duplicate":
                 rec["status"] = "duplicate"
-                rec["text"] = text
-                rec["duplicate_source"] = dup_src
+                rec["text"] = gd.text
+                rec["duplicate_source"] = gd.dup_source
                 counts["duplicate_skipped"] += 1
-                if dup_src == "recent" and dup_mem_size > 0:
-                    recent_dups.append((norm, now_dup))
-                    recent_dups[:] = recent_dups[-dup_mem_size:]
-                outputs.append(rec)
-                continue
-            if c["max_cut"] and overlap_n > 0:
-                overlap_state.commit(audio, text)
-            rec["text"] = text
+            else:
+                rec["text"] = gd.text
+                text_guards.note_emitted(gd.norm)
+                counts["emitted"] += 1
             outputs.append(rec)
-            counts["emitted"] += 1
-            recent.append(norm)
-            del recent[:-3]
     finally:
         del wm
     summary = {
@@ -724,6 +705,7 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
         "start_s": start_s, "end_s": end_s if end_s is not None else meta["total_s"],
         "overlap_s": overlap_s, "counts": dict(counts),
         "emitted": counts["emitted"],
+        "task": task, "language": language, "collapse_enabled": bool(collapse_enabled),
     }
     payload = {"summary": summary, "chunks": outputs}
     if out_path:
@@ -928,6 +910,10 @@ def main(argv=None) -> int:
     s.add_argument("--end-s", type=float, default=None)
     s.add_argument("--overlap-s", type=float, default=0.3)
     s.add_argument("--out", default="")
+    s.add_argument("--task", choices=("translate", "transcribe"), default="translate",
+                   help="Whisper task (default translate for historical parity; use transcribe for live transcribe->Hy-MT3)")
+    s.add_argument("--language", default="ar", help="Whisper source language, or auto (default ar)")
+    s.add_argument("--no-collapse", action="store_true", help="disable collapse_repeats like cfg collapse_repeats=False")
 
     args = ap.parse_args(argv)
     if args.cmd == "build":
@@ -965,7 +951,10 @@ def main(argv=None) -> int:
         payload = run_sequence(Path(args.capture_dir), policy_id=args.policy, model=args.model,
                                device=args.device, compute_type=args.compute_type,
                                start_s=args.start_s, end_s=args.end_s, overlap_s=args.overlap_s,
-                               out_path=Path(args.out) if args.out else None)
+                               out_path=Path(args.out) if args.out else None,
+                               task=args.task,
+                               language=(None if str(args.language).lower() == "auto" else args.language),
+                               collapse_enabled=not args.no_collapse)
         print(json.dumps(payload["summary"], indent=2, ensure_ascii=False))
         return 0
     return 2

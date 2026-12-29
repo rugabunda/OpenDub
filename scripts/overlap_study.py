@@ -113,6 +113,9 @@ def _load_model(model: str, device: str, compute_type: str, cpu_threads: int = 4
     kw = {}
     if device == "cpu" and cpu_threads:
         kw["cpu_threads"] = int(cpu_threads)
+    from bench_guard import enforce_benchmark_allowed
+    enforce_benchmark_allowed(needs_gpu=(str(device).lower() == "cuda"),
+                              cpu_threads=1 if str(device).lower() == "cuda" else 4)
     return WhisperModel(model, device=device, compute_type=compute_type, **kw)
 
 
