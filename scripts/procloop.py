@@ -171,11 +171,13 @@ def activate_process_loopback(pid: int, include_tree: bool = True, timeout: floa
 
 
 class ProcessLoopback:
-    """Initialize a process-loopback capture for `pid` at 16 kHz mono int16."""
+    """Initialize a process-loopback capture for `pid` at the requested rate/channels (16 kHz mono default)."""
 
-    def __init__(self, pid: int, include_tree: bool = True, rate: int = 16000, channels: int = 1):
+    def __init__(self, pid: int, include_tree: bool = True, rate: int = 16000, channels: int = 1,
+                 preserve_channels: bool = False):
         self.rate = rate
         self.channels = channels
+        self.preserve_channels = bool(preserve_channels)
         self._client = None
         self._capture = None
         self._com_ok = False
@@ -209,9 +211,11 @@ class ProcessLoopback:
             raise
 
     def read(self) -> np.ndarray:
-        """New audio since last call: float32 mono at self.rate (empty array if none)."""
+        """New audio since last call: float32 at self.rate (mono, or (frames, channels) when
+        preserve_channels=True). Empty array/shape when no packet is available."""
         out = []
         cap = self._capture
+        stereo = self.preserve_channels and self.channels > 1
         while True:
             n = cap.GetNextPacketSize()
             if not n:
@@ -219,19 +223,23 @@ class ProcessLoopback:
             data_ptr, frames, flags, _, _ = cap.GetBuffer()
             try:
                 if frames:
+                    shape = (frames, self.channels) if stereo else (frames,)
                     if (flags & AUDCLNT_BUFFERFLAGS_SILENT) or not data_ptr:
-                        out.append(np.zeros(frames, dtype=np.float32))
+                        out.append(np.zeros(shape, dtype=np.float32))
                     else:
                         raw = ctypes.string_at(data_ptr, frames * 2 * self.channels)
                         a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
                         if self.channels > 1:
-                            a = a.reshape(-1, self.channels).mean(axis=1)
+                            a = a.reshape(-1, self.channels)
+                            if not stereo:
+                                a = a.mean(axis=1)
                         out.append(a)
             finally:
                 cap.ReleaseBuffer(frames)
         if not out:
-            return np.zeros(0, dtype=np.float32)
-        return np.concatenate(out)
+            shape = (0, self.channels) if stereo else (0,)
+            return np.zeros(shape, dtype=np.float32)
+        return np.concatenate(out, axis=0)
 
     def stop(self):
         if self._client is not None:

@@ -2434,6 +2434,11 @@ class DubEngine:
         self._english_via_mt = bool(cfg.get("english_via_mt", True))
         self._mt_ready = threading.Event()
         self._mt_bypass_ev = threading.Event()   # same-language MT bypass active -> mute Demucs bed
+        self._bypass_pass_lock = threading.Lock()
+        self._bypass_pass_stop = None
+        self._bypass_pass_thread = None
+        self._bypass_pass_pid = 0
+        self._win_pass_out = None
         if not target_uses_mt(self._target_code, {"english_via_mt": self._english_via_mt}):
             self._mt_ready.set()
 
@@ -2590,21 +2595,21 @@ class DubEngine:
             self._apply_bypass_audio_route(False)
 
     def _apply_bypass_audio_route(self, active: bool):
-        """Bypass active: restore original app audio and mute the dub/background.
-        Bypass inactive: app mode mutes the original again via the silent sink."""
+        """Bypass active on Windows: keep the silent sink (all other audio muted) and play the
+        selected app's 48 kHz stereo captured audio to the output device; TTS/Demucs stay muted.
+        Bypass inactive: stop the passthrough and resume normal dubbing."""
         try:
             mode = (self._target or {}).get("mode")
             if mode != "app":
                 return                         # loopback original is already audible; mic has no passthrough
             if IS_WIN:
+                if not getattr(self, "_sink_switched", False):
+                    self._switch_default_to_sink()
                 if active:
                     if getattr(self, "_sink_switched", False):
-                        self._restore_default_device()
-                        self.log("same-language bypass: original audio restored (dub and Demucs muted)")
+                        self._start_bypass_passthrough()
                 else:
-                    if not getattr(self, "_sink_switched", False):
-                        self._switch_default_to_sink()
-                        self.log("same-language bypass off: dub restored (original audio muted)")
+                    self._stop_bypass_passthrough()
             else:
                 if active:
                     if getattr(self, "_app_sink_state", None):
@@ -2613,6 +2618,110 @@ class DubEngine:
                     self._linux_prepare_app_sink(int((self._target or {}).get("pid") or 0))
         except Exception as e:
             self.log(f"bypass audio routing error: {_short_err(e)}")
+
+    def _start_bypass_passthrough(self):
+        """Start (or restart for a new PID) the selected-app 48 kHz stereo passthrough."""
+        if not IS_WIN:
+            return
+        tgt = self._target or {}
+        if tgt.get("mode") != "app":
+            return
+        pid = int(tgt.get("pid") or 0)
+        if pid <= 0 or getattr(self, "_pa", None) is None:
+            return
+        old_ev = old_t = None
+        with self._bypass_pass_lock:
+            t = getattr(self, "_bypass_pass_thread", None)
+            if t is not None and t.is_alive() and getattr(self, "_bypass_pass_pid", 0) == pid:
+                return
+            old_ev = getattr(self, "_bypass_pass_stop", None)
+            old_t = t
+            self._bypass_pass_stop = None
+            self._bypass_pass_thread = None
+            self._bypass_pass_pid = 0
+        if old_ev is not None:
+            old_ev.set()
+        if old_t is not None and old_t is not threading.current_thread():
+            old_t.join(timeout=0.8)
+        ev = threading.Event()
+        t = threading.Thread(target=self._bypass_passthrough_worker, args=(pid, ev), daemon=True,
+                             name="opendub-bypass-passthrough")
+        with self._bypass_pass_lock:
+            self._bypass_pass_stop = ev
+            self._bypass_pass_thread = t
+            self._bypass_pass_pid = pid
+        t.start()
+
+    def _stop_bypass_passthrough(self, join: bool = True, timeout: float = 1.2):
+        with self._bypass_pass_lock:
+            ev = getattr(self, "_bypass_pass_stop", None)
+            t = getattr(self, "_bypass_pass_thread", None)
+            self._bypass_pass_stop = None
+            self._bypass_pass_thread = None
+            self._bypass_pass_pid = 0
+        if ev is not None:
+            ev.set()
+        if join and t is not None and t is not threading.current_thread():
+            t.join(timeout=timeout)
+
+    def _bypass_passthrough_worker(self, pid, ev):
+        if not IS_WIN:
+            return
+        cap = None
+        out = None
+        try:
+            from procloop import ProcessLoopback
+            cap = ProcessLoopback(pid, include_tree=True, rate=48000, channels=2, preserve_channels=True)
+            p = getattr(self, "_pa", None)
+            if p is None:
+                return
+            dev = self._output_device_info(p, self.cfg.get("output"))
+            if dev is None:
+                raise RuntimeError("no output device found")
+            sr = int(dev["defaultSampleRate"])
+            ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
+            out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
+                         output_device_index=dev["index"], frames_per_buffer=1024)
+            self._win_pass_out = out
+            self.log(f"same-language bypass: selected-app passthrough started (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
+            while (not ev.is_set() and not self.stop_ev.is_set() and self.mt_bypass_active()):
+                tgt = self._target or {}
+                if tgt.get("mode") != "app" or int(tgt.get("pid") or 0) != pid:
+                    break
+                a = cap.read()
+                if len(a) == 0:
+                    time.sleep(0.005)
+                    continue
+                a = np.asarray(a, dtype=np.float32)
+                if a.ndim == 1:
+                    a = np.repeat(a[:, None], 2, axis=1)
+                if sr != 48000:
+                    a = resample_poly(a, sr, 48000, axis=0).astype(np.float32)
+                if ch == 1:
+                    a = a.mean(axis=1, keepdims=True)
+                elif ch >= 2:
+                    a = a[:, :2]
+                out.write(a.tobytes())
+        except Exception as e:
+            if not ev.is_set() and not self.stop_ev.is_set():
+                self.log(f"same-language bypass: passthrough unavailable: {_short_err(e)}")
+        finally:
+            if cap is not None:
+                try:
+                    cap.stop()
+                except Exception:
+                    pass
+            if out is not None:
+                try:
+                    out.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    out.close()
+                except Exception:
+                    pass
+            if getattr(self, "_win_pass_out", None) is out:
+                self._win_pass_out = None
 
     def mt_ready(self):
         """Called by the app when the translator server is up (or its start attempt finished)."""
@@ -2643,12 +2752,16 @@ class DubEngine:
                 self.recorder.stop("dubbing stopped")
             except Exception:
                 pass
+        pass_thread = getattr(self, "_bypass_pass_thread", None)
+        self._stop_bypass_passthrough(join=False)
         self.stop_ev.set()
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
         self.chunks_q.put(None)
         self.audio_q.put(None)
         self.bed_q.put(None)
         self._abort_io()             # unblock player/capture I/O: audio stops now, threads exit promptly
+        if pass_thread is not None and pass_thread is not threading.current_thread():
+            pass_thread.join(timeout=1.0)
         deadline = time.time() + join_timeout
         for t in getattr(self, "_threads", []):
             t.join(timeout=max(0.05, deadline - time.time()))
@@ -2689,7 +2802,7 @@ class DubEngine:
 
     def _abort_io(self):
         """Abort PortAudio streams / terminate pacat pipes so blocked player/capture threads return now."""
-        for attr in ("_win_out", "_win_cap", "_win_mic", "_win_bed_out"):
+        for attr in ("_win_out", "_win_cap", "_win_mic", "_win_bed_out", "_win_pass_out"):
             s = getattr(self, attr, None)
             if s is not None:
                 try:
@@ -2733,14 +2846,22 @@ class DubEngine:
         self._retarget_ev.set()
         if new["mode"] == "app":
             if self.mt_bypass_active():
-                self.log(f"capture: switching live to app mode (pid {new['pid']}) — original stays audible "
-                         "while same-language bypass is active")
+                if IS_WIN:
+                    if not getattr(self, "_sink_switched", False):
+                        self._switch_default_to_sink()
+                    self._start_bypass_passthrough()
+                self.log(f"capture: switching live to app mode (pid {new['pid']}) — same-language passthrough "
+                         "active (only this PID audible)")
             else:
                 self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, "
                          "dubbing continues")
         elif new["mode"] == "mic":
+            if IS_WIN:
+                self._stop_bypass_passthrough()
             self.log(f"capture: switching live to microphone '{new['mic'] or 'default'}' — dubbing continues")
         else:
+            if IS_WIN:
+                self._stop_bypass_passthrough()
             self.log("capture: switching live to system loopback — original audio restored, dubbing continues")
         return True
 
@@ -3106,7 +3227,7 @@ class DubEngine:
                     self._mt_bypass_ev.set()
                     self._apply_bypass_audio_route(True)
                     self.log(f"same-language bypass: source {str(lang_state.lang_arg or '').upper()} "
-                             f"matches target {target_code.upper()} — playing original audio; "
+                             f"matches target {target_code.upper()} — streaming selected app audio only; "
                              "TTS and Demucs muted")
                 else:
                     self._mt_bypass_ev.clear()
@@ -3800,10 +3921,7 @@ class DubEngine:
             try:
                 if IS_WIN:
                     if mode == "app":
-                        if self.mt_bypass_active():
-                            if getattr(self, "_sink_switched", False):
-                                self._restore_default_device()
-                        elif not getattr(self, "_sink_switched", False):
+                        if not getattr(self, "_sink_switched", False):
                             self._switch_default_to_sink()
                     elif getattr(self, "_sink_switched", False):
                         self._restore_default_device()

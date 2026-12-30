@@ -1852,8 +1852,9 @@ _SAME_BYPASS_EN = (
     "Off (default): dubbing routes always translate with Hy-MT3, even when the source language "
     "matches the target. On: when the detected (or fixed) source language equals the target "
     "language — for example English → English — OpenDub bypasses dubbing for that chunk: it "
-    "skips Hy-MT3 and TTS, plays the original app audio in App mode (loopback is already audible), "
-    "and mutes the Demucs background bed. It still transcribes to watch for a language change, "
+    "skips Hy-MT3 and TTS and mutes the Demucs background bed. In App mode the silent sink stays "
+    "active so other apps stay muted, while the selected app's audio is passed through at 48 kHz "
+    "stereo (loopback is already audible). It still transcribes to watch for a language change, "
     "then resumes normal dubbing automatically when a new source language is detected. The "
     "translator server still starts as usual with the route."
 )

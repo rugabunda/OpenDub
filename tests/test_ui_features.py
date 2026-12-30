@@ -128,6 +128,28 @@ class UIFeaturesTests(unittest.TestCase):
         eng._mt_bypass_ev.clear()
         self.assertTrue(op_mod.DubEngine._bed_active(eng))
 
+    def test_bypass_keeps_silent_sink_and_uses_selected_pid_passthrough(self):
+        calls = []
+        eng = SimpleNamespace(
+            cfg={}, _target={"mode": "app", "pid": 123}, _sink_switched=False,
+            _switch_default_to_sink=lambda: (setattr(eng, "_sink_switched", True), calls.append("sink")),
+            _restore_default_device=lambda: calls.append("restore"),
+            _start_bypass_passthrough=lambda: calls.append("start"),
+            _stop_bypass_passthrough=lambda: calls.append("stop"),
+            log=lambda s: calls.append("log"),
+        )
+        with mock.patch.object(op_mod, "IS_WIN", True):
+            op_mod.DubEngine._apply_bypass_audio_route(eng, True)
+            self.assertIn("sink", calls)
+            self.assertIn("start", calls)
+            self.assertNotIn("restore", calls)
+            calls.clear()
+            op_mod.DubEngine._apply_bypass_audio_route(eng, False)
+            self.assertEqual(calls, ["stop"])
+        src = (ROOT / "scripts" / "procloop.py").read_text(encoding="utf-8")
+        self.assertIn("preserve_channels", src)
+        self.assertIn("48 kHz stereo", (ROOT / "opendub.pyw").read_text(encoding="utf-8"))
+
     def test_clear_log_button_handler(self):
         d = _DummyApp()
         op_mod.OpenDubApp._on_clear_log(d)
