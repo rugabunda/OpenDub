@@ -100,7 +100,8 @@ class InfoTipsTests(unittest.TestCase):
         title, body = ui_i18n.INFO_TIPS["musicramp"]
         self.assertEqual(title, "Ramp up music")
         self.assertIn("overpower", body)
-        self.assertIn("Start %", body)
+        self.assertIn("Start % is a share of Bg", body)
+        self.assertIn("100% of live Bg", body)
         self.assertIn("Hold (s)", body)
         self.assertIn("Ramp (s)", body)
         self.assertIn("default 2 s", body)

@@ -171,6 +171,7 @@ from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa
 from language_state import LanguageState  # noqa: E402
 from music_gate import (  # noqa: E402
     WindowMusicGate, MusicGateStream, ExponentialGainRamp, RampedLayerGain, DuckGain, MUSIC_DUCK_GAIN,
+    relative_start_gain,
 )
 from music_gate import DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S  # noqa: E402
 from voice_book import (  # noqa: E402
@@ -3234,13 +3235,16 @@ class DubEngine:
                                         and bool(self.cfg.get("music_ramp_enabled"))
                                         and self.music_gate_active() and not self.mt_bypass_active()
                                         and not self.raw_bypass_active())
-                        start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 10)) / 100.0))
+                        start_pct = max(0.0, min(100.0, float(self.cfg.get("music_ramp_start_percent", 10))))
                         hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
                         ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
                     except Exception:
-                        ramp_enabled, start_gain, hold_s, ramp_s = False, 0.10, 15.0, 1.0
+                        ramp_enabled, start_pct, hold_s, ramp_s = False, 10.0, 15.0, 2.0
                     layer_gain.ramp_up_s = ramp_s
                     gain_target = self._passthrough_gain() if active else 0.0
+                    # Start % is a fraction of the live Bg target, not absolute output:
+                    # Bg 40% + Start 10% -> hold at 4%, then ramp to 100% of Bg (40%).
+                    start_gain = relative_start_gain(gain_target, start_pct) if ramp_enabled else gain_target
                     a_out = raw
                     if sr != 48000:
                         a_out = resample_poly(a_out, sr, 48000, axis=0).astype(np.float32)

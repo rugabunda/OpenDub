@@ -26,6 +26,48 @@ class _FakeGate:
         return {"state": self.state, "prev_state": self.state, "changed": False}
 
 
+class MusicRampRelativeStartTests(unittest.TestCase):
+    def test_start_percent_is_relative_to_bg_target(self):
+        from music_gate import relative_start_gain
+        self.assertAlmostEqual(relative_start_gain(0.40, 10), 0.04)
+        self.assertAlmostEqual(relative_start_gain(0.40, 100), 0.40)
+        self.assertAlmostEqual(relative_start_gain(0.10, 5), 0.005)
+        self.assertAlmostEqual(relative_start_gain(0.10, 100), 0.10)
+        self.assertAlmostEqual(relative_start_gain(0.50, 150), 0.50)
+        self.assertAlmostEqual(relative_start_gain(0.50, -5), 0.0)
+
+    def test_ramp_up_from_relative_start_to_full_bg(self):
+        from music_gate import RampedLayerGain, relative_start_gain
+        g = RampedLayerGain(fade_out_s=0.5, fade_in_s=0.08, ramp_up_s=2.0)
+        sr = 48000
+        target = 0.40
+        start = relative_start_gain(target, 10)
+        x = np.ones((480, 2), dtype=np.float32) * 0.5
+        y = g.process(x, sr, True, target, True, start, 0.5)
+        self.assertIsNotNone(y)
+        # Finish the 80 ms fade-in -> hold stage at relative start 0.04 (10% of 40%).
+        for _ in range(100):
+            if g.stage == "hold":
+                break
+            g.process(x, sr, True, target, True, start, 0.5)
+        self.assertEqual(g.stage, "hold")
+        self.assertAlmostEqual(g.ramp.current, 0.04, places=4)
+        # Finish the 0.5 s hold -> ramp-up stage; level still ~0.04 at handoff.
+        for _ in range(100):
+            if g.stage != "hold":
+                break
+            g.process(x, sr, True, target, True, start, 0.5)
+        self.assertEqual(g.stage, "rampup")
+        self.assertAlmostEqual(g.ramp.current, 0.04, places=3)
+        # Finish the 2 s ramp -> steady at 100% of Bg target (0.40).
+        for _ in range(300):
+            if g.stage == "steady":
+                break
+            g.process(x, sr, True, target, True, start, 0.5)
+        self.assertEqual(g.stage, "steady")
+        self.assertAlmostEqual(g.ramp.current, target, places=3)
+
+
 class HarmoChronoGateTests(unittest.TestCase):
     def test_early_speech_exit_default_holds_through_music(self):
         d = MusicGateDecision()

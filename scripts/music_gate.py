@@ -48,6 +48,17 @@ MUSIC_DUCK_ATTACK_S = 0.2
 MUSIC_DUCK_RELEASE_S = 0.6
 
 
+def relative_start_gain(target_gain: float, start_percent: float) -> float:
+    """Ramp-up hold level as a percentage of the live target (Bg) level.
+
+    Start % is relative to the configured Bg target, never absolute output:
+    target 0.40 with Start 10% -> 0.04 hold; Start 100% -> 0.40. Always in [0, target].
+    """
+    t = max(0.0, float(target_gain))
+    pct = max(0.0, min(100.0, float(start_percent)))
+    return max(0.0, min(t, t * pct / 100.0))
+
+
 def _mel_scale(freq: float) -> float:
     return 1127.0 * math.log(1.0 + freq / 700.0)
 
