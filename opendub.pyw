@@ -5921,17 +5921,19 @@ class OpenDubApp(_TkStub):
         self.sp_maxseg.grid(row=0, column=1, sticky="w", padx=(4, 0))
         self.sp_maxseg.bind("<FocusOut>", self._on_maxseg_change)
         self.sp_maxseg.bind("<Return>", self._on_maxseg_change)
+        rampbox = ttk.Frame(right)
+        rampbox.grid(row=0, column=2, sticky="w", padx=(10, 0))
         self.v_ramp_up = tk.BooleanVar(value=bool(self.cfg.get("ramp_up", True)))
-        self.chk_ramp_up = ttk.Checkbutton(right, text=_t("Ramp up"), variable=self.v_ramp_up,
+        self.chk_ramp_up = ttk.Checkbutton(rampbox, text=_t("Ramp up"), variable=self.v_ramp_up,
                                            command=self._on_ramp_up_toggle)
-        self.chk_ramp_up.grid(row=0, column=2, sticky="w", padx=(10, 0))
-        self._info_btn(right, *INFO_TIPS["rampup"]).grid(row=0, column=3, sticky="w", padx=(1, 0))
+        self.chk_ramp_up.pack(side="left")
+        self._info_btn(rampbox, *INFO_TIPS["rampup"]).pack(side="left", padx=(1, 0))
         self.v_ramp_after_music = tk.BooleanVar(value=bool(self.cfg.get("ramp_up_after_music", True)))
         self.chk_ramp_after_music = ttk.Checkbutton(
-            right, text=_t("After music"), variable=self.v_ramp_after_music,
+            rampbox, text=_t("After music"), variable=self.v_ramp_after_music,
             command=self._on_ramp_after_music_toggle)
-        self.chk_ramp_after_music.grid(row=0, column=4, sticky="w", padx=(10, 0))
-        self._info_btn(right, *INFO_TIPS["aftermusic"]).grid(row=0, column=5, sticky="w", padx=(1, 0))
+        self.chk_ramp_after_music.pack(side="left", padx=(8, 0))
+        self._info_btn(rampbox, *INFO_TIPS["aftermusic"]).pack(side="left", padx=(1, 0))
         self._update_chunk_ramp_ui()
         self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
@@ -5940,17 +5942,19 @@ class OpenDubApp(_TkStub):
         self.sp_silence.grid(row=1, column=1, sticky="w", padx=(4, 0), pady=(2, 0))
         self.sp_silence.bind("<FocusOut>", self._on_silence_change)
         self.sp_silence.bind("<Return>", self._on_silence_change)
+        ovbox = ttk.Frame(right)
+        ovbox.grid(row=1, column=2, sticky="w", padx=(10, 0), pady=(4, 0))
         self.v_overlap_on = tk.BooleanVar(value=bool(self.cfg.get("use_overlap", True)))
-        self.chk_overlap = ttk.Checkbutton(right, text=_t("Overlap (s):"), variable=self.v_overlap_on,
+        self.chk_overlap = ttk.Checkbutton(ovbox, text=_t("Overlap (s):"), variable=self.v_overlap_on,
                                            command=self._on_overlap_toggle)
-        self.chk_overlap.grid(row=1, column=2, sticky="w", padx=(10, 0), pady=(4, 0))
+        self.chk_overlap.pack(side="left")
         self.v_overlap = tk.StringVar(value=f"{chunk_overlap_seconds(self.cfg):g}")
-        self.sp_overlap = ttk.Spinbox(right, from_=0.1, to=0.85, increment=0.05, textvariable=self.v_overlap,
+        self.sp_overlap = ttk.Spinbox(ovbox, from_=0.1, to=0.85, increment=0.05, textvariable=self.v_overlap,
                                       width=4, command=self._on_overlap_change)
-        self.sp_overlap.grid(row=1, column=3, sticky="w", padx=(4, 0), pady=(2, 0))
+        self.sp_overlap.pack(side="left", padx=(4, 0))
         self.sp_overlap.bind("<FocusOut>", self._on_overlap_change)
         self.sp_overlap.bind("<Return>", self._on_overlap_change)
-        self._info_btn(right, *INFO_TIPS["overlap"]).grid(row=1, column=4, sticky="w", padx=(1, 0), pady=(2, 0))
+        self._info_btn(ovbox, *INFO_TIPS["overlap"]).pack(side="left", padx=(1, 0))
         self._sync_overlap_ui()
         r2 = ttk.Frame(e)
         r2.pack(anchor="w", fill="x", pady=(3, 0))
