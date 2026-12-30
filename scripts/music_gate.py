@@ -6,8 +6,9 @@ Live policy (opt-in; default off):
   - Window music entry: >= 60% of frames have music >= 0.50 and speech <= 10% (singing allowed).
   - Enter bypass after 3 consecutive music windows.
   - While bypassed, stay while music stays >= 50% of the window (even with singing/vocals or
-    false speech spikes inside music). Once music drops below 50%, sustained speech (2 consecutive
-    speech windows) exits to dubbing; otherwise 4 consecutive sub-50% windows (~1 s) leave bypass.
+    false speech spikes inside music). Short music drops/silence keep the layer active too;
+    once music drops below 50%, sustained speech (2 consecutive speech windows) exits to dubbing.
+    There is no timeout exit on silence/music gaps, so the original-audio layer does not flap.
     "normal" and "dub" both mean normal dubbing (no bypass).
 
 This module is pure CPU inference (tiny 2.3 MB ONNX model) and does not touch audio routing;
@@ -39,7 +40,6 @@ MUSIC_MAX_SPEECH_FRAC = 0.10
 MUSIC_HOLD_FRAC = 0.50
 BYPASS_ENTER_WINDOWS = 3
 BYPASS_SPEECH_EXIT_WINDOWS = 2
-BYPASS_EXIT_WINDOWS = 4
 
 
 def _mel_scale(freq: float) -> float:
@@ -128,7 +128,6 @@ class MusicGateDecision:
         hold_music_frac: float = MUSIC_HOLD_FRAC,
         enter_windows: int = BYPASS_ENTER_WINDOWS,
         speech_exit_windows: int = BYPASS_SPEECH_EXIT_WINDOWS,
-        exit_windows: int = BYPASS_EXIT_WINDOWS,
     ):
         self.speech_window_frac = float(speech_window_frac)
         self.music_window_frac = float(music_window_frac)
@@ -136,14 +135,12 @@ class MusicGateDecision:
         self.hold_music_frac = float(hold_music_frac)
         self.enter_windows = int(enter_windows)
         self.speech_exit_windows = int(speech_exit_windows)
-        self.exit_windows = int(exit_windows)
         self.reset()
 
     def reset(self):
         self.state = "normal"
         self._music_streak = 0
         self._speech_streak = 0
-        self._neutral_streak = 0
 
     def update(self, speech_frac: float, singing_frac: float, music_frac: float) -> dict:
         """Consume one window's frame fractions; return new state + metrics."""
@@ -155,22 +152,16 @@ class MusicGateDecision:
                 # Music remains active: stay bypassed through vocals/singing and isolated
                 # speech-head spikes inside music (FireRed fires on some music windows).
                 self._speech_streak = 0
-                self._neutral_streak = 0
             elif is_speech:
-                self._neutral_streak = 0
                 self._speech_streak += 1
                 if self._speech_streak >= self.speech_exit_windows:
                     self.state = "dub"
                     self._speech_streak = 0
             else:
+                # Music gaps/silence: keep the original-audio layer active; no timeout exit.
                 self._speech_streak = 0
-                self._neutral_streak += 1
-                if self._neutral_streak >= self.exit_windows:
-                    self.state = "normal"
-                    self._neutral_streak = 0
         else:
             self._speech_streak = 0
-            self._neutral_streak = 0
             if is_speech:
                 self.state = "dub"
                 self._music_streak = 0

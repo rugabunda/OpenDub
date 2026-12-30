@@ -2637,8 +2637,13 @@ class DubEngine:
             self._gate_in = np.zeros(0, dtype=np.float32)
         if not enabled:
             self._set_music_gate_state("off", quiet=True)
-        elif getattr(self, "_gate_state", "off") == "off":
-            self._gate_state = "normal"
+            if IS_WIN and not self.audio_bypass_active():
+                self._stop_bypass_passthrough()
+        else:
+            if getattr(self, "_gate_state", "off") == "off":
+                self._gate_state = "normal"
+            if IS_WIN and (self._target or {}).get("mode") == "app":
+                self._start_bypass_passthrough()   # pre-warm selected-app capture/output
 
     def _set_music_gate_state(self, new_state: str, detail=None, quiet: bool = False):
         old = getattr(self, "_gate_state", "off")
@@ -2757,7 +2762,8 @@ class DubEngine:
                 if active:
                     if getattr(self, "_sink_switched", False):
                         self._start_bypass_passthrough()
-                else:
+                elif not (mode == "app" and bool((getattr(self, "cfg", None) or {}).get("music_passthrough"))):
+                    # Music passthrough pre-warms this thread in App mode so transitions don't pause.
                     self._stop_bypass_passthrough()
             else:
                 if active:
@@ -2832,14 +2838,21 @@ class DubEngine:
             out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
                          output_device_index=dev["index"], frames_per_buffer=1024)
             self._win_pass_out = out
-            self.log(f"audio bypass: selected-app passthrough started (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
-            while (not ev.is_set() and not self.stop_ev.is_set() and self.audio_bypass_active()):
+            self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
+            while not ev.is_set() and not self.stop_ev.is_set():
+                keepalive = bool(self.cfg.get("music_passthrough")) and (self._target or {}).get("mode") == "app"
+                if not keepalive and not self.audio_bypass_active():
+                    break
                 tgt = self._target or {}
                 if tgt.get("mode") != "app" or int(tgt.get("pid") or 0) != pid:
                     break
+                # Drain continuously: when the gate is idle this keeps the loopback stream live
+                # (no device startup pause); audio is written only while original-layer bypass is active.
                 a = cap.read()
                 if len(a) == 0:
                     time.sleep(0.005)
+                    continue
+                if not self.audio_bypass_active():
                     continue
                 a = np.asarray(a, dtype=np.float32)
                 if a.ndim == 1:
@@ -2895,6 +2908,8 @@ class DubEngine:
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self._threads.append(t)
+        if IS_WIN and self.cfg.get("music_passthrough") and self._target.get("mode") == "app":
+            self._start_bypass_passthrough()       # pre-warm original-audio layer capture/output
 
     def stop(self, join_timeout: float = 4.0):
         if self.recorder is not None:
@@ -3007,6 +3022,8 @@ class DubEngine:
                 self.log(f"capture: switching live to app mode (pid {new['pid']}) — original-audio passthrough "
                          "active (only this PID audible)")
             else:
+                if IS_WIN and self.cfg.get("music_passthrough"):
+                    self._start_bypass_passthrough()   # pre-warm for the new app PID
                 self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, "
                          "dubbing continues")
         elif new["mode"] == "mic":

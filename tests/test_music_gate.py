@@ -44,10 +44,15 @@ class MusicGateTests(unittest.TestCase):
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "bypass")
-        # no-speech music drop below 0.50 for 4 consecutive windows -> normal
-        for _ in range(3):
+        # brief music dips/silence do NOT exit bypass (no timeout flapping)
+        for _ in range(10):
             self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "bypass")
-        self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "normal")
+            self.assertEqual(d.update(0.0, 0.0, 0.0)["state"], "bypass")
+        # a single speech window is not enough; two consecutive speech windows (music <0.5) exit
+        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
+        self.assertEqual(d.update(0.0, 0.0, 0.0)["state"], "bypass")  # resets streak
+        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
+        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "dub")
 
     def test_mixed_speech_windows_do_not_enter_bypass(self):
         d = MusicGateDecision()
