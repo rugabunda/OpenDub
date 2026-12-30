@@ -117,7 +117,26 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **Replay evidence (CPU-only, no Whisper rerun):** new `scripts/replay_saved_guards.py` re-applies `TextGuardState` to saved Window A sequence chunks with placeholder audio (no model load). B7 replay of all four saved sequences matched recorded outputs exactly (**1,603 chunks, 0 changes**). B8 changed **only 4 exact label chunks and no normal text**: live5 large-v3 364→**362 emitted** (credit 376.58 s, music 3226.84 s), live5 medium 365→**363 emitted** (CTA 41.88 s & 608.24 s), live4 large-v3 391→391 (0 changes), legacy translate 363→363 (0 changes). Exact-chunk audit at 0.7 and greedy each had 3 source-label hits (music/credit/CTA). Artifacts: installed untracked `recordings/window-b-20261229/guard-replay/{B7_replay,B8_replay}.json`.
 - **Tests:** **155/155 unit tests pass** with `CUDA_VISIBLE_DEVICES=""`; new unit cases prove exact labels are dropped, overlap-stripped label matches, sentences like `الموسيقى هادئة`/`اشتركوا في القناة الآن` are never dropped, and B7 still accepts labels.
 - **Deferred temperature follow-up (user request, 2026-12-29):** **`temperature=0.6` and `0.8` have not been tested**; test them later with the same 5-seed protocol. Default stays **0.7** (`0.0`, `0.3`, `0.7` tested).
-- **Next open test:** B0–B6 live-mode `transcribe` baseline sequences + transcribe-mode manifest.
+- **Next open test:** completed in section L below.
+
+### L. B0–B6 live-mode `transcribe` baselines on live5 + separate transcribe manifest (2026-12-29)
+
+- **Sequences:** ran `replay_pipeline.py sequence` on `debug-live5-20261227-1943` with `--task transcribe --language auto` for **B0–B6** at both **large-v3** and **medium** (OpenDub stopped, GPU idle). Results/artifacts: `recordings/window-b-20261229/sequences/`, `baseline_sequence_summary.json`. Existing Window A B7 files were reused as reference; B8 guard replay already recorded.
+- **large-v3 counts vs B7** (all 400 chunks; rows differ vs B7):
+  - B0: **374 emitted, 39 overlap-removed, 4 overlap-only, 22 duplicate-skipped, 2 collapsed; 20 emitted label hits; 82 rows differ**. B0 still emits CTA/music/credit hallucinations and duplicates (`اشتركوا في القناة`, `موسيقى`, `ترجمة نانسي قنقر`) heavily.
+  - B1 = B2: **369 emitted, 30 empty, 30 retry_used, 37 overlap-removed, 1 overlap-only, 2 collapsed; 4 emitted label hits; 9 rows differ**.
+  - B3 = B4 = B5 = B6 = B7: **364 emitted, 35 empty, 38 overlap-removed, 1 overlap-only, 2 collapsed; 2 emitted label hits; 0 row diffs vs B7**. B8 guard replay: **362 emitted, 2 labels dropped, 0 normal changes**.
+- **medium counts vs B7** (all 400 chunks):
+  - B0: **385 emitted, 13 duplicate-skipped, 12 retry, 4 collapsed, 30 overlap-removed, 2 overlap-only; 8 emitted label hits; 95 rows differ**.
+  - B1: **366 emitted, 33 retry, 33 empty, 27 overlap-removed, 1 duplicate, 2 collapsed; 3 label hits; 9 rows differ**.
+  - B2: **368 emitted, 33 retry, 31 empty, 27 overlap-removed, 1 duplicate, 2 collapsed; 3 label hits; 8 rows differ**.
+  - B3: **365 emitted, 35 empty, 27 overlap-removed, 2 retries, 2 collapsed; 3 label hits; 2 rows differ** (extra CTA hallu at 3235.84 s and different text at 3244.84 s).
+  - B4: **365 emitted, 35 empty, 27 overlap-removed, 1 retry, 1 collapsed; 2 label hits; 1 row differs** (3244.84 s CTA-prefixed hallucination).
+  - B5: **365 emitted, 35 empty, 27 overlap-removed, 1 retry, 2 collapsed; 2 label hits; 2 rows differ** (3235.84 s, 3244.84 s).
+  - B6: **365 emitted, 35 empty, 27 overlap-removed, 1 retry, 1 collapsed; 2 label hits; 1 row differs** (3244.84 s).
+  - B7: **365 emitted, 35 empty, 27 overlap-removed, 1 retry, 1 collapsed; 2 pure label hits (CTA 41.88/608.24 s)**; B8 replay drops those 2 → **363 emitted, 0 pure label hits**.
+- **Takeaway:** B0 baseline is noisy on live-mode Arabic source (many label/outro hallucination dubs and duplicates); B1/B2 remove most but still leak labels; B3–B7 are stable/identical on large-v3 and differ only on 1–2 medium music/chant chunks; B8 removes the remaining exact pure labels. Note: some medium wall timings were collected while the user's separate CPU/GPU build was active, so treat those timings as confounded; emitted/guard counts are deterministic from saved rows.
+- **Transcribe-mode manifest built:** `recordings/window-b-20261229/manifest-transcribe/manifest.json` — **140 clips**, `task="transcribe"`, `language="ar"`, split 86 dev / 54 holdout, same clip IDs/ranges/SHA-256 as frozen `refinement-bench-20261227/manifest.json` (frozen manifest untouched). Labels/references are empty and need separate transcribe-mode labeling/run before accuracy scoring.
 
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
