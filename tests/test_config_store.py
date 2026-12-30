@@ -90,7 +90,7 @@ class ConfigStoreTests(unittest.TestCase):
         ramp = normalize_config({}, DEFAULTS, UI_LANGS)
         self.assertFalse(ramp["music_ramp_enabled"])
         self.assertEqual(ramp["music_ramp_start_percent"], 10)
-        self.assertEqual(ramp["music_ramp_hold_seconds"], 12.0)
+        self.assertEqual(ramp["music_ramp_hold_seconds"], 15.0)
         ramp_bad = normalize_config({"music_ramp_start_percent": 150, "music_ramp_hold_seconds": -5},
                                     DEFAULTS, UI_LANGS)
         self.assertEqual(ramp_bad["music_ramp_start_percent"], 100)
