@@ -18,6 +18,7 @@ class LanguageState:
         self.switch_candidate = None
         self._dur_chunk = 0.0
         self._lock_now = self.lang != "auto"
+        self._candidate_logged = None
 
     def is_auto(self) -> bool:
         return self.lang == "auto"
@@ -43,7 +44,8 @@ class LanguageState:
             if det:
                 if self.lang_arg is None:
                     self.lang_arg = det
-                    emit(f"auto language detected: {det} (confidence {det_p:.2f}, unlocked — follows audio)")
+                    self._candidate_logged = None
+                    emit(f"auto language detected: {det} (confidence {det_p:.2f}, unlocked - follows audio)")
                 elif det != self.lang_arg:
                     strong = det_p >= 0.95 and dur_s >= 2.5
                     pair = det_p >= 0.90 and dur_s >= 2.0 and self.switch_candidate == det
@@ -51,13 +53,24 @@ class LanguageState:
                         old = self.lang_arg
                         self.lang_arg = det
                         self.switch_candidate = None
+                        self._candidate_logged = None
                         emit(f"source language switched: {old} → {self.lang_arg} (confidence {det_p:.2f})")
                     elif det_p >= 0.90 and dur_s >= 2.0:
                         self.switch_candidate = det
+                        if self._candidate_logged != ("pending", det):
+                            self._candidate_logged = ("pending", det)
+                            emit(f"auto language candidate: {det} (confidence {det_p:.2f}, {dur_s:.1f}s) - "
+                                 f"keeping {self.lang_arg}; one more agreeing chunk may switch")
                     else:
                         self.switch_candidate = None
+                        if det_p >= 0.60 and self._candidate_logged != ("low", det):
+                            self._candidate_logged = ("low", det)
+                            emit(f"auto language candidate: {det} (confidence {det_p:.2f}, {dur_s:.1f}s) - "
+                                 f"keeping {self.lang_arg}; switch needs >=0.95 over >=2.5s or two agreeing "
+                                 f"chunks >=0.90 over >=2.0s")
                 else:
                     self.switch_candidate = None
+                    self._candidate_logged = None
             use_language = self.lang_arg
         return use_language, lock_now
 

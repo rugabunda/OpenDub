@@ -57,6 +57,27 @@ class LanguageStateTests(unittest.TestCase):
         self.assertEqual(wm.calls, 0)
         self.assertIsNotNone(st.callback())
 
+    def test_unlocked_candidate_reports_before_switching_without_spam(self):
+        st = LanguageState("auto")
+        logs = []
+        wm = _FakeWM([
+            ("ar", 0.95, 0.0),   # initial detection
+            ("en", 0.86, 0.0),   # low candidate, keeps ar and reports once
+            ("en", 0.87, 0.0),   # same candidate tier -> no repeat log
+            ("en", 0.92, 0.0),   # pending pair candidate, reports once
+            ("en", 0.93, 0.0),   # second agreeing chunk -> switches and logs
+        ])
+        used = []
+        for _ in range(5):
+            u, _ = st.prepare_chunk(wm, None, 4.0, lang_lock_cfg=False, log=logs.append)
+            used.append(u)
+        self.assertEqual(used, ["ar", "ar", "ar", "ar", "en"])
+        low = [l for l in logs if "auto language candidate: en" in l and "confidence 0.86" in l]
+        self.assertEqual(len(low), 1)
+        self.assertEqual(sum(1 for l in logs if "auto language candidate: en" in l), 2)
+        self.assertTrue(any("source language switched: ar → en" in l for l in logs))
+        self.assertTrue(any("one more agreeing chunk may switch" in l for l in logs))
+
     def test_uncertain_first_info_keeps_auto_and_fixed_language_never_switches(self):
         st = LanguageState("auto")
         logs = []
