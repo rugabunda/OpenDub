@@ -75,6 +75,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(normalize_config({"mt_same_lang_bypass": True}, DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
         self.assertEqual(normalize_config({"mt_same_lang_bypass": "Transcript with Bypass MT"},
                                           DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
+        bypass_cfg = normalize_config({"mt_same_lang_bypass": True, "lang_lock": True}, DEFAULTS, UI_LANGS)
+        self.assertFalse(bypass_cfg["lang_lock"])
         self.assertEqual(same_lang_bypass_mode("garbage"), "off")
         self.assertEqual(normalize_config({}, DEFAULTS, UI_LANGS)["mt_model"], "Q8_0")
         self.assertEqual(normalize_config({"mt_model": " Q4_K_M "}, DEFAULTS, UI_LANGS)["mt_model"], "Q4_K_M")

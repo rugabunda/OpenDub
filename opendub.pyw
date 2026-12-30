@@ -142,8 +142,8 @@ from chunker import (  # noqa: E402
     OverlapState,
 )
 from config_store import (  # noqa: E402
-    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, same_lang_bypass_mode,
-    should_bypass_mt, target_uses_mt,
+    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, same_lang_bypass_enabled,
+    same_lang_bypass_mode, should_bypass_mt, target_uses_mt,
 )
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
@@ -3204,7 +3204,9 @@ class DubEngine:
                         self.log("translator server not ready — chunk skipped")
                     continue
             use_language, _lock_now = lang_state.prepare_chunk(
-                wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log,
+                wm, audio, dur,
+                lang_lock_cfg=bool(self.cfg.get("lang_lock", True)) and not same_lang_bypass_enabled(self.cfg),
+                log=self.log,
                 bypass=bool(self._mt_bypass_ev.is_set() and self.cfg.get("mt_same_lang_bypass")))
             offer_info = lang_state.callback(log=self.log)
             try:
@@ -6919,10 +6921,11 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
 
     def _update_lang_lock_state(self, *_):
-        """Lock only applies to Auto; disable it (and dim it) when an explicit source language is chosen."""
+        """Lock only applies to Auto unlocked detection; disable it for explicit source or bypass."""
         try:
             auto = LANG_CODE_BY_LABEL.get(self.v_lang.get().strip(), "AUTO") == "AUTO"
-            if auto:
+            bypass = same_lang_bypass_enabled(self.cfg)
+            if auto and not bypass:
                 self.chk_lang_lock.state(["!disabled"])
             else:
                 self.chk_lang_lock.state(["disabled"])
@@ -8642,6 +8645,16 @@ class OpenDubApp(_TkStub):
         """Original checkbox: original-audio bypass + automatic transcript log on same language."""
         mode = "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off"
         self.cfg["mt_same_lang_bypass"] = mode
+        if mode == "bypass":
+            # Bypass must stay unlocked so Auto can detect a new language and resume dubbing.
+            try:
+                if getattr(self, "v_lang_lock", None) is not None and self.v_lang_lock.get():
+                    self.v_lang_lock.set(False)
+                self.cfg["lang_lock"] = False
+                if self.engine is not None:
+                    self.engine.cfg["lang_lock"] = False
+            except Exception:
+                pass
         if self.engine is not None:
             try:
                 self.engine.cfg["mt_same_lang_bypass"] = mode
@@ -8649,10 +8662,15 @@ class OpenDubApp(_TkStub):
                     self.engine.clear_mt_bypass()
             except Exception:
                 pass
+        try:
+            self._update_lang_lock_state()
+        except Exception:
+            pass
         if mode == "off":
             self._ui_log("same-language bypass: off — normal dubbing resumed; Hy-MT3/TTS and Demucs background active")
         else:
-            self._ui_log("same-language bypass: on — skip Hy-MT3/TTS, pass through only the selected app (Demucs muted), and log transcript")
+            self._ui_log("same-language bypass: on — skip Hy-MT3/TTS, pass through only the selected app (Demucs muted), "
+                         "log transcript; source Lock disabled (Auto follows language changes)")
         self._save_cfg()
 
     def _apply_english_mt_live(self, want, why=None):

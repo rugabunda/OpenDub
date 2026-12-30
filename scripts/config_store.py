@@ -104,6 +104,8 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     ul = str(cfg.get("ui_lang") or "auto").strip().lower()
     cfg["ui_lang"] = ul if (ul == "auto" or ul in ui_lang_codes) else "auto"
     cfg["lang_lock"] = bool(cfg.get("lang_lock", True))
+    if cfg["mt_same_lang_bypass"] != "off":
+        cfg["lang_lock"] = False       # bypass needs unlocked Auto to detect a new language
     cfg["capture_mode"] = str(cfg.get("capture_mode") or "app").strip().lower()
     if cfg["capture_mode"] not in ("app", "loopback", "mic"):
         cfg["capture_mode"] = "app"
