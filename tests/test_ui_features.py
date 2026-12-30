@@ -275,8 +275,8 @@ class UIFeaturesTests(unittest.TestCase):
 
     def test_music_ramp_handlers_update_cfg_and_engine(self):
         d = SimpleNamespace(
-            cfg={"music_ramp_enabled": False, "music_ramp_start_percent": 15,
-                 "music_ramp_hold_seconds": 8.0},
+            cfg={"music_ramp_enabled": False, "music_ramp_start_percent": 10,
+                 "music_ramp_hold_seconds": 12.0},
             engine=SimpleNamespace(cfg={}), logs=[], saved=0,
             lbl_music_ramp_start=SimpleNamespace(config=lambda **kw: setattr(d, "lbl", kw.get("text"))),
             _ui_log=lambda s: d.logs.append(s),
@@ -286,7 +286,7 @@ class UIFeaturesTests(unittest.TestCase):
         op_mod.OpenDubApp._on_music_ramp_toggle(d)
         self.assertTrue(d.cfg["music_ramp_enabled"])
         self.assertTrue(d.engine.cfg["music_ramp_enabled"])
-        self.assertIn("holds 8 s", d.logs[-1])
+        self.assertIn("holds 12 s", d.logs[-1])
         d.v_music_ramp_start = SimpleNamespace(get=lambda: 37.6)
         op_mod.OpenDubApp._on_music_ramp_start_change(d)
         self.assertEqual(d.cfg["music_ramp_start_percent"], 38)
@@ -329,7 +329,7 @@ class UIFeaturesTests(unittest.TestCase):
 
         d = SimpleNamespace(
             cfg={"music_passthrough": False, "music_ramp_enabled": True,
-                 "music_ramp_start_percent": 15, "music_ramp_hold_seconds": 8.0},
+                 "music_ramp_start_percent": 10, "music_ramp_hold_seconds": 12.0},
             engine=SimpleNamespace(cfg={}, set_music_passthrough=lambda on: None),
             logs=[], saved=0, _music_ramp_pref=True,
             v_music_passthrough=_Var(False), v_music_ramp=_Var(False),
