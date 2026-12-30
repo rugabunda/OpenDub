@@ -51,6 +51,8 @@ class InfoTipsTests(unittest.TestCase):
         self.assertIn("~5 GB", bg_tip)
         self.assertIn("RAM", bg_tip)
         self.assertIn("8.4 GB", bg_tip)
+        self.assertIn("removes ALL vocals", bg_tip)
+        self.assertIn("sung vocals/lyrics", bg_tip)
         self.assertIn("low-RAM", bg_tip)
         self.assertIn("Use GPU", bg_tip)
         self.assertIn("Setup / Models", bg_tip)

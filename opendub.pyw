@@ -8193,7 +8193,10 @@ class OpenDubApp(_TkStub):
                             "Deleting disables diarization until Download."),
                 "background": ("Background voice remover (Demucs, ~158 MB)",
                                "App mode only: Demucs (HT-Demucs vocals model) removes voices and plays the "
-                               "music/noise bed under the dub. First bed appears after ~9-15 s.\n\n"
+                               "music/noise bed under the dub. First bed appears after ~9-15 s.\n"
+                               "Important: Demucs removes ALL vocals — including sung vocals/lyrics in songs — "
+                               "so it strips vocals from music and leaves only instrumental music/noise under "
+                               "the dub (sung lyrics are not preserved).\n\n"
                                "- CPU (default): no extra VRAM, but uses ~5 GB of system RAM (measured ~4.9 GiB "
                                "working set; private memory up to ~9.3 GiB). Low-RAM PCs (e.g. 8 GB) may not "
                                "be able to run background separation — leave it off or use GPU mode.\n"

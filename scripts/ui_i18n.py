@@ -918,7 +918,7 @@ _INFO_EN = [
     "Audio input device OpenDub listens to (a system loopback or monitor source). Refresh rescans devices.",
     "The running app whose audio is captured (and muted in App mode), e.g. your browser or player.",
     "Output device for the dubbed speech. Pick a separate device or headphones if you don't want the original to leak.",
-    "App mode only: Demucs (HT-Demucs) removes voices and plays the music/noise bed under the dub. First bed appears after ~9–15 s. CPU (default) uses no VRAM, but needs ~5 GB of system RAM (working set ~4.9 GiB; private memory up to ~9.3 GiB) — low-RAM PCs (e.g. 8 GB) may not be able to run it. GPU (optional) uses ~8.4 GB free VRAM instead and needs onnxruntime-gpu — tick 'Use GPU' in Setup / Models.",
+    "App mode only: Demucs (HT-Demucs) removes voices and plays the music/noise bed under the dub. First bed appears after ~9–15 s. Important: Demucs removes ALL vocals — including sung vocals/lyrics in songs — so it will strip vocals from music and leave only instrumental music/noise under the dub. CPU (default) uses no VRAM, but needs ~5 GB of system RAM (working set ~4.9 GiB; private memory up to ~9.3 GiB) — low-RAM PCs (e.g. 8 GB) may not be able to run it. GPU (optional) uses ~8.4 GB free VRAM instead and needs onnxruntime-gpu — tick 'Use GPU' in Setup / Models.",
     "Timbre for the dub. Presets and cloned reference clips work with every target language — the spoken language follows Target language.",
     "Per chunk, picks a male/female voice from the selected voice bank that matches the detected speaker; keeps your chosen voice if its gender fits.",
     "Tracks speakers across the session with polyvoice and assigns each a different bank voice, gender-matched on first detection.",

@@ -36,7 +36,7 @@ After the initial runtime and model downloads, speech processing stays on your m
 - **Speaks 10 target languages.** English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, and Chinese — plus **Auto**, which follows your PC's language when supported and otherwise falls back to English.
 - **Clones voices across languages.** By default, **Realtime clone (unlimited live speakers)** clones a fresh voice from every chunk's live speech; **Realtime clone (up to 8 live speakers)** locks one ~8 s profile per tracked speaker (selecting it automatically enables diarization; unchecking diarization switches to **Realtime clone (1 live speaker)** with one shared profile). You can also use the bundled voice, 20 included reference clips, or your own 3–30 s clip. The reference supplies the timbre; **Target language** determines what language it speaks.
 - **Adapts to multiple speakers.** Optional CPU voice gender matching and session speaker diarization can choose different preset voices as speakers change.
-- **Keeps the atmosphere.** In App mode, an optional HT-Demucs vocals separator removes original speech and plays the remaining background music/noise bed underneath the dub.
+- **Keeps the atmosphere.** In App mode, an optional HT-Demucs vocals separator removes original speech and plays the remaining background music/noise bed underneath the dub. Note: Demucs removes **all** vocals, including sung vocals/lyrics in songs — only instrumental music/noise remains in the background bed.
 - **Changes most things live.** Retarget capture, change the dub language or English translation route, adjust volumes, toggle source-language lock or speaker modes, and turn the background layer on or off without restarting the session.
 - **Fits your desktop.** Dark or light frameless interface in **11 UI languages**: all 10 dub languages plus Arabic. Every setting has a click-only **(i)** card explaining what it does — no hover popups.
 
@@ -242,7 +242,7 @@ Understanding where audio comes from — and where the original goes — prevent
 
 Available when **Keep background music/noise (voices removed — App mode)** is on and capture is in **App mode**:
 
-- Uses the **HT-Demucs FT vocals specialist ONNX** model to estimate vocals and computes an instrumental/residual bed (`mix − vocals`) so music, room tone, and ambience remain under the translated speech.
+- Uses the **HT-Demucs FT vocals specialist ONNX** model to estimate vocals and computes an instrumental/residual bed (`mix − vocals`) so music, room tone, and ambience remain under the translated speech. **It removes all vocals, including sung vocals/lyrics in songs** — only instrumental music/noise remains under the dub.
 - Runs **on CPU by default** (8 ONNX threads) with streaming overlap-add (7.8 s analysis windows, 5.85 s hops). Expect the first bed segment after roughly **9–15 s** (longer on first model load), then a continuous stream.
 - **Bg** controls bed playback volume live; **Vol** controls dub volume independently. Both are 0–100%.
 - **Memory use:** CPU mode (default, 8 threads) uses no GPU VRAM but needs roughly **5 GB of system RAM** for the Demucs session (measured ~4.9 GiB working set, up to ~9.3 GiB private commit after the first window), so low-RAM machines (e.g. 8 GB total) may not be able to run background separation. GPU mode uses ~**8.4 GB VRAM** instead of that system RAM (plus onnxruntime-gpu).
