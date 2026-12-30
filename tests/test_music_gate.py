@@ -7,8 +7,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from music_gate import (  # noqa: E402
-    ExponentialGainRamp, RampedLayerGain, MusicGateDecision, MusicGateStream, kaldi_fbank_int16,
-    DEFAULT_WINDOW_S, DEFAULT_HOP_S,
+    ExponentialGainRamp, RampedLayerGain, DuckGain, MusicGateDecision, MusicGateStream,
+    kaldi_fbank_int16, DEFAULT_WINDOW_S, DEFAULT_HOP_S, MUSIC_MAX_SPEECH_FRAC,
+    BYPASS_ENTER_WINDOWS, MUSIC_DUCK_GAIN,
 )
 
 
@@ -28,8 +29,10 @@ class _FakeGate:
 class MusicGateTests(unittest.TestCase):
     def test_music_hysteresis_and_sustained_speech_exit(self):
         d = MusicGateDecision()
-        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "normal")
-        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "normal")
+        self.assertEqual(MUSIC_MAX_SPEECH_FRAC, 0.03)
+        self.assertEqual(BYPASS_ENTER_WINDOWS, 5)
+        for _ in range(4):
+            self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "normal")
         r = d.update(0.0, 0.0, 1.0)
         self.assertEqual(r["state"], "bypass")
         self.assertTrue(r["changed"])
@@ -42,9 +45,9 @@ class MusicGateTests(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
         self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "dub")
-        # re-entry requires 3 consecutive music windows
-        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
-        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
+        # re-entry requires 5 consecutive music windows
+        for _ in range(4):
+            self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "bypass")
         # brief music dips/silence do NOT exit bypass (no timeout flapping)
         for _ in range(10):
@@ -61,11 +64,15 @@ class MusicGateTests(unittest.TestCase):
     def test_mixed_speech_windows_do_not_enter_bypass(self):
         d = MusicGateDecision()
         for _ in range(5):
-            d.update(0.20, 0.0, 1.0)   # too much speech -> not clear music
+            d.update(0.05, 0.0, 1.0)   # >3% speech -> not clear music
         self.assertEqual(d.state, "normal")
         for _ in range(5):
             d.update(0.50, 0.0, 0.0)   # speech
         self.assertEqual(d.state, "dub")
+        d2 = MusicGateDecision()
+        for _ in range(4):
+            self.assertEqual(d2.update(0.03, 0.0, 0.8)["state"], "normal")
+        self.assertEqual(d2.update(0.03, 0.0, 0.8)["state"], "bypass")
 
     def test_stream_cadence_and_arbitrary_block_sizes(self):
         gate = _FakeGate()
@@ -156,6 +163,20 @@ class MusicGateTests(unittest.TestCase):
         y = env.process(np.ones((50, 1), dtype=np.float32), sr, True, 0.50, False, 0.15, 8.0)
         self.assertAlmostEqual(float(y[-1, 0]), 0.50, places=4)
         self.assertEqual(env.stage, "steady")
+
+    def test_duck_gain_smooth_attack_and_release(self):
+        self.assertEqual(MUSIC_DUCK_GAIN, 0.25)
+        d = DuckGain()
+        sr = 100  # 10 ms/sample: 0.2 s attack = 20 samples, 0.6 s release = 60
+        ones = lambda n: np.ones((n, 1), dtype=np.float32)
+        y = d.process(ones(20), sr, True)
+        self.assertAlmostEqual(float(y[-1, 0]), 0.25, places=4)
+        self.assertTrue(d.ducking)
+        y2 = d.process(ones(5), sr, True)
+        np.testing.assert_allclose(y2, 0.25, atol=1e-5)
+        y3 = d.process(ones(60), sr, False)
+        self.assertAlmostEqual(float(y3[-1, 0]), 1.0, places=4)
+        self.assertFalse(d.ducking)
 
     def test_fbank_shape_and_determinism(self):
         audio = (np.sin(np.arange(8000) * 0.05) * 16000).astype(np.int16)

@@ -3,8 +3,8 @@
 Live policy (opt-in; default off):
   - Run the official FireRedVAD AED ONNX on rolling 1.5 s windows every 0.25 s of 16 kHz mono audio.
   - Window speech: >= 30% of frames have speech >= 0.40.
-  - Window music entry: >= 60% of frames have music >= 0.50 and speech <= 10% (singing allowed).
-  - Enter bypass after 3 consecutive music windows.
+  - Window music entry: >= 60% of frames have music >= 0.50 and speech <= 3% (singing allowed).
+  - Enter bypass after 5 consecutive music windows (~1.25 s sustained music).
   - While bypassed, stay while music stays >= 50% of the window (even with singing/vocals or
     false speech spikes inside music). Short music drops/silence keep the layer active too;
     once music drops below 50%, sustained speech (6 consecutive speech windows, ~1.5 s) exits to
@@ -36,10 +36,13 @@ SINGING_FRAME_THR = 0.45
 MUSIC_FRAME_THR = 0.50
 SPEECH_WINDOW_FRAC = 0.30
 MUSIC_WINDOW_FRAC = 0.60
-MUSIC_MAX_SPEECH_FRAC = 0.10
+MUSIC_MAX_SPEECH_FRAC = 0.03
 MUSIC_HOLD_FRAC = 0.50
-BYPASS_ENTER_WINDOWS = 3
+BYPASS_ENTER_WINDOWS = 5
 BYPASS_SPEECH_EXIT_WINDOWS = 6
+MUSIC_DUCK_GAIN = 0.25
+MUSIC_DUCK_ATTACK_S = 0.2
+MUSIC_DUCK_RELEASE_S = 0.6
 
 
 def _mel_scale(freq: float) -> float:
@@ -312,6 +315,41 @@ class RampedLayerGain:
             else:
                 break
         return self._cat(parts)
+
+
+class DuckGain:
+    """Smooth multiplier for ducking the passthrough layer while dubbing plays over music.
+
+    Post-multiplies the RampedLayerGain output, so Start % / Hold / Ramp (s) / Bg tracking stay
+    independent. Ducks to duck_gain over attack_s when enabled; releases to 1.0 over release_s.
+    """
+
+    def __init__(self, duck_gain: float = MUSIC_DUCK_GAIN, attack_s: float = MUSIC_DUCK_ATTACK_S,
+                 release_s: float = MUSIC_DUCK_RELEASE_S, floor: float = 1e-4):
+        self.duck_gain = max(0.0, min(1.0, float(duck_gain)))
+        self.attack_s = max(0.01, float(attack_s))
+        self.release_s = max(0.01, float(release_s))
+        self.ramp = ExponentialGainRamp(duration_s=self.release_s, floor=floor)
+        self.reset()
+
+    def reset(self):
+        self.ramp.set_immediate(1.0)
+        self.ducking = False
+
+    def process(self, samples, sr: int, duck: bool):
+        """Scale samples by the smooth duck envelope (1.0 <-> duck_gain)."""
+        x = np.asarray(samples, dtype=np.float32)
+        if len(x) == 0:
+            return x
+        duck = bool(duck)
+        if duck != self.ducking:
+            self.ducking = duck
+            self.ramp.ramp_to(self.duck_gain if duck else 1.0, int(sr),
+                              duration_s=self.attack_s if duck else self.release_s)
+        y = self.ramp.apply(x)
+        if y is None:
+            return x * np.float32(self.duck_gain if duck else 1.0)
+        return y
 
 
 class MusicGateDecision:

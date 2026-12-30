@@ -551,6 +551,11 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertNotIn("auto language candidate", d.txt.content)
         self.assertIn("auto language candidate", d._session_log[1])
         self.assertIn("auto language candidate", d._log_fh.getvalue())
+        # Music-gate window/duck diagnostics use the same hidden-until-Verbose tier.
+        self.assertTrue(App._is_verbose_log_line(
+            "05:00:00 music gate window: speech 0% / singing 0% / music 100% -> bypass | dub idle"))
+        self.assertTrue(App._is_verbose_log_line(
+            "05:00:00 music gate duck: on — dubbing overlaps music; pass-through layer at 25% of its ramp/Bg gain"))
 
     def test_background_device_toggle_cpu_and_ready_gpu(self):
         d = _DummyApp()

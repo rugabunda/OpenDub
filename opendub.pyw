@@ -169,7 +169,9 @@ from model_recommend import recommend_models, describe_recommendation, default_l
 from text_guard import TextGuardState  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from language_state import LanguageState  # noqa: E402
-from music_gate import WindowMusicGate, MusicGateStream, ExponentialGainRamp, RampedLayerGain  # noqa: E402
+from music_gate import (  # noqa: E402
+    WindowMusicGate, MusicGateStream, ExponentialGainRamp, RampedLayerGain, DuckGain, MUSIC_DUCK_GAIN,
+)
 from music_gate import DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -2811,6 +2813,11 @@ class DubEngine:
                 self.stop_ev.wait(0.3)
                 continue
             for res in results:
+                self.log(
+                    f"music gate window: speech {res.get('speech_frac', 0) * 100:.0f}% / "
+                    f"singing {res.get('singing_frac', 0) * 100:.0f}% / "
+                    f"music {res.get('music_frac', 0) * 100:.0f}% -> {res.get('state')}"
+                    f" | dub {'playing' if self.playing.is_set() else 'idle'}")
                 new = res.get("state")
                 old = getattr(self, "_gate_state", "off")
                 if new == old:
@@ -3026,6 +3033,8 @@ class DubEngine:
             self._win_pass_out = out
             self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
             layer_gain = RampedLayerGain(0.5, 0.08, 1.0)
+            duck_gain = DuckGain()
+            duck_prev = False
             while not ev.is_set() and not self.stop_ev.is_set():
                 keepalive = bool(self.cfg.get("music_passthrough")) and (self._target or {}).get("mode") == "app"
                 if not keepalive and not self.audio_bypass_active():
@@ -3065,8 +3074,18 @@ class DubEngine:
                 elif ch >= 2:
                     a = a[:, :2]
                 chunk_out = layer_gain.process(a, sr, active, gain_target, ramp_enabled, start_gain, hold_s)
+                duck_active = bool(active and self.music_gate_active() and not self.mt_bypass_active()
+                                   and self.playing.is_set())
+                if duck_active != duck_prev:
+                    duck_prev = duck_active
+                    self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
+                             f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
                 if chunk_out is not None:
+                    chunk_out = duck_gain.process(chunk_out, sr, duck_active)
                     out.write(chunk_out.astype(np.float32).tobytes())
+                elif layer_gain.stage == "idle":
+                    duck_gain.reset()
+                    duck_prev = False
         except Exception as e:
             if not ev.is_set() and not self.stop_ev.is_set():
                 self.log(f"audio bypass: passthrough unavailable: {_short_err(e)}")
@@ -6373,7 +6392,9 @@ class OpenDubApp(_TkStub):
     @staticmethod
     def _is_verbose_log_line(stamped) -> bool:
         """Diagnostic lines that are always stored/logged but shown in the UI only in Verbose mode."""
-        return "auto language candidate:" in str(stamped)
+        s = str(stamped)
+        return ("auto language candidate:" in s or "music gate window:" in s
+                or "music gate duck:" in s)
 
     def _show_log_line(self, stamped) -> bool:
         return bool(self.cfg.get("verbose_log", False)) or not self._is_verbose_log_line(stamped)
@@ -7529,7 +7550,7 @@ class OpenDubApp(_TkStub):
                 pass
         self._save_cfg()
         self._refresh_log_view()   # reveal hidden older diagnostics too, or hide them again
-        self._ui_log("verbose logging: on — showing stored diagnostics (language candidates)"
+        self._ui_log("verbose logging: on — showing stored diagnostics (language candidates, music-gate windows/ducking)"
                      if val else "verbose logging: off — hidden diagnostics are still logged to file")
 
     def _on_lang_lock_change(self, *_):
