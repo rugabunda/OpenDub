@@ -348,6 +348,19 @@ class UIFeaturesTests(unittest.TestCase):
         op_mod.OpenDubApp._on_music_ramp_hold_change(d)
         self.assertEqual(d.cfg["music_ramp_hold_seconds"], 120.0)
         self.assertEqual(d.v_music_ramp_hold.get(), "120")
+        d.v_music_ramp_seconds = _SV("2.5")
+        op_mod.OpenDubApp._on_music_ramp_seconds_change(d)
+        self.assertEqual(d.cfg["music_ramp_seconds"], 2.5)
+        self.assertEqual(d.engine.cfg["music_ramp_seconds"], 2.5)
+        self.assertEqual(d.v_music_ramp_seconds.get(), "2.5")
+        d.v_music_ramp_seconds = _SV("99")
+        op_mod.OpenDubApp._on_music_ramp_seconds_change(d)
+        self.assertEqual(d.cfg["music_ramp_seconds"], 8.0)
+        self.assertEqual(d.v_music_ramp_seconds.get(), "8")
+        d.v_music_ramp_seconds = _SV("0.01")
+        op_mod.OpenDubApp._on_music_ramp_seconds_change(d)
+        self.assertEqual(d.cfg["music_ramp_seconds"], 0.1)
+        self.assertEqual(d.v_music_ramp_seconds.get(), "0.1")
 
     def test_music_ramp_requires_passthrough_and_restores_preference(self):
         class _W:
@@ -373,6 +386,7 @@ class UIFeaturesTests(unittest.TestCase):
             chk_music_ramp=_W(), lbl_music_ramp_start_title=_W(),
             sc_music_ramp_start=_W(), lbl_music_ramp_start=_W(),
             lbl_music_ramp_hold_title=_W(), sp_music_ramp_hold=_W(),
+            lbl_music_ramp_seconds_title=_W(), sp_music_ramp_seconds=_W(),
             _ui_log=lambda s: d.logs.append(s),
             _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
         )
@@ -382,7 +396,8 @@ class UIFeaturesTests(unittest.TestCase):
         op_mod.OpenDubApp._update_music_ramp_ui(d)
         self.assertTrue(d.chk_music_ramp.states[-1] == ("disabled",))
         for w in (d.lbl_music_ramp_start_title, d.sc_music_ramp_start, d.lbl_music_ramp_start,
-                  d.lbl_music_ramp_hold_title, d.sp_music_ramp_hold):
+                  d.lbl_music_ramp_hold_title, d.sp_music_ramp_hold,
+                  d.lbl_music_ramp_seconds_title, d.sp_music_ramp_seconds):
             self.assertEqual(w.states[-1], ("disabled",))
 
         # Enabling pass-through restores the remembered ramp-on preference.

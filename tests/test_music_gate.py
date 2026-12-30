@@ -137,6 +137,18 @@ class MusicGateTests(unittest.TestCase):
         self.assertAlmostEqual(float(y[-1, 0]), env.ramp.floor, places=6)
         self.assertIsNone(env.process(ones(5), sr, False, 0.0, True, 0.15, 1.0))
 
+    def test_ramped_layer_gain_custom_ramp_seconds(self):
+        env = RampedLayerGain(fade_out_s=0.5, fade_in_s=0.01, ramp_up_s=1.0)
+        env.ramp_up_s = 2.0
+        sr = 100  # 10 ms/sample: 1 fade-in, 0 hold, 200 ramp
+        ones = lambda n: np.ones((n, 1), dtype=np.float32)
+        env.process(ones(1), sr, True, 1.0, True, 0.5, 0.0)
+        env.process(ones(100), sr, True, 1.0, True, 0.5, 0.0)
+        self.assertEqual(env.stage, "rampup")      # half-way through a 2 s ramp
+        y = env.process(ones(100), sr, True, 1.0, True, 0.5, 0.0)
+        self.assertAlmostEqual(float(y[-1, 0]), 1.0, places=4)
+        self.assertEqual(env.stage, "steady")
+
     def test_ramped_layer_gain_default_hold_and_disabled_behavior(self):
         env = RampedLayerGain()
         sr = 100
