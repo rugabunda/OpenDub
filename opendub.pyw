@@ -6065,13 +6065,13 @@ class OpenDubApp(_TkStub):
         self.lbl_state = ttk.Label(ctrl, text=_t("idle"))
         self.lbl_state.pack(side="left", padx=(10, 0))
         self._record_mode_disp_to_key = {
-            _t("Off"): "off",
+            _t("Record Off"): "off",
             _t("Record output"): "output",
             _t("What you Hear"): "hear",
         }
         self._record_mode_key_to_disp = {v: k for k, v in self._record_mode_disp_to_key.items()}
         cur_record_mode = record_mode_value(self.cfg.get("record_mode", "off"))
-        self.v_record_mode = tk.StringVar(value=self._record_mode_key_to_disp.get(cur_record_mode, _t("Off")))
+        self.v_record_mode = tk.StringVar(value=self._record_mode_key_to_disp.get(cur_record_mode, _t("Record Off")))
         recrow = ttk.Frame(leftbar)
         recrow.grid(row=1, column=0, sticky="w", pady=(2, 0))
         self.cb_record_mode = ttk.Combobox(
@@ -6547,7 +6547,7 @@ class OpenDubApp(_TkStub):
             return "off"
 
     def _on_record_mode_change(self, *_):
-        """Drop menu: Off / Record output (dub voice) / What you Hear (full output device mix)."""
+        """Drop menu: Record Off / Record output (dub voice) / What you Hear (full output device mix)."""
         mode = self._record_mode_ui_key()
         old = record_mode_value(self.cfg.get("record_mode", "off"))
         self.cfg["record_mode"] = mode

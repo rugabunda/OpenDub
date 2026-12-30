@@ -207,7 +207,7 @@ class UIFeaturesTests(unittest.TestCase):
 
         d = SimpleNamespace(
             cfg={"record_mode": "off"}, engine=None,
-            _record_mode_disp_to_key={"Off": "off", "Record output": "output", "What you Hear": "hear"},
+            _record_mode_disp_to_key={"Record Off": "off", "Record output": "output", "What you Hear": "hear"},
             _output_recorder=Rec(), logs=[], saved=0,
             _recording_meta=lambda c: {},
             _ui_log=lambda s: d.logs.append(s),
@@ -224,7 +224,7 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertEqual(d.cfg["record_mode"], "hear")
         self.assertTrue(d.cfg["record_output"])
         self.assertIn("what you hear: on", d.logs[-1])
-        choose("Off")
+        choose("Record Off")
         self.assertEqual(d.cfg["record_mode"], "off")
         self.assertFalse(d.cfg["record_output"])
 
