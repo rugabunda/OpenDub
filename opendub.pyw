@@ -5285,21 +5285,21 @@ class OpenDubApp(_TkStub):
         self._update_fit()
         self._update_lang_lock_state()
 
-        # controls: status line above the Start/Stop + Record output row
+        # controls: Start/Stop button with status to its right, Record output underneath
         bar = ttk.Frame(frm)
         bar.pack(fill="x", pady=(4, 2))
         leftbar = ttk.Frame(bar)
         leftbar.pack(side="left", anchor="n")
-        self.lbl_state = ttk.Label(leftbar, text=_t("idle"))
-        self.lbl_state.grid(row=0, column=0, sticky="w")
         ctrl = ttk.Frame(leftbar)
-        ctrl.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        ctrl.grid(row=0, column=0, sticky="w")
         self.btn_toggle = ttk.Button(ctrl, text=_t("▶  Start dubbing"), command=self._toggle, style="Accent.TButton")
         self.btn_toggle.pack(side="left")
+        self.lbl_state = ttk.Label(ctrl, text=_t("idle"))
+        self.lbl_state.pack(side="left", padx=(10, 0))
         self.v_record_output = tk.BooleanVar(value=bool(self.cfg.get("record_output", False)))
-        self.chk_record_output = ttk.Checkbutton(ctrl, text=_t("Record output"), variable=self.v_record_output,
+        self.chk_record_output = ttk.Checkbutton(leftbar, text=_t("Record output"), variable=self.v_record_output,
                                                  command=self._on_record_output_toggle)
-        self.chk_record_output.pack(side="left", padx=(10, 0))
+        self.chk_record_output.grid(row=1, column=0, sticky="w", pady=(2, 0))
         # voice level meter with the volume slider directly beneath it: meter and slider share the same
         # grid column (identical left/right edges, 230 px); "Vol 100%" sits to the left, outside the meter
         right = ttk.Frame(bar)
