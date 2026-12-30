@@ -384,7 +384,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `gender_match` / `speaker_voices` | `false` / `false` | Per-chunk gender voice matching / session speaker voice assignment |
 | `collapse_repeats` | `true` | Whisper repetition-loop guard |
 | `keep_background` / `keep_background_device` | `false` / `"cpu"` | Music/noise bed in App mode; device `"cuda"` opts into GPU separation (also toggle **Use GPU** in Setup / Models; requires onnxruntime-gpu, ~8 GB free VRAM, CPU fallback) |
-| `verbose_log` | `false` | **Verbose** footer checkbox: adds diagnostic log detail such as sub-threshold Auto language-change candidates (`auto language candidate: …`); off by default keeps only initial language detection and actual switches |
+| `verbose_log` | `false` | **Verbose** footer checkbox: controls whether stored diagnostics (such as sub-threshold Auto language-change candidates, `auto language candidate: …`) are shown in the visible log. Diagnostics are always recorded in the session buffer / **Log to file** even when hidden; enabling Verbose reveals older events too |
 | `ui_lang` / `dark` | `"auto"` / `true` | UI code (`"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ru"`, `"ja"`, `"ko"`, `"zh"`, `"ar"`, or `"auto"`) and dark theme |
 | `auto_server` | `true` | Auto-start and watch the local TTS server |
 | `auto_update` | `false` | Automatically install updates found by the periodic checker |

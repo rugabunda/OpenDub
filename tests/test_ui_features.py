@@ -1,4 +1,5 @@
 import inspect
+import io
 import json
 import queue
 import sys
@@ -18,12 +19,26 @@ from test_server_cancel import mod as op_mod  # noqa: E402
 class _FakeTxt:
     def __init__(self):
         self.calls = []
+        self.content = ""
 
     def configure(self, **kw):
         self.calls.append(("configure", kw.get("state")))
 
     def delete(self, a, b):
         self.calls.append(("delete", a, b))
+        self.content = ""
+
+    def insert(self, index, text):
+        self.content += text
+
+    def see(self, index):
+        pass
+
+    def yview(self, *args):
+        return (0.0, 1.0)
+
+    def index(self, spec):
+        return "1.0"
 
 
 class _DummyApp:
@@ -82,6 +97,67 @@ class UIFeaturesTests(unittest.TestCase):
             ("configure", "normal"), ("delete", "1.0", "end"), ("configure", "disabled"),
         ])
         self.assertEqual(d._session_log, [])
+
+    def test_verbose_log_lines_hidden_but_persisted_and_revealed_on_toggle(self):
+        class LogApp:
+            def __init__(self):
+                self.cfg = {"verbose_log": False, "log_to_file": False}
+                self.txt = _FakeTxt()
+                self._session_log = []
+                self._log_lock = threading.RLock()
+                self._log_fh = io.StringIO()
+                self._log_path = "fake.log"
+                self.saved = 0
+                self.ui_logs = []
+                self.engine = None
+                self.v_verbose = SimpleNamespace(get=lambda: self.cfg["verbose_log"])
+
+            def _log_at_bottom(self):
+                return True
+
+            def _save_cfg(self):
+                self.saved += 1
+
+            def _ui_log(self, s):
+                self.ui_logs.append(s)
+
+            def _is_verbose_log_line(self, line):
+                return op_mod.OpenDubApp._is_verbose_log_line(line)
+
+            def _show_log_line(self, line):
+                return op_mod.OpenDubApp._show_log_line(self, line)
+
+            def _insert_log_line(self, line):
+                return op_mod.OpenDubApp._insert_log_line(self, line)
+
+            def _refresh_log_view(self):
+                return op_mod.OpenDubApp._refresh_log_view(self)
+
+        d = LogApp()
+        App = op_mod.OpenDubApp
+        App._append_log(d, "normal startup line")
+        App._append_log(d, "auto language candidate: en (confidence 0.86, 4.0s) - keeping ar; switch needs 0.95/2.5s")
+        self.assertIn("normal startup line", d.txt.content)
+        self.assertNotIn("auto language candidate", d.txt.content)
+        # Session buffer and log file retain hidden verbose lines even with Verbose off.
+        self.assertEqual(len(d._session_log), 2)
+        self.assertIn("auto language candidate", d._session_log[1])
+        self.assertIn("auto language candidate", d._log_fh.getvalue())
+        # Enabling Verbose reveals older stored candidate events in the visible log.
+        d.cfg["verbose_log"] = True
+        d.v_verbose = SimpleNamespace(get=lambda: True)
+        App._on_verbose_toggle(d)
+        self.assertTrue(d.cfg["verbose_log"])
+        self.assertEqual(d.saved, 1)
+        self.assertIn("normal startup line", d.txt.content)
+        self.assertIn("auto language candidate", d.txt.content)
+        # Disabling hides them again from the UI, but they remain stored/logged.
+        d.cfg["verbose_log"] = False
+        d.v_verbose = SimpleNamespace(get=lambda: False)
+        App._on_verbose_toggle(d)
+        self.assertNotIn("auto language candidate", d.txt.content)
+        self.assertIn("auto language candidate", d._session_log[1])
+        self.assertIn("auto language candidate", d._log_fh.getvalue())
 
     def test_background_device_toggle_cpu_and_ready_gpu(self):
         d = _DummyApp()

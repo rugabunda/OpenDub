@@ -2826,8 +2826,9 @@ class DubEngine:
             self.log(f"whisper load failed: {e}{hint}")
             self.stop_ev.set()
             return
-        lang_state = LanguageState(cfg.get("lang") or "ar",
-                                   verbose=bool(cfg.get("verbose_log", False)))  # shared locked/unlocked Auto logic
+        # Always generate candidate-language diagnostics: they are stored in the session buffer and
+        # log file; the UI log only displays them when Verbose is enabled (can be toggled later).
+        lang_state = LanguageState(cfg.get("lang") or "ar", verbose=True)  # shared locked/unlocked Auto logic
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
@@ -3036,7 +3037,6 @@ class DubEngine:
                     if not self.stop_ev.is_set():
                         self.log("translator server not ready — chunk skipped")
                     continue
-            lang_state.verbose = bool(self.cfg.get("verbose_log", False))
             use_language, _lock_now = lang_state.prepare_chunk(
                 wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log)
             offer_info = lang_state.callback(log=self.log)
@@ -5598,8 +5598,15 @@ class OpenDubApp(_TkStub):
         except Exception:
             return True
 
-    def _append_log(self, line):
-        stamped = time.strftime("%H:%M:%S ") + str(line)
+    @staticmethod
+    def _is_verbose_log_line(stamped) -> bool:
+        """Diagnostic lines that are always stored/logged but shown in the UI only in Verbose mode."""
+        return "auto language candidate:" in str(stamped)
+
+    def _show_log_line(self, stamped) -> bool:
+        return bool(self.cfg.get("verbose_log", False)) or not self._is_verbose_log_line(stamped)
+
+    def _insert_log_line(self, stamped):
         at_bottom = self._log_at_bottom()
         top_index = None
         if not at_bottom:
@@ -5617,13 +5624,35 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         self.txt.configure(state="disabled")
+
+    def _refresh_log_view(self):
+        """Redraw the visible log from the session buffer using the current Verbose filter."""
+        try:
+            with self._log_lock:
+                lines = [ln for ln in self._session_log if self._show_log_line(ln)]
+        except Exception:
+            lines = []
+        try:
+            self.txt.configure(state="normal")
+            self.txt.delete("1.0", "end")
+            if lines:
+                self.txt.insert("end", "\n".join(lines) + "\n")
+            self.txt.see("end")
+            self.txt.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _append_log(self, line):
+        stamped = time.strftime("%H:%M:%S ") + str(line)
+        # Always persist every line (including hidden verbose diagnostics) in the session buffer and
+        # log file; only the visible log honors the Verbose filter.
         try:
             with self._log_lock:
                 self._session_log.append(stamped)
                 if len(self._session_log) > 6000:
                     del self._session_log[:-4000]
                 if self._log_fh is None and bool(self.cfg.get("log_to_file", False)):
-                    self._open_log_file()          # dumps the whole current session, incl. this line
+                    self._open_log_file()          # dumps the whole current session, incl. hidden lines
                 elif self._log_fh is not None:
                     self._log_fh.write(stamped + "\n")
                     self._log_fh.flush()
@@ -5635,6 +5664,8 @@ class OpenDubApp(_TkStub):
                 pass
             self._log_fh = None
             self._log_path = ""
+        if self._show_log_line(stamped):
+            self._insert_log_line(stamped)
 
     def _on_clear_log(self):
         """Clear the visible log box and in-memory session buffer (open log files keep prior lines)."""
@@ -6656,8 +6687,9 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         self._save_cfg()
-        self._ui_log("verbose logging: on — extra diagnostics such as language candidates shown"
-                     if val else "verbose logging: off")
+        self._refresh_log_view()   # reveal hidden older diagnostics too, or hide them again
+        self._ui_log("verbose logging: on — showing stored diagnostics (language candidates)"
+                     if val else "verbose logging: off — hidden diagnostics are still logged to file")
 
     def _on_lang_lock_change(self, *_):
         """Source-language Lock toggled: save and apply to a live engine (Auto source only)."""
