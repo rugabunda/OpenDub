@@ -3137,6 +3137,7 @@ class DubEngine:
         hc_stream = None
         hc_label = ""
         hc_prev_on = False
+        hc_was_running = False
         hc_retry_t = 0.0
         hc_bed_on = False
         hc_fade = ExponentialGainRamp(0.3)
@@ -3189,6 +3190,16 @@ class DubEngine:
                 raw = raw[:, :2]
 
                 hc_on = bool(self.cfg.get("harmochrono_bed"))
+                active = self.music_layer_active()
+                hc_wanted = False
+                try:
+                    from harmochrono_live import should_process_harmochrono
+                    hc_wanted = should_process_harmochrono(
+                        hc_on, bool(self.cfg.get("keep_background")),
+                        (self._target or {}).get("mode") == "app",
+                        active, layer_gain.stage == "idle")
+                except Exception:
+                    hc_wanted = False
                 if hc_on != hc_prev_on:
                     if hc_stream is not None:
                         try:
@@ -3196,12 +3207,22 @@ class DubEngine:
                         except Exception:
                             pass
                     hc_prev_on = hc_on
+                    hc_was_running = False
                     hc_bed_on = False
                     hc_fade.set_immediate(0.0)
                     hc_duck.reset()
+                if not hc_wanted and hc_was_running:
+                    # Original layer / bypass / fade-out is active: keep this audio thread light;
+                    # restart the streaming separator fresh when the accompaniment bed is needed.
+                    if hc_stream is not None:
+                        try:
+                            hc_stream.reset()
+                        except Exception:
+                            pass
+                    hc_was_running = False
                 hc_acc = None
                 hc_voc = None
-                if hc_on:
+                if hc_wanted:
                     if hc_sep is None and time.monotonic() >= hc_retry_t:
                         try:
                             from harmochrono_live import (prepare_ort_gpu_overlay, load_harmochrono_separator,
@@ -3219,6 +3240,7 @@ class DubEngine:
                     if hc_sep is not None and hc_stream is not None:
                         try:
                             hc_acc, hc_voc = hc_stream.process(raw)
+                            hc_was_running = True
                         except Exception as e:
                             self.log(f"harmochrono processing error: {_short_err(e)}")
                             try:
@@ -3226,7 +3248,6 @@ class DubEngine:
                             except Exception:
                                 pass
 
-                active = self.music_layer_active()
                 layer_out = None
                 duck_active = False
                 if active or layer_gain.stage != "idle":
@@ -3353,10 +3374,19 @@ class DubEngine:
 
     def start(self):
         if self.recorder is not None:
-            try:
-                self.recorder.reset()
-            except Exception:
-                pass
+            # What you Hear may already be recording from the Start-button click (pre-dub source);
+            # keep that recording/timeline alive across engine startup instead of resetting it.
+            keep_hear = False
+            if self.cfg.get("record_mode") == "hear":
+                try:
+                    keep_hear = bool(self.recorder.is_active() or self.recorder.is_pending())
+                except Exception:
+                    keep_hear = False
+            if not keep_hear:
+                try:
+                    self.recorder.reset()
+                except Exception:
+                    pass
         self._app_sink_state = None
         if IS_WIN:
             self._pa = pa.PyAudio()
@@ -4537,8 +4567,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.raw_bypass_active() or self.mt_bypass_active():
-                    continue                      # raw/same-language passthrough: drop queued TTS
+                # Bypass mutes the dub in place (keeps cue position/timeline). If Bypass is turned
+                # off before the cue ends, playback resumes exactly where it would have been.
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -4555,14 +4585,16 @@ class DubEngine:
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
-                    while (pos < len(st) and not self.stop_ev.is_set()
-                           and not self.raw_bypass_active() and not self.mt_bypass_active()):
+                    while pos < len(st) and not self.stop_ev.is_set():
                         blk = st[pos:pos + 2048]
-                        vol = self.volume
-                        if vol < 0.999:
-                            blk = blk * vol
-                        if self.recorder is not None and self.cfg.get("record_mode") != "hear":
-                            self.recorder.feed(blk[:, 0], self.out_sr)
+                        if self.raw_bypass_active() or self.mt_bypass_active():
+                            blk = np.zeros_like(blk)     # muted, still paced through the device
+                        else:
+                            vol = self.volume
+                            if vol < 0.999:
+                                blk = blk * vol
+                            if self.recorder is not None and self.cfg.get("record_mode") != "hear":
+                                self.recorder.feed(blk[:, 0], self.out_sr)
                         out.write(blk.tobytes())
                         pos += 2048
                     if self.recorder is not None:
@@ -4625,8 +4657,7 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.raw_bypass_active() or self.mt_bypass_active():
-                    continue                      # raw/same-language passthrough: drop queued TTS
+                # Bypass mutes the dub in place; the cue keeps its position and resumes when off.
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -4644,15 +4675,17 @@ class DubEngine:
                     step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
                     t_next = time.time()
                     for k in range(0, len(au), step):
-                        if (self.stop_ev.is_set() or self.raw_bypass_active()
-                                or self.mt_bypass_active()):
+                        if self.stop_ev.is_set():
                             break
                         blk = au[k:k + step]
-                        vol = self.volume
-                        if vol < 0.999:
-                            blk = blk * vol
-                        if self.recorder is not None and self.cfg.get("record_mode") != "hear":
-                            self.recorder.feed(blk, self.out_sr)
+                        if self.raw_bypass_active() or self.mt_bypass_active():
+                            blk = np.zeros_like(blk)         # muted, timeline continues
+                        else:
+                            vol = self.volume
+                            if vol < 0.999:
+                                blk = blk * vol
+                            if self.recorder is not None and self.cfg.get("record_mode") != "hear":
+                                self.recorder.feed(blk, self.out_sr)
                         pcm = (np.clip(blk, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
                         proc.stdin.write(pcm)                # blocks only while pacat's pipe is full
                         proc.stdin.flush()
@@ -6928,6 +6961,103 @@ class OpenDubApp(_TkStub):
         except Exception:
             return "off"
 
+    def _early_output_device(self, p, want):
+        """Pick the playback device for pre-engine What you Hear loopback capture."""
+        wasapi = p.get_host_api_info_by_type(pa.paWASAPI)["index"]
+        want = (want or "").strip()
+        if want:
+            for i in range(p.get_device_count()):
+                d = p.get_device_info_by_index(i)
+                if (d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 1
+                        and not d.get("isLoopbackDevice", False) and d["name"] == want):
+                    return d
+        for i in range(p.get_device_count()):
+            d = p.get_device_info_by_index(i)
+            if (d.get("hostApi") == wasapi and d.get("maxOutputChannels", 0) >= 1
+                    and not d.get("isLoopbackDevice", False) and "Speakers" in d["name"]):
+                return d
+        try:
+            return p.get_default_output_device_info()
+        except Exception:
+            return None
+
+    def _early_hear_worker(self, output_name, stop_ev):
+        """Pre-engine What you Hear: record the selected playback device immediately on Start click."""
+        if not IS_WIN:
+            return
+        p = stream = None
+        try:
+            p = pa.PyAudio()
+            dev = self._early_output_device(p, output_name)
+            if dev is None:
+                raise RuntimeError("no output device found")
+            lb = DubEngine._find_output_loopback(p, dev)
+            if lb is None:
+                raise RuntimeError(f"no loopback for output device '{dev.get('name')}'")
+            sr = int(lb["defaultSampleRate"])
+            ch = max(1, int(lb.get("maxInputChannels") or 2))
+            stream = p.open(format=pa.paFloat32, channels=ch, rate=sr, input=True,
+                            input_device_index=lb["index"], frames_per_buffer=1024)
+            self._ui_log(f"what you hear: capturing output loopback ({lb['name']}, {sr} Hz x{ch})")
+            while not stop_ev.is_set():
+                if record_mode_value(self.cfg.get("record_mode", "off")) != "hear":
+                    break
+                raw = stream.read(1024, exception_on_overflow=False)
+                x = np.frombuffer(raw, dtype=np.float32).reshape(-1, ch).mean(axis=1)
+                self._output_recorder.feed(x, sr)
+        except Exception as e:
+            if not stop_ev.is_set():
+                self._ui_log(f"what you hear unavailable: {_short_err(e)}")
+        finally:
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+            if p is not None:
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
+
+    def _start_early_hear(self, cfg):
+        """Start What you Hear at Start-button click so the pre-dub source is in the same file."""
+        if not IS_WIN or record_mode_value((cfg or {}).get("record_mode", "off")) != "hear":
+            return False
+        try:
+            self._stop_early_hear()
+        except Exception:
+            pass
+        try:
+            res = self._output_recorder.start(meta=self._recording_meta(cfg), include_preroll=False,
+                                               label="what you hear")
+            if res.get("pending"):
+                self._ui_log("what you hear: on — recording current output now (pre-dub source included)")
+        except Exception as e:
+            self._ui_log(f"what you hear failed to start: {_short_err(e)}")
+            return False
+        ev = threading.Event()
+        self._early_hear_stop = ev
+        t = threading.Thread(target=self._early_hear_worker, args=(cfg.get("output", ""), ev),
+                             daemon=True, name="opendub-early-hear")
+        self._early_hear_thread = t
+        t.start()
+        return True
+
+    def _stop_early_hear(self, join: bool = True, timeout: float = 2.0):
+        ev = getattr(self, "_early_hear_stop", None)
+        t = getattr(self, "_early_hear_thread", None)
+        self._early_hear_stop = None
+        self._early_hear_thread = None
+        if ev is not None:
+            ev.set()
+        if join and t is not None and t is not threading.current_thread():
+            t.join(timeout=timeout)
+
     def _on_record_mode_change(self, *_):
         """Drop menu: Record off / Record output (dub voice) / What you Hear (full output device mix)."""
         mode = self._record_mode_ui_key()
@@ -6936,6 +7066,18 @@ class OpenDubApp(_TkStub):
         self.cfg["record_output"] = mode != "off"
         label = "what you hear" if mode == "hear" else "record output"
         running = self.engine is not None and not self.engine_busy
+        if mode != "hear" and hasattr(self, "_stop_early_hear"):
+            try:
+                self._stop_early_hear()
+            except Exception:
+                pass
+        if (self.engine is None and old == "hear" and mode != "hear"
+                and mode != "off" and hasattr(self, "_stop_early_hear")):
+            self._output_recorder.stop("recording mode changed")
+            self._output_recorder.reset()
+        if mode == "hear" and self.engine is None and bool(getattr(self, "engine_busy", False)) \
+                and hasattr(self, "_start_early_hear"):
+            self._start_early_hear(self.cfg)
         if mode == "off":
             self._output_recorder.stop("recording mode off")
             self._ui_log("recording mode: off")
@@ -9999,7 +10141,7 @@ class OpenDubApp(_TkStub):
             pct = int(round(float(self.cfg.get("music_ramp_start_percent", 10))))
             hold = float(self.cfg.get("music_ramp_hold_seconds", 15.0))
             ramp_s = float(self.cfg.get("music_ramp_seconds", 2.0))
-            self._ui_log(f"music ramp-up: on — each music entry fades in briefly to {pct}% (absolute), "
+            self._ui_log(f"music ramp-up: on — each music entry fades in briefly to {pct}% of Bg, "
                          f"holds {hold:g} s, then ramps over {ramp_s:g} s to 100% of current Bg "
                          "(applies on next music entry)")
         else:
@@ -10168,6 +10310,7 @@ class OpenDubApp(_TkStub):
             self.btn_toggle.config(text=_t("▶  Start dubbing"))
             self.lbl_state.config(text=_t("idle"))
             try:
+                self._stop_early_hear()
                 self._output_recorder.stop("dubbing stopped")
             except Exception:
                 pass
@@ -10243,6 +10386,7 @@ class OpenDubApp(_TkStub):
             self._dialog("OpenDub", "Voice choice not found — pick a listed voice or a custom clip.")
             return
         self._save_cfg()
+        self._start_early_hear(cfg)       # What you Hear begins immediately on Start (pre-dub source)
         self.engine_busy = True
         self.btn_toggle.config(text=_t("■  Stop"))
         self.lbl_state.config(text=_t("starting…"))
@@ -10273,6 +10417,11 @@ class OpenDubApp(_TkStub):
             ok = self._ensure_server()
             if not ok:
                 self._ui_log("TTS server could not be started — press 'Start TTS server'")
+                self._stop_early_hear()
+                try:
+                    self._output_recorder.stop("start failed")
+                except Exception:
+                    pass
                 self.ui_q.put(("state", "error: TTS server not running"))
                 self.ui_q.put(("btn_idle", True))
                 return
@@ -10281,6 +10430,11 @@ class OpenDubApp(_TkStub):
                 if not self._ensure_mt_server():
                     mt_spec = mt_model_spec(mt_model_key(cfg.get("mt_model")))
                     self._ui_log(f"translator server not ready ({mt_spec['label']}) — target language unavailable")
+                    self._stop_early_hear()
+                    try:
+                        self._output_recorder.stop("start failed")
+                    except Exception:
+                        pass
                     self.ui_q.put(("state", "error: translator not running"))
                     self.ui_q.put(("btn_idle", True))
                     return
@@ -10314,6 +10468,7 @@ class OpenDubApp(_TkStub):
             if target_uses_mt(resolve_target_code(cfg.get("target_lang")), cfg):
                 eng.mt_ready()
             self.engine = eng
+            self._stop_early_hear()       # hand the already-running What you Hear stream to DubEngine
             eng.start()
             rec_mode = record_mode_value(cfg.get("record_mode", "output" if cfg.get("record_output") else "off"))
             if rec_mode != "off":
@@ -10328,6 +10483,11 @@ class OpenDubApp(_TkStub):
             self.ui_q.put(("state", "listening — dubbing live"))
         except Exception as e:
             self._ui_log(f"start failed: {e}")
+            try:
+                self._stop_early_hear()
+                self._output_recorder.stop("start failed")
+            except Exception:
+                pass
             self.ui_q.put(("state", "error"))
             self.ui_q.put(("btn_idle", True))
         finally:
@@ -10346,6 +10506,7 @@ class OpenDubApp(_TkStub):
             return
         self._closing = True
         try:
+            self._stop_early_hear()
             self._output_recorder.stop("app closing")
         except Exception:
             pass

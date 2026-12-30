@@ -2014,30 +2014,31 @@ _RAW_BYPASS_LABEL = "Bypass"
 _RAW_BYPASS_INFO_EN = (
     "App mode only. While checked, you hear the selected app's original audio directly — no dubbing, "
     "translation, TTS, Demucs bed, music gate, or other effects; only Vol % applies. Whisper, Hy-MT3, "
-    "TTS and Demucs stay loaded (muted, not stopped); queued dub audio is dropped. Uncheck to resume "
+    "TTS and Demucs stay loaded (muted, not stopped); the current dub is muted in place and keeps its "
+    "position, resuming where it left off when unchecked, and queued dub audio is kept. Uncheck to resume "
     "normal dubbing live."
 )
 _RAW_BYPASS_T = {
     "es": ("Saltar",
-           "Solo modo App. Mientras está marcado, oyes el audio original de la app seleccionada directamente — sin doblaje, traducción, TTS, capa Demucs, puerta de música ni otros efectos; solo se aplica Vol %. Whisper, Hy-MT3, TTS y Demucs siguen cargados (silenciados, no detenidos); el audio de doblaje en cola se descarta. Desmárcalo para reanudar el doblaje normal en vivo."),
+           "Solo modo App. Mientras está marcado, oyes el audio original de la app seleccionada directamente — sin doblaje, traducción, TTS, capa Demucs, puerta de música ni otros efectos; solo se aplica Vol %. Whisper, Hy-MT3, TTS y Demucs siguen cargados (silenciados, no detenidos); el doblaje actual se silencia en su sitio y conserva su posición, reanudándose donde iba al desmarcar, y el audio en cola se conserva. Desmárcalo para reanudar el doblaje normal en vivo."),
     "fr": ("Contourner",
-           "Mode App uniquement. Coché, vous entendez directement l'audio d'origine de l'application sélectionnée — sans doublage, traduction, TTS, lit Demucs, portail musique ni autres effets ; seul Vol % s'applique. Whisper, Hy-MT3, TTS et Demucs restent chargés (coupés, pas arrêtés) ; l'audio de doublage en attente est abandonné. Décochez pour reprendre le doublage normal en direct."),
+           "Mode App uniquement. Coché, vous entendez directement l'audio d'origine de l'application sélectionnée — sans doublage, traduction, TTS, lit Demucs, portail musique ni autres effets ; seul Vol % s'applique. Whisper, Hy-MT3, TTS et Demucs restent chargés (coupés, pas arrêtés) ; le doublage en cours est coupé sur place et garde sa position, reprenant là où il en était au décochage, et l'audio en attente est conservé. Décochez pour reprendre le doublage normal en direct."),
     "de": ("Umgehen",
-           "Nur App-Modus. Wenn aktiviert, hörst du das Original-Audio der gewählten App direkt — ohne Dub, Übersetzung, TTS, Demucs-Bett, Musik-Gate oder andere Effekte; nur Vol % gilt. Whisper, Hy-MT3, TTS und Demucs bleiben geladen (stummgeschaltet, nicht gestoppt); wartender Dub-Audio wird verworfen. Deaktivieren, um normales Dubbing live fortzusetzen."),
+           "Nur App-Modus. Wenn aktiviert, hörst du das Original-Audio der gewählten App direkt — ohne Dub, Übersetzung, TTS, Demucs-Bett, Musik-Gate oder andere Effekte; nur Vol % gilt. Whisper, Hy-MT3, TTS und Demucs bleiben geladen (stummgeschaltet, nicht gestoppt); der aktuelle Dub wird an Ort und Stelle stummgeschaltet und behält seine Position, sodass er beim Deaktivieren dort weitermacht, wo er war; wartendes Dub-Audio bleibt erhalten. Deaktivieren, um normales Dubbing live fortzusetzen."),
     "it": ("Salta",
-           "Solo modalità App. Se selezionato, senti direttamente l'audio originale dell'app selezionata — senza doppiaggio, traduzione, TTS, letto Demucs, gate musicale o altri effetti; si applica solo Vol %. Whisper, Hy-MT3, TTS e Demucs restano caricati (muti, non fermati); l'audio di doppiaggio in coda viene scartato. Deseleziona per riprendere il doppiaggio normale in tempo reale."),
+           "Solo modalità App. Se selezionato, senti direttamente l'audio originale dell'app selezionata — senza doppiaggio, traduzione, TTS, letto Demucs, gate musicale o altri effetti; si applica solo Vol %. Whisper, Hy-MT3, TTS e Demucs restano caricati (muti, non fermati); il doppiaggio attuale viene silenziato sul posto e mantiene la posizione, riprendendo da dove era al deselezionamento, e l'audio in coda viene conservato. Deseleziona per riprendere il doppiaggio normale in tempo reale."),
     "pt": ("Ignorar",
-           "Somente modo App. Marcado, você ouve o áudio original do app selecionado diretamente — sem dublagem, tradução, TTS, camada Demucs, portão de música ou outros efeitos; apenas Vol % se aplica. Whisper, Hy-MT3, TTS e Demucs continuam carregados (silenciados, não parados); o áudio de dublagem em fila é descartado. Desmarque para retomar a dublagem normal ao vivo."),
+           "Somente modo App. Marcado, você ouve o áudio original do app selecionado diretamente — sem dublagem, tradução, TTS, camada Demucs, portão de música ou outros efeitos; apenas Vol % se aplica. Whisper, Hy-MT3, TTS e Demucs continuam carregados (silenciados, não parados); a dublagem atual é silenciada no lugar e mantém a posição, retomando de onde parou ao desmarcar, e o áudio em fila é preservado. Desmarque para retomar a dublagem normal ao vivo."),
     "ru": ("Обход",
-           "Только режим приложения. Когда включено, вы слышите исходное аудио выбранного приложения напрямую — без дубляжа, перевода, TTS, дорожки Demucs, музыкального гейта и других эффектов; применяется только Vol %. Whisper, Hy-MT3, TTS и Demucs остаются загруженными (приглушены, не остановлены); ожидающий звук дубляжа отбрасывается. Снимите флажок, чтобы возобновить обычный дубляж."),
+           "Только режим приложения. Когда включено, вы слышите исходное аудио выбранного приложения напрямую — без дубляжа, перевода, TTS, дорожки Demucs, музыкального гейта и других эффектов; применяется только Vol %. Whisper, Hy-MT3, TTS и Demucs остаются загруженными (приглушены, не остановлены); текущий дубляж приглушается на месте и сохраняет позицию, продолжая с того же места после снятия флажка, а ожидающий звук сохраняется. Снимите флажок, чтобы возобновить обычный дубляж."),
     "ja": ("バイパス",
-           "App モード限定。チェック中は選択したアプリの元の音声を直接聞けます — ダビング、翻訳、TTS、Demucs ベッド、音楽ゲート、その他のエフェクトなし。Vol % のみ適用されます。Whisper、Hy-MT3、TTS、Demucs は読み込まれたまま（ミュートのみ、停止しない）で、待機中のダブ音声は破棄されます。外すと通常のダビングをライブで再開します。"),
+           "App モード限定。チェック中は選択したアプリの元の音声を直接聞けます — ダビング、翻訳、TTS、Demucs ベッド、音楽ゲート、その他のエフェクトなし。Vol % のみ適用されます。Whisper、Hy-MT3、TTS、Demucs は読み込まれたまま（ミュートのみ、停止しない）で、現在のダブはその場でミュートされ位置を保つため、外すとその続きから再開します。待機中のダブ音声も保持されます。外すと通常のダビングをライブで再開します。"),
     "ko": ("우회",
-           "App 모드 전용. 선택하면 선택한 앱의 원본 오디오를 직접 듣습니다 — 더빙, 번역, TTS, Demucs 베드, 음악 게이트 또는 기타 효과 없음; Vol %만 적용됩니다. Whisper, Hy-MT3, TTS, Demucs는 로드된 상태로 유지(음소거만, 중지 안 함)되며 대기 중인 더빙 오디오는 버려집니다. 해제하면 일반 더빙이 실시간으로 재개됩니다."),
+           "App 모드 전용. 선택하면 선택한 앱의 원본 오디오를 직접 듣습니다 — 더빙, 번역, TTS, Demucs 베드, 음악 게이트 또는 기타 효과 없음; Vol %만 적용됩니다. Whisper, Hy-MT3, TTS, Demucs는 로드된 상태로 유지(음소거만, 중지 안 함)되며 현재 더빙은 제자리에서 음소거되고 위치를 유지해 해제 시 이어서 재생됩니다. 대기 중인 더빙 오디오도 보존됩니다. 해제하면 일반 더빙이 실시간으로 재개됩니다."),
     "zh": ("绕过",
-           "仅 App 模式。勾选后直接听到所选应用的原始音频——无配音、翻译、TTS、Demucs 底层、音乐门控或其他效果；仅应用 Vol %。Whisper、Hy-MT3、TTS 和 Demucs 保持已加载（仅静音，不停止）；排队的配音音频会被丢弃。取消勾选即可实时恢复普通配音。"),
+           "仅 App 模式。勾选后直接听到所选应用的原始音频——无配音、翻译、TTS、Demucs 底层、音乐门控或其他效果；仅应用 Vol %。Whisper、Hy-MT3、TTS 和 Demucs 保持已加载（仅静音，不停止）；当前配音会原地静音并保留位置，取消勾选后从原处继续，排队中的配音音频也会保留。取消勾选即可实时恢复普通配音。"),
     "ar": ("تجاوز",
-           "وضع App فقط. عند التحديد تسمع صوت التطبيق المحدد الأصلي مباشرةً — بلا دبلجة أو ترجمة أو TTS أو طبقة Demucs أو بوابة الموسيقى أو أي مؤثرات أخرى؛ يُطبّق Vol % فقط. يبقى Whisper وHy-MT3 وTTS وDemucs محمّلين (مكتومين لا متوقفين)؛ ويُهمل صوت الدبلجة المنتظر. ألغِ التحديد لاستئناف الدبلجة العادية مباشرةً."),
+           "وضع App فقط. عند التحديد تسمع صوت التطبيق المحدد الأصلي مباشرةً — بلا دبلجة أو ترجمة أو TTS أو طبقة Demucs أو بوابة الموسيقى أو أي مؤثرات أخرى؛ يُطبّق Vol % فقط. يبقى Whisper وHy-MT3 وTTS وDemucs محمّلين (مكتومين لا متوقفين)؛ تُكتم الدبلجة الحالية في مكانها وتحتفظ بموضعها لتستأنف من حيث توقفت عند إلغاء التحديد، ويُحتفظ بصوت الدبلجة المنتظر. ألغِ التحديد لاستئناف الدبلجة العادية مباشرةً."),
 }
 for _lang, (_lbl, _body) in _RAW_BYPASS_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({_RAW_BYPASS_LABEL: _lbl, _RAW_BYPASS_INFO_EN: _body})

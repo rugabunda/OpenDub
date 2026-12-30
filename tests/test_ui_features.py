@@ -360,6 +360,23 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("recrow = ttk.Frame(leftbar)", src)
         self.assertIn('self._info_btn(recrow, *INFO_TIPS["recordmode"]).pack(side="left"', src)
 
+    def test_what_you_hear_starts_on_start_click_and_survives_engine_start(self):
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("def _start_early_hear", src)
+        self.assertIn("def _early_hear_worker", src)
+        self.assertIn("def _stop_early_hear", src)
+        self.assertIn("recording current output now (pre-dub source included)", src)
+        i_toggle_early = src.index("self._start_early_hear(cfg)")
+        i_engine_thread = src.index("threading.Thread(target=self._start_engine", i_toggle_early)
+        self.assertLess(i_toggle_early, i_engine_thread)
+        self.assertIn("keep_hear = False", src)
+        self.assertIn("self.recorder.is_active() or self.recorder.is_pending()", src)
+        self.assertIn("hand the already-running What you Hear stream to DubEngine", src)
+        # raw/same-language bypass never stops the recorder; loopback captures it in the same file.
+        self.assertIn("def _on_raw_bypass_toggle", src)
+        self.assertIn("self._output_recorder.feed(x, sr)", src)
+        self.assertIn("self._output_recorder.feed(x, sr)", src)
+
     def test_music_gate_component_in_setup_inventory(self):
         old_m, old_c = op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN
         try:

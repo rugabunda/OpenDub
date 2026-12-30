@@ -64,6 +64,15 @@ class HarmoChronoStream:
         return np.concatenate(accs, axis=0), np.concatenate(vocs, axis=0)
 
 
+def should_process_harmochrono(enabled, keep_background, app_mode, layer_active, layer_idle):
+    """Run HarmoChrono only when its accompaniment bed can actually be played.
+
+    During original-music passthrough (or bypass/fade-out) the passthrough worker must stay
+    lightweight; running 10 ms GPU steps in the audio thread there caused periodic crackle.
+    """
+    return bool(enabled and keep_background and app_mode and not layer_active and layer_idle)
+
+
 def prepare_ort_gpu_overlay(log=None):
     """Prefer the app-local onnxruntime-gpu overlay (CUDA 13 + cuDNN 9) before importing ORT."""
     try:
