@@ -568,7 +568,7 @@ stops only the server/model process it started (`proc.terminate()` in `finally`,
 Tracked in `docs/REFINEMENT-NOTES-2026-12-27.md` → **“Current status and deferred backlog — 2026-12-30”**.
 
 - **Deferred (external dependency, cannot resolve now):** human Arabic ear review (also final labels for singing/vocal-arm policy), 16/24/32 GB 30B cache field reports, external/noisy code-switch holdout, uncaptured misses `18:00:41`/`18:36:20`, overnight capture / long bypass soak.
-- **Open/actionable (controllable, not auto-started):** 0.6/0.8 MT temperature sweep, glossary mining, lyric-dubbing opt-in design, and release/tag/`main` work (needs explicit user go). Deferred by user: longer 640-vs-384 cache benchmark (60-min run already done). Closed/verified: GPU Demucs Use GPU live test (user-run with 30B + small/IQ4_XS; CUDA confirmed; 12 GB overcommit fallback added).
+- **Open/actionable (controllable, not auto-started):** 0.6/0.8 MT temperature sweep, glossary mining, lyric-dubbing opt-in design, music/speech segmentation pre-gate research (unverified candidate list: inaVAMOS/SlimNet/Music Gate; presence only, not AI-music/song-ID; see notes), and release/tag/`main` work (needs explicit user go). Deferred by user: longer 640-vs-384 cache benchmark (60-min run already done). Closed/verified: GPU Demucs Use GPU live test (user-run with 30B + small/IQ4_XS; CUDA confirmed; 12 GB overcommit fallback added).
 
 ## 6. Decisions deferred to the user (non-blocking for Batches 2 and passive soak)
 
