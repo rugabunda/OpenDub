@@ -1849,13 +1849,13 @@ for _lang, _txt in _VERBOSE_T.items():
 # ---------- Same-language MT bypass option + info card ----------
 _SAME_BYPASS_LABEL = "Bypass MT on same language"
 _SAME_BYPASS_EN = (
-    "Off (default): translation routes always use Hy-MT3, even when the source language matches "
-    "the target. On: when the detected (or fixed) source language equals the target language — for "
-    "example English → English — OpenDub keeps the Whisper transcript, skips the Hy-MT3 request "
-    "for that chunk, and mutes the Demucs background bed while bypass is active. Routing stays "
-    "unchanged until the language detector switches to a new source language, then re-evaluates "
-    "automatically and resumes Hy-MT3 if the source differs again. The translator server still "
-    "starts as usual with the route."
+    "Off (default): dubbing routes always translate with Hy-MT3, even when the source language "
+    "matches the target. On: when the detected (or fixed) source language equals the target "
+    "language — for example English → English — OpenDub bypasses dubbing for that chunk: it "
+    "skips Hy-MT3 and TTS, plays the original app audio in App mode (loopback is already audible), "
+    "and mutes the Demucs background bed. It still transcribes to watch for a language change, "
+    "then resumes normal dubbing automatically when a new source language is detected. The "
+    "translator server still starts as usual with the route."
 )
 _SAME_BYPASS_T = {
     "es": (

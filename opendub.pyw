@@ -2585,8 +2585,34 @@ class DubEngine:
     def clear_mt_bypass(self):
         """Clear the same-language bypass (e.g. when the option is toggled off live)."""
         ev = getattr(self, "_mt_bypass_ev", None)
-        if ev is not None:
+        if ev is not None and ev.is_set():
             ev.clear()
+            self._apply_bypass_audio_route(False)
+
+    def _apply_bypass_audio_route(self, active: bool):
+        """Bypass active: restore original app audio and mute the dub/background.
+        Bypass inactive: app mode mutes the original again via the silent sink."""
+        try:
+            mode = (self._target or {}).get("mode")
+            if mode != "app":
+                return                         # loopback original is already audible; mic has no passthrough
+            if IS_WIN:
+                if active:
+                    if getattr(self, "_sink_switched", False):
+                        self._restore_default_device()
+                        self.log("same-language bypass: original audio restored (dub and Demucs muted)")
+                else:
+                    if not getattr(self, "_sink_switched", False):
+                        self._switch_default_to_sink()
+                        self.log("same-language bypass off: dub restored (original audio muted)")
+            else:
+                if active:
+                    if getattr(self, "_app_sink_state", None):
+                        self._linux_restore_app_sink()
+                else:
+                    self._linux_prepare_app_sink(int((self._target or {}).get("pid") or 0))
+        except Exception as e:
+            self.log(f"bypass audio routing error: {_short_err(e)}")
 
     def mt_ready(self):
         """Called by the app when the translator server is up (or its start attempt finished)."""
@@ -3066,19 +3092,22 @@ class DubEngine:
             t2 = time.time()
             # Same-language bypass is evaluated only after language detection/transcription (so it
             # switches when the active source language changes) and stays latched until it changes.
-            bypass_now = bool(use_mt and should_bypass_mt(lang_state.lang_arg, target_code, self.cfg))
+            bypass_now = bool(should_bypass_mt(lang_state.lang_arg, target_code, self.cfg))
             if bypass_now != mt_bypass_state:
                 mt_bypass_state = bypass_now
+                text_guards.clear_gap()          # stale overlap from the other language is not reused
                 if bypass_now:
                     self._mt_bypass_ev.set()
-                    self.log(f"translator bypassed: source {str(lang_state.lang_arg or '').upper()} "
-                             f"matches target {target_code.upper()} — using transcript directly; "
-                             "Demucs background muted")
+                    self._apply_bypass_audio_route(True)
+                    self.log(f"same-language bypass: source {str(lang_state.lang_arg or '').upper()} "
+                             f"matches target {target_code.upper()} — playing original audio; "
+                             "TTS and Demucs muted")
                 else:
                     self._mt_bypass_ev.clear()
+                    self._apply_bypass_audio_route(False)
                     if use_mt:
                         self.log(f"translator active: source {str(lang_state.lang_arg or '').upper()} → "
-                                 f"target {target_code.upper()} ({target_name})")
+                                 f"target {target_code.upper()} ({target_name}) — original muted")
                     else:
                         self.log("translator bypass ended: direct Whisper translate route")
             # Shared TextGuardState (same code path as offline sequence replay). Guards run on
@@ -3093,6 +3122,8 @@ class DubEngine:
                 continue
             text = gd.text
             norm = gd.norm
+            if bypass_now:
+                continue                          # original audio passthrough: no TTS / background dub
             spoken = text
             mt_t = 0.0
             if use_mt and not bypass_now:
@@ -3600,6 +3631,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
+                if self.mt_bypass_active():
+                    continue                      # same-language passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -3616,7 +3649,7 @@ class DubEngine:
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
-                    while pos < len(st) and not self.stop_ev.is_set():
+                    while pos < len(st) and not self.stop_ev.is_set() and not self.mt_bypass_active():
                         blk = st[pos:pos + 2048]
                         vol = self.volume
                         if vol < 0.999:
@@ -3685,6 +3718,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
+                if self.mt_bypass_active():
+                    continue                      # same-language passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -3759,13 +3794,20 @@ class DubEngine:
             try:
                 if IS_WIN:
                     if mode == "app":
-                        if not getattr(self, "_sink_switched", False):
+                        if self.mt_bypass_active():
+                            if getattr(self, "_sink_switched", False):
+                                self._restore_default_device()
+                        elif not getattr(self, "_sink_switched", False):
                             self._switch_default_to_sink()
                     elif getattr(self, "_sink_switched", False):
                         self._restore_default_device()
                 else:
                     if mode == "app":
-                        self._linux_prepare_app_sink(tgt.get("pid") or 0)
+                        if self.mt_bypass_active():
+                            if getattr(self, "_app_sink_state", None):
+                                self._linux_restore_app_sink()
+                        else:
+                            self._linux_prepare_app_sink(tgt.get("pid") or 0)
                     elif getattr(self, "_app_sink_state", None):
                         self._linux_restore_app_sink()
             except Exception as e:
