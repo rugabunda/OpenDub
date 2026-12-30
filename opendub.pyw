@@ -143,7 +143,7 @@ from chunker import (  # noqa: E402
 )
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, same_lang_bypass_mode,
-    SAME_LANG_BYPASS_LABELS, should_bypass_mt, target_uses_mt,
+    should_bypass_mt, target_uses_mt,
 )
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
@@ -5130,7 +5130,7 @@ class OpenDubApp(_TkStub):
             "lang_lock": bool(self.v_lang_lock.get()),
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
-            "mt_same_lang_bypass": self._same_lang_bypass_ui_mode(),
+            "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
             "tts_quant": self._tts_quant_key(),
@@ -5495,14 +5495,12 @@ class OpenDubApp(_TkStub):
                                               variable=self.v_english_mt, command=self._on_english_mt_toggle)
         self.chk_english_mt.pack(side="left")
         self._info_btn(colf, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
-        _sb_mode = same_lang_bypass_mode(self.cfg.get("mt_same_lang_bypass", "off"))
-        self.v_mt_same_lang_bypass = tk.StringVar(value=self._same_lang_bypass_label(_sb_mode))
-        self.cb_mt_same_lang_bypass = ttk.Combobox(
-            colf, textvariable=self.v_mt_same_lang_bypass,
-            values=[self._same_lang_bypass_label(m) for m in ("off", "bypass")],
-            state="readonly", width=27)
-        self.cb_mt_same_lang_bypass.pack(side="left", padx=(16, 0))
-        self.cb_mt_same_lang_bypass.bind("<<ComboboxSelected>>", self._on_mt_same_lang_bypass_change)
+        self.v_mt_same_lang_bypass = tk.BooleanVar(
+            value=same_lang_bypass_mode(self.cfg.get("mt_same_lang_bypass", "off")) != "off")
+        self.chk_mt_same_lang_bypass = ttk.Checkbutton(
+            colf, text=_t("Bypass MT on same language"), variable=self.v_mt_same_lang_bypass,
+            command=self._on_mt_same_lang_bypass_toggle)
+        self.chk_mt_same_lang_bypass.pack(side="left", padx=(16, 0))
         self._info_btn(colf, *INFO_TIPS["samebypass"]).pack(side="left", padx=(1, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
@@ -8640,20 +8638,9 @@ class OpenDubApp(_TkStub):
             return
         self._apply_english_mt_live(want)
 
-    def _same_lang_bypass_label(self, mode) -> str:
-        m = same_lang_bypass_mode(mode)
-        return _t(SAME_LANG_BYPASS_LABELS[m])
-
-    def _same_lang_bypass_ui_mode(self) -> str:
-        raw = str(self.v_mt_same_lang_bypass.get() or "").strip()
-        for m in ("off", "bypass"):
-            if raw == self._same_lang_bypass_label(m):
-                return m
-        return same_lang_bypass_mode(raw)
-
-    def _on_mt_same_lang_bypass_change(self, *_):
-        """Same-language dropdown: off / original-audio bypass with automatic transcript log."""
-        mode = self._same_lang_bypass_ui_mode()
+    def _on_mt_same_lang_bypass_toggle(self, *_):
+        """Original checkbox: original-audio bypass + automatic transcript log on same language."""
+        mode = "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off"
         self.cfg["mt_same_lang_bypass"] = mode
         if self.engine is not None:
             try:

@@ -90,7 +90,7 @@ def _layout(td: Path):
 
 
 class UIFeaturesTests(unittest.TestCase):
-    def test_mt_same_lang_bypass_dropdown_modes_update_engine(self):
+    def test_mt_same_lang_bypass_checkbox_updates_engine_and_clears_on_off(self):
         cleared = []
         d = SimpleNamespace(
             cfg={"mt_same_lang_bypass": "bypass"},
@@ -100,29 +100,23 @@ class UIFeaturesTests(unittest.TestCase):
             _ui_log=lambda s: d.logs.append(s),
             _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
         )
-        d._same_lang_bypass_label = lambda m: op_mod.OpenDubApp._same_lang_bypass_label(d, m)
-        d._same_lang_bypass_ui_mode = lambda: op_mod.OpenDubApp._same_lang_bypass_ui_mode(d)
 
-        def choose(label):
-            d.v_mt_same_lang_bypass = SimpleNamespace(get=lambda: label)
-            op_mod.OpenDubApp._on_mt_same_lang_bypass_change(d)
+        def choose(on):
+            d.v_mt_same_lang_bypass = SimpleNamespace(get=lambda: on)
+            op_mod.OpenDubApp._on_mt_same_lang_bypass_toggle(d)
 
-        choose("Off")
+        choose(False)
         self.assertEqual(d.cfg["mt_same_lang_bypass"], "off")
         self.assertEqual(d.engine.cfg["mt_same_lang_bypass"], "off")
         self.assertEqual(cleared, [1])
-        choose("Bypass MT on same language")
-        self.assertEqual(d.cfg["mt_same_lang_bypass"], "bypass")
-        self.assertEqual(d.engine.cfg["mt_same_lang_bypass"], "bypass")
-        self.assertEqual(cleared, [1])
-        choose("Bypass MT on same language")
+        choose(True)
         self.assertEqual(d.cfg["mt_same_lang_bypass"], "bypass")
         self.assertEqual(d.engine.cfg["mt_same_lang_bypass"], "bypass")
         self.assertEqual(cleared, [1])
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn("bypass transcript |", src)
-        self.assertIn("cb_mt_same_lang_bypass", src)
-        self.assertNotIn("Transcript with Bypass MT", src)
+        self.assertIn("chk_mt_same_lang_bypass", src)
+        self.assertNotIn("cb_mt_same_lang_bypass", src)
 
     def test_mt_bypass_mutes_background_bed_player(self):
         import threading
