@@ -25,8 +25,14 @@ class LanguageState:
         return self.lang == "auto"
 
     def prepare_chunk(self, wm, audio, dur_s: float, *, lang_lock_cfg: bool = True,
-                      log=None) -> tuple[str | None, bool]:
-        """Return `(use_language, lock_now)` for the Whisper first pass on one chunk."""
+                      log=None, bypass: bool = False) -> tuple[str | None, bool]:
+        """Return `(use_language, lock_now)` for the Whisper first pass on one chunk.
+
+        `bypass=True` (same-language passthrough currently active) uses a faster two-chunk
+        switch gate (>=0.80 confidence over >=2s, agreeing twice) so audio in a newly selected
+        app/language is not left bypassed for many chunks. Normal operation keeps the frozen
+        thresholds.
+        """
         emit = log if callable(log) else (lambda _s: None)
         dur_s = float(dur_s or 0.0)
         lock_now = (self.lang != "auto") or bool(lang_lock_cfg)
@@ -48,15 +54,17 @@ class LanguageState:
                     self._candidate_logged = None
                     emit(f"auto language detected: {det} (confidence {det_p:.2f}, unlocked - follows audio)")
                 elif det != self.lang_arg:
-                    strong = det_p >= 0.95 and dur_s >= 2.5
-                    pair = det_p >= 0.90 and dur_s >= 2.0 and self.switch_candidate == det
+                    strong_floor = 0.90 if bypass else 0.95
+                    pair_floor = 0.80 if bypass else 0.90
+                    strong = det_p >= strong_floor and dur_s >= 2.5
+                    pair = det_p >= pair_floor and dur_s >= 2.0 and self.switch_candidate == det
                     if strong or pair:
                         old = self.lang_arg
                         self.lang_arg = det
                         self.switch_candidate = None
                         self._candidate_logged = None
                         emit(f"source language switched: {old} → {self.lang_arg} (confidence {det_p:.2f})")
-                    elif det_p >= 0.90 and dur_s >= 2.0:
+                    elif det_p >= pair_floor and dur_s >= 2.0:
                         self.switch_candidate = det
                         if self.verbose and self._candidate_logged != ("pending", det):
                             self._candidate_logged = ("pending", det)
@@ -69,8 +77,9 @@ class LanguageState:
                         if self.verbose and det_p >= 0.60 and self._candidate_logged != ("low", det):
                             self._candidate_logged = ("low", det)
                             emit(f"auto language candidate: {det} (confidence {det_p:.2f}, {dur_s:.1f}s) - "
-                                 f"keeping {self.lang_arg}; switch needs >=0.95 over >=2.5s or two agreeing "
-                                 f"chunks >=0.90 over >=2.0s")
+                                 f"keeping {self.lang_arg}; switch needs "
+                                 f">={strong_floor:.2f} over >=2.5s or two agreeing chunks "
+                                 f">={pair_floor:.2f} over >=2.0s")
                         elif not self.verbose:
                             self._candidate_logged = None
                 else:

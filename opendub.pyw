@@ -2732,7 +2732,12 @@ class DubEngine:
             self.cfg["mic_device"] = new["mic"]
         self._retarget_ev.set()
         if new["mode"] == "app":
-            self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, dubbing continues")
+            if self.mt_bypass_active():
+                self.log(f"capture: switching live to app mode (pid {new['pid']}) — original stays audible "
+                         "while same-language bypass is active")
+            else:
+                self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, "
+                         "dubbing continues")
         elif new["mode"] == "mic":
             self.log(f"capture: switching live to microphone '{new['mic'] or 'default'}' — dubbing continues")
         else:
@@ -3078,7 +3083,8 @@ class DubEngine:
                         self.log("translator server not ready — chunk skipped")
                     continue
             use_language, _lock_now = lang_state.prepare_chunk(
-                wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log)
+                wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log,
+                bypass=bool(mt_bypass_state and self.cfg.get("mt_same_lang_bypass")))
             offer_info = lang_state.callback(log=self.log)
             try:
                 tr = transcribe_with_policy(

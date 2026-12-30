@@ -91,6 +91,25 @@ class LanguageStateTests(unittest.TestCase):
         self.assertTrue(any("source language switched: ar → en" in l for l in logs))
         self.assertTrue(any("one more agreeing chunk may switch" in l for l in logs))
 
+    def test_bypass_uses_faster_two_chunk_switch_without_changing_normal_mode(self):
+        # Normal mode: 0.82/0.83 stays English (below 0.90 pair floor).
+        normal = LanguageState("auto")
+        wm = _FakeWM([("en", 0.96, 0.0), ("ar", 0.82, 0.0), ("ar", 0.83, 0.0)])
+        normal.prepare_chunk(wm, None, 4.0, lang_lock_cfg=False)
+        normal.prepare_chunk(wm, None, 4.0, lang_lock_cfg=False)
+        u, _ = normal.prepare_chunk(wm, None, 4.0, lang_lock_cfg=False)
+        self.assertEqual(u, "en")
+        # Bypass active: two agreeing chunks >=0.80 over >=2 s switch.
+        st = LanguageState("auto")
+        logs = []
+        wm2 = _FakeWM([("en", 0.96, 0.0), ("ar", 0.82, 0.0), ("ar", 0.83, 0.0)])
+        st.prepare_chunk(wm2, None, 4.0, lang_lock_cfg=False, log=logs.append, bypass=True)
+        u1, _ = st.prepare_chunk(wm2, None, 4.0, lang_lock_cfg=False, log=logs.append, bypass=True)
+        self.assertEqual(u1, "en")
+        u2, _ = st.prepare_chunk(wm2, None, 4.0, lang_lock_cfg=False, log=logs.append, bypass=True)
+        self.assertEqual(u2, "ar")
+        self.assertTrue(any("source language switched: en" in l for l in logs))
+
     def test_uncertain_first_info_keeps_auto_and_fixed_language_never_switches(self):
         st = LanguageState("auto")
         logs = []
