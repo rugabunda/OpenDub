@@ -12,13 +12,14 @@ from __future__ import annotations
 
 
 class LanguageState:
-    def __init__(self, lang: str = "ar"):
+    def __init__(self, lang: str = "ar", verbose: bool = False):
         self.lang = str(lang or "ar").strip().lower()
         self.lang_arg = None if self.lang == "auto" else self.lang
         self.switch_candidate = None
         self._dur_chunk = 0.0
         self._lock_now = self.lang != "auto"
         self._candidate_logged = None
+        self.verbose = bool(verbose)   # opt-in low/pending language-candidate logs
 
     def is_auto(self) -> bool:
         return self.lang == "auto"
@@ -57,17 +58,21 @@ class LanguageState:
                         emit(f"source language switched: {old} → {self.lang_arg} (confidence {det_p:.2f})")
                     elif det_p >= 0.90 and dur_s >= 2.0:
                         self.switch_candidate = det
-                        if self._candidate_logged != ("pending", det):
+                        if self.verbose and self._candidate_logged != ("pending", det):
                             self._candidate_logged = ("pending", det)
                             emit(f"auto language candidate: {det} (confidence {det_p:.2f}, {dur_s:.1f}s) - "
                                  f"keeping {self.lang_arg}; one more agreeing chunk may switch")
+                        elif not self.verbose:
+                            self._candidate_logged = None
                     else:
                         self.switch_candidate = None
-                        if det_p >= 0.60 and self._candidate_logged != ("low", det):
+                        if self.verbose and det_p >= 0.60 and self._candidate_logged != ("low", det):
                             self._candidate_logged = ("low", det)
                             emit(f"auto language candidate: {det} (confidence {det_p:.2f}, {dur_s:.1f}s) - "
                                  f"keeping {self.lang_arg}; switch needs >=0.95 over >=2.5s or two agreeing "
                                  f"chunks >=0.90 over >=2.0s")
+                        elif not self.verbose:
+                            self._candidate_logged = None
                 else:
                     self.switch_candidate = None
                     self._candidate_logged = None

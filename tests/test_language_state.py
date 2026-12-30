@@ -57,8 +57,21 @@ class LanguageStateTests(unittest.TestCase):
         self.assertEqual(wm.calls, 0)
         self.assertIsNotNone(st.callback())
 
+    def test_unlocked_candidate_logs_suppressed_by_default_but_switches_log(self):
+        st = LanguageState("auto")   # verbose default False = previous behavior
+        logs = []
+        wm = _FakeWM([("ar", 0.95, 0.0), ("en", 0.86, 0.0), ("en", 0.92, 0.0), ("en", 0.93, 0.0)])
+        used = []
+        for _ in range(4):
+            u, _ = st.prepare_chunk(wm, None, 4.0, lang_lock_cfg=False, log=logs.append)
+            used.append(u)
+        self.assertEqual(used, ["ar", "ar", "ar", "en"])
+        self.assertFalse(any("auto language candidate" in l for l in logs))
+        self.assertTrue(any("auto language detected: ar" in l for l in logs))
+        self.assertTrue(any("source language switched: ar → en" in l for l in logs))
+
     def test_unlocked_candidate_reports_before_switching_without_spam(self):
-        st = LanguageState("auto")
+        st = LanguageState("auto", verbose=True)
         logs = []
         wm = _FakeWM([
             ("ar", 0.95, 0.0),   # initial detection

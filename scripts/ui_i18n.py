@@ -1830,6 +1830,22 @@ _CLEAR_LOG_T = {
 for _lang, _txt in _CLEAR_LOG_T.items():
     UI_STRINGS.setdefault(_lang, {})["Clear"] = _txt
 
+# ---------- Verbose checkbox ----------
+_VERBOSE_T = {
+    "es": "Verboso",
+    "fr": "Verbeux",
+    "de": "Ausführlich",
+    "it": "Dettagliato",
+    "pt": "Detalhado",
+    "ru": "Подробно",
+    "ja": "詳細",
+    "ko": "상세",
+    "zh": "详细",
+    "ar": "مفصل",
+}
+for _lang, _txt in _VERBOSE_T.items():
+    UI_STRINGS.setdefault(_lang, {})["Verbose"] = _txt
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {

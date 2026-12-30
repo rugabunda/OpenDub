@@ -33,6 +33,7 @@ class InfoTipsTests(unittest.TestCase):
     def test_clear_button_and_demucs_toggle_strings(self):
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Clear"), lang)
+            self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Verbose"), lang)
         bg_title, bg_tip = ui_i18n.INFO_TIPS["bg"]
         self.assertIn("Demucs", bg_title)
         self.assertIn("~5 GB", bg_tip)

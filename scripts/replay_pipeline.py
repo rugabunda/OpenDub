@@ -668,7 +668,7 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
                  collapse_enabled: bool = True, lang_lock: bool = False,
                  mt_mode: str = "none", mt_map_path=None, mt_url: str = "",
                  mt_target_name: str = "English", mt_temperature: float = 0.7,
-                 mt_timeout: float = 20.0) -> dict:
+                 mt_timeout: float = 20.0, verbose_language: bool = False) -> dict:
     """Run a policy over consecutive merged chunks with shared worker TextGuardState.
 
     TTS is stubbed (successful enqueue), so cross-chunk state mirrors the text side of the worker.
@@ -689,7 +689,7 @@ def run_sequence(capture_dir: Path, *, policy_id: str, model: str, device: str =
     overlap_n = int(round(max(0.0, overlap_s) * SAMPLE_RATE))
     text_guards = TextGuardState(policy, overlap_samples=overlap_n,
                                  collapse_enabled=collapse_enabled)
-    lang_state = (LanguageState("auto")
+    lang_state = (LanguageState("auto", verbose=verbose_language)
                   if isinstance(language, str) and language.strip().lower() == "auto" else None)
     if mt_mode not in ("none", "map", "http"):
         raise ValueError(f"unknown mt_mode: {mt_mode}")
@@ -1041,6 +1041,8 @@ def main(argv=None) -> int:
     s.add_argument("--mt-url", default="", help="base URL of running llama-server for --mt-mode http (API key via env OPENDUB_MT_API_KEY)")
     s.add_argument("--mt-target-name", default="English", help="full target language name for MT prompt (default English)")
     s.add_argument("--mt-temperature", type=float, default=0.7, help="MT temperature for --mt-mode http (default 0.7 = production)")
+    s.add_argument("--verbose-language", action="store_true",
+                   help="log sub-threshold language candidates during unlocked Auto (verbose; default off)")
 
     args = ap.parse_args(argv)
     if args.cmd == "build":
@@ -1084,7 +1086,8 @@ def main(argv=None) -> int:
                                collapse_enabled=not args.no_collapse,
                                mt_mode=args.mt_mode, mt_map_path=(args.mt_map or None),
                                mt_url=args.mt_url, mt_target_name=args.mt_target_name,
-                               mt_temperature=args.mt_temperature)
+                               mt_temperature=args.mt_temperature,
+                               verbose_language=args.verbose_language)
         print(json.dumps(payload["summary"], indent=2, ensure_ascii=False))
         return 0
     return 2

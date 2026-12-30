@@ -1173,6 +1173,7 @@ DEFAULTS = {
     "auto_server": True,
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
     "log_to_file": False,      # write session log to logs/OpenDub-v<version>-<date>-<time>.log
+    "verbose_log": False,      # opt-in diagnostic log detail (e.g. sub-threshold language candidates)
     "record_output": False,    # record the dub output to recordings/ with subtitle/JSON sidecars
     "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
     "update_target": "",       # optional installed folder override (default: auto-detect)
@@ -2825,7 +2826,8 @@ class DubEngine:
             self.log(f"whisper load failed: {e}{hint}")
             self.stop_ev.set()
             return
-        lang_state = LanguageState(cfg.get("lang") or "ar")  # shared locked/unlocked Auto logic
+        lang_state = LanguageState(cfg.get("lang") or "ar",
+                                   verbose=bool(cfg.get("verbose_log", False)))  # shared locked/unlocked Auto logic
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
@@ -3034,6 +3036,7 @@ class DubEngine:
                     if not self.stop_ev.is_set():
                         self.log("translator server not ready — chunk skipped")
                     continue
+            lang_state.verbose = bool(self.cfg.get("verbose_log", False))
             use_language, _lock_now = lang_state.prepare_chunk(
                 wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log)
             offer_info = lang_state.callback(log=self.log)
@@ -4938,6 +4941,7 @@ class OpenDubApp(_TkStub):
             "auto_server": bool(self.v_auto.get()),
             "auto_update": bool(self.v_auto_update.get()),
             "log_to_file": bool(self.v_log_to_file.get()),
+            "verbose_log": bool(self.v_verbose.get()),
             "record_output": bool(self.v_record_output.get()),
             "update_repo": self.cfg.get("update_repo", ""),
             "update_target": self.cfg.get("update_target", ""),
@@ -5385,6 +5389,10 @@ class OpenDubApp(_TkStub):
                                                command=self._on_log_to_file_toggle)
         self.chk_log_to_file.pack(side="left", padx=(10, 0))
         self._info_btn(foot, *INFO_TIPS["logfile"]).pack(side="left", padx=(1, 0))
+        self.v_verbose = tk.BooleanVar(value=bool(self.cfg.get("verbose_log", False)))
+        self.chk_verbose = ttk.Checkbutton(foot, text=_t("Verbose"), variable=self.v_verbose,
+                                           command=self._on_verbose_toggle)
+        self.chk_verbose.pack(side="left", padx=(10, 0))
         self.grip = ttk.Label(foot, text="◢", style="Hint.TLabel", cursor="size_nw_se" if IS_WIN else "sizing")
         self.grip.pack(side="right")
         self.grip.bind("<ButtonPress-1>", self._resize_start)
@@ -6638,6 +6646,18 @@ class OpenDubApp(_TkStub):
                      if self.cfg["mic_bleed_guard"] else
                      "mic bleed guard: off — microphone capture stays open while the dub plays")
         self._save_cfg()
+
+    def _on_verbose_toggle(self, *_):
+        val = bool(self.v_verbose.get())
+        self.cfg["verbose_log"] = val
+        if self.engine is not None:
+            try:
+                self.engine.cfg["verbose_log"] = val
+            except Exception:
+                pass
+        self._save_cfg()
+        self._ui_log("verbose logging: on — extra diagnostics such as language candidates shown"
+                     if val else "verbose logging: off")
 
     def _on_lang_lock_change(self, *_):
         """Source-language Lock toggled: save and apply to a live engine (Auto source only)."""
