@@ -5754,7 +5754,7 @@ class OpenDubApp(_TkStub):
         self.v_mt_same_lang_bypass = tk.BooleanVar(
             value=same_lang_bypass_mode(self.cfg.get("mt_same_lang_bypass", "off")) != "off")
         self.chk_mt_same_lang_bypass = ttk.Checkbutton(
-            colf, text=_t("Bypass MT on same language"), variable=self.v_mt_same_lang_bypass,
+            colf, text=_t("Bypass on target language"), variable=self.v_mt_same_lang_bypass,
             command=self._on_mt_same_lang_bypass_toggle)
         self.chk_mt_same_lang_bypass.pack(side="left", padx=(16, 0))
         self._info_btn(colf, *INFO_TIPS["samebypass"]).pack(side="left", padx=(1, 0))
@@ -5762,9 +5762,10 @@ class OpenDubApp(_TkStub):
         mgrow.pack(anchor="w", fill="x", pady=(2, 0))
         self.v_music_passthrough = tk.BooleanVar(value=bool(self.cfg.get("music_passthrough", False)))
         self.chk_music_passthrough = ttk.Checkbutton(
-            mgrow, text=_t("Pass through detected music"), variable=self.v_music_passthrough,
+            mgrow, text=_t("Pass through music"), variable=self.v_music_passthrough,
             command=self._on_music_passthrough_toggle)
         self.chk_music_passthrough.pack(side="left")
+        self._info_btn(mgrow, *INFO_TIPS["musicpass"]).pack(side="left", padx=(1, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left", padx=(16, 0))
@@ -8461,7 +8462,7 @@ class OpenDubApp(_TkStub):
                                "Deleting disables the bed until Download."),
                 "music_gate": ("FireRedVAD AED music/speech detector (~2.3 MB)",
                                "Small CPU-only audio event detector (FireRedVAD AED ONNX, Apache-2.0) used by "
-                               "the optional 'Pass through detected music' checkbox in App mode. Every 0.25 s "
+                               "the optional 'Pass through music' checkbox in App mode. Every 0.25 s "
                                "it scores the last 1.5 s of captured audio for speech, singing, and music, and "
                                "adds the selected app's original audio as a layer under the continuous dub "
                                "while music is active.\n\n"
@@ -8470,7 +8471,7 @@ class OpenDubApp(_TkStub):
                                "and sustained speech (~1.5 s) returns. The dub never stops or mutes; Bg controls "
                                "the music layer's volume; layer transitions use a 0.5 s exponential gain ramp. "
                                "Runs on CPU with the existing onnxruntime (no GPU/VRAM use; ~75-80x realtime). "
-                               "Deleting it removes the detector files; 'Pass through detected music' becomes "
+                               "Deleting it removes the detector files; 'Pass through music' becomes "
                                "unavailable until Download restores them."),
             }
 

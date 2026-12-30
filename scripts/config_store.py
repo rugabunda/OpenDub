@@ -38,7 +38,7 @@ def target_uses_mt(target_code: str, cfg=None) -> bool:
 SAME_LANG_BYPASS_MODES = ("off", "bypass")
 SAME_LANG_BYPASS_LABELS = {
     "off": "Off",
-    "bypass": "Bypass MT on same language",
+    "bypass": "Bypass on target language",
 }
 
 

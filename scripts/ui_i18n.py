@@ -1847,10 +1847,10 @@ for _lang, _txt in _VERBOSE_T.items():
     UI_STRINGS.setdefault(_lang, {})["Verbose"] = _txt
 
 # ---------- Same-language MT bypass option + info card ----------
-_SAME_BYPASS_LABEL = "Bypass MT on same language"
+_SAME_BYPASS_LABEL = "Bypass on target language"
 _SAME_BYPASS_EN = (
     "Off (default): dubbing routes always translate with Hy-MT3, even when the source language "
-    "matches the target. Bypass MT on same language: when the detected (or fixed) source language "
+    "matches the target. Bypass on target language: when the detected (or fixed) source language "
     "equals the target language — for example English → English — OpenDub skips Hy-MT3 and TTS, "
     "mutes the Demucs background bed, and keeps the silent sink active so other apps stay muted "
     "while only the selected app's 48 kHz stereo audio is passed through (loopback is already "
@@ -1861,43 +1861,43 @@ _SAME_BYPASS_EN = (
 )
 _SAME_BYPASS_T = {
     "es": (
-        "Omitir MT si coincide el idioma",
+        "Omitir en el idioma de destino",
         "Desactivado (predeterminado): las rutas de traducción siempre usan Hy-MT3, incluso si el idioma de origen coincide con el destino. Activado: cuando el idioma de origen detectado (o fijo) coincide con el destino —por ejemplo inglés → inglés—, OpenDub conserva la transcripción de Whisper, omite la solicitud a Hy-MT3 para ese fragmento y silencia la capa de fondo de Demucs mientras la ruta esté omitida. El enrutado no cambia hasta que el detector cambia a un nuevo idioma de origen; entonces se reevalúa automáticamente y Hy-MT3 se reanuda si el origen vuelve a ser distinto. El servidor traductor sigue iniciándose como siempre.",
     ),
     "fr": (
-        "Ignorer MT si même langue",
+        "Contourner dans la langue cible",
         "Désactivé (par défaut) : les routes de traduction utilisent toujours Hy-MT3, même lorsque la langue source correspond à la cible. Activé : lorsque la langue source détectée (ou fixe) correspond à la langue cible — par exemple anglais → anglais —, OpenDub garde la transcription Whisper, ignore la requête Hy-MT3 pour ce segment, tout en coupant la couche de fond Demucs tant que le contournement est actif. Le routage reste inchangé jusqu'à ce que le détecteur passe à une nouvelle langue source ; il est alors réévalué automatiquement et Hy-MT3 reprend si la source redevient différente. Le serveur traducteur démarre toujours comme d'habitude.",
     ),
     "de": (
-        "MT bei gleicher Sprache umgehen",
+        "Bei Zielsprache umgehen",
         "Aus (Standard): Übersetzungsrouten verwenden immer Hy-MT3, auch wenn Quell- und Zielsprache übereinstimmen. An: Entspricht die erkannte (oder feste) Quellsprache der Zielsprache – zum Beispiel Englisch → Englisch –, behält OpenDub das Whisper-Transkript, überspringt die Hy-MT3-Anfrage für diesen Abschnitt und schaltet die Demucs-Hintergrundspur stumm, solange die Umgehung aktiv ist. Das Routing bleibt unverändert, bis die Spracherkennung zu einer neuen Quellsprache wechselt; dann wird automatisch neu bewertet und Hy-MT3 wieder verwendet, wenn die Quelle wieder abweicht. Der Übersetzerserver startet weiterhin wie gewohnt.",
     ),
     "it": (
-        "Salta MT se la lingua coincide",
+        "Salta nella lingua di destinazione",
         "Spento (predefinito): le rotte di traduzione usano sempre Hy-MT3, anche quando la lingua di origine coincide con la destinazione. Acceso: quando la lingua di origine rilevata (o fissa) coincide con la destinazione — per esempio inglese → inglese —, OpenDub mantiene la trascrizione di Whisper, salta la richiesta a Hy-MT3 per quel segmento e silenzia il sottofondo Demucs finché il bypass è attivo. Il routing resta invariato finché il rilevatore non passa a una nuova lingua di origine; allora viene rivalutato automaticamente e Hy-MT3 riprende se l'origine torna diversa. Il server traduttore si avvia comunque come al solito.",
     ),
     "pt": (
-        "Ignorar MT se o idioma coincidir",
+        "Ignorar no idioma de destino",
         "Desligado (padrão): as rotas de tradução sempre usam Hy-MT3, mesmo quando o idioma de origem coincide com o destino. Ligado: quando o idioma de origem detectado (ou fixo) coincide com o destino — por exemplo inglês → inglês —, o OpenDub mantém a transcrição do Whisper, ignora a chamada ao Hy-MT3 para esse trecho e silencia a camada de fundo do Demucs enquanto o bypass estiver ativo. O roteamento permanece igual até o detector mudar para um novo idioma de origem; então é reavaliado automaticamente e o Hy-MT3 volta se a origem mudar de novo. O servidor tradutor continua iniciando normalmente.",
     ),
     "ru": (
-        "Обходить MT при совпадении языка",
+        "Обходить на целевом языке",
         "Выкл. (по умолчанию): маршруты перевода всегда используют Hy-MT3, даже если исходный язык совпадает с целевым. Вкл.: если определённый (или фиксированный) исходный язык совпадает с целевым — например, английский → английский —, OpenDub сохраняет расшифровку Whisper, пропускает запрос к Hy-MT3 для этого фрагмента и приглушает фоновую дорожку Demucs, пока обход активен. Маршрутизация не меняется, пока детектор не переключится на новый исходный язык; затем она пересчитывается автоматически, и Hy-MT3 снова используется, если язык отличается. Сервер переводчика по-прежнему запускается как обычно.",
     ),
     "ja": (
-        "同じ言語なら MT を省略",
+        "対象言語ならバイパス",
         "オフ（既定）：翻訳ルートは、元言語と対象言語が一致しても常に Hy-MT3 を使用します。オン：検出された（または固定の）元言語が対象言語と一致すると—例：英語 → 英語—OpenDub は Whisper の文字起こしをそのまま使い、そのチャンクの Hy-MT3 リクエストを省略し、バイパス中は Demucs の背景レイヤーをミュートします。ルーティングは言語検出が新しい元言語に切り替わるまで維持され、切り替わると自動的に再評価され、元言語が異なれば Hy-MT3 が再開します。翻訳サーバーは通常どおり起動します。",
     ),
     "ko": (
-        "같은 언어면 MT 건너뛰기",
+        "대상 언어면 건너뛰기",
         "꺼짐(기본): 원본 언어와 대상 언어가 같아도 번역 경로는 항상 Hy-MT3를 사용합니다. 켜짐: 감지된(또는 고정된) 원본 언어가 대상 언어와 같으면—예: 영어 → 영어—OpenDub은 Whisper 전사문을 그대로 사용하고 해당 청크의 Hy-MT3 요청을 건너뛰며, 우회 중에는 Demucs 배경 레이어를 음소거합니다. 라우팅은 언어 감지기가 새 원본 언어로 전환할 때까지 유지되며, 전환되면 자동으로 다시 평가하고 원본 언어가 달라지면 Hy-MT3를 재개합니다. 번역 서버는 평소처럼 계속 시작됩니다.",
     ),
     "zh": (
-        "同语言时跳过 MT",
+        "目标语言相同时绕过",
         "关闭（默认）：即使源语言与目标语言相同，翻译路由也始终使用 Hy-MT3。开启：当检测到（或固定）的源语言与目标语言一致时——例如英语 → 英语——OpenDub 保留 Whisper 转写文本，跳过该片段的 Hy-MT3 请求，并在绕过期间将 Demucs 背景层静音。路由保持不变，直到检测器切换到新的源语言；随后会自动重新判断，若源语言再次不同则恢复使用 Hy-MT3。翻译服务器仍照常启动。",
     ),
     "ar": (
-        "تجاوز MT عند تطابق اللغة",
+        "تجاوز عند تطابق اللغة الهدف",
         "إيقاف (افتراضي): تستخدم مسارات الترجمة Hy-MT3 دائمًا حتى عند تطابق لغة المصدر مع الهدف. تشغيل: عندما تطابق لغة المصدر المكتشفة (أو الثابتة) اللغة الهدف — مثل الإنجليزية → الإنجليزية — يحتفظ OpenDub بتفريغ Whisper ويتخطى طلب Hy-MT3 لذلك المقطع ويكتم طبقة خلفية Demucs أثناء تفعيل التجاوز. يبقى التوجيه كما هو حتى ينتقل كاشف اللغة إلى لغة مصدر جديدة، فيُعاد التقييم تلقائيًا ويُستأنف Hy-MT3 إذا اختلف المصدر مرة أخرى. يظل خادم المترجم يبدأ كالمعتاد.",
     ),
 }
@@ -1926,22 +1926,59 @@ _SAME_TRANSCRIPT_T = {
 for _lang, _txt in _SAME_TRANSCRIPT_T.items():
     UI_STRINGS.setdefault(_lang, {})[_SAME_TRANSCRIPT_LABEL] = _txt
 
-# ---------- live music/speech pre-gate checkbox ----------
-_MUSIC_GATE_LABEL = "Pass through detected music"
+# ---------- live music/speech pre-gate checkbox + info card ----------
+_MUSIC_GATE_LABEL = "Pass through music"
+_MUSIC_GATE_INFO_EN = (
+    "App mode only. When the FireRedVAD detector hears music, the selected app's original audio is "
+    "layered under the continuous dub (dub never stops; Demucs bed muted). Stays on through vocals "
+    "and brief gaps; exits after sustained speech. Bg sets the music-layer volume live — try "
+    "adjusting it for a better mix. 0.5 s exponential fade; CPU-only; applies live. Needs the "
+    "FireRedVAD detector in Setup / Models (~2.3 MB)."
+)
 _MUSIC_GATE_T = {
-    "es": "Pasar música detectada",
-    "fr": "Laisser passer la musique détectée",
-    "de": "Erkannte Musik durchlassen",
-    "it": "Lascia passare la musica rilevata",
-    "pt": "Reproduzir música detectada",
-    "ru": "Пропускать обнаруженную музыку",
-    "ja": "検出した音楽をそのまま再生",
-    "ko": "감지된 음악 그대로 재생",
-    "zh": "直接播放检测到的音乐",
-    "ar": "تمرير الموسيقى المكتشفة",
+    "es": (
+        "Pasar música",
+        "Solo modo App. Cuando el detector FireRedVAD oye música, el audio original de la app seleccionada se superpone bajo el doblaje continuo (el doblaje nunca se detiene; la capa Demucs se silencia). Permanece activo con voces y breves pausas; se desactiva tras habla sostenida. Bg ajusta en vivo el volumen de la capa de música — pruébalo para una mejor mezcla. Fundido exponencial de 0,5 s; solo CPU; se aplica en vivo. Requiere el detector FireRedVAD en Configuración / Modelos (~2,3 MB).",
+    ),
+    "fr": (
+        "Laisser passer la musique",
+        "Mode App uniquement. Quand le détecteur FireRedVAD entend de la musique, l'audio d'origine de l'application sélectionnée est ajouté sous le doublage continu (le doublage ne s'arrête jamais ; le lit Demucs est coupé). Reste actif avec les voix et les courtes pauses ; se coupe après une parole soutenue. Bg règle en direct le volume de la couche musique — ajustez-le pour un meilleur mix. Fondu exponentiel de 0,5 s ; CPU uniquement ; s'applique en direct. Nécessite le détecteur FireRedVAD dans Configuration / Modèles (~2,3 Mo).",
+    ),
+    "de": (
+        "Musik durchlassen",
+        "Nur App-Modus. Wenn der FireRedVAD-Detektor Musik erkennt, wird das Original-Audio der gewählten App unter den durchgehenden Dub gelegt (Dub stoppt nie; Demucs-Bett stumm). Bleibt bei Gesang und kurzen Lücken aktiv; endet nach anhaltender Sprache. Bg regelt die Lautstärke der Musikschicht live — zum besseren Mix anpassen. 0,5-s-Exponentialblende; nur CPU; wirkt live. Benötigt den FireRedVAD-Detektor in Einstellungen / Modelle (~2,3 MB).",
+    ),
+    "it": (
+        "Lascia passare la musica",
+        "Solo modalità App. Quando il rilevatore FireRedVAD sente musica, l'audio originale dell'app selezionata viene sovrapposto sotto il doppiaggio continuo (il doppiaggio non si ferma mai; letto Demucs silenziato). Resta attivo con voci e brevi pause; termina dopo parlato continuo. Bg regola in tempo reale il volume del livello musicale — provalo per un mix migliore. Dissolvenza esponenziale di 0,5 s; solo CPU; si applica in tempo reale. Richiede il rilevatore FireRedVAD in Impostazioni / Modelli (~2,3 MB).",
+    ),
+    "pt": (
+        "Reproduzir música",
+        "Somente modo App. Quando o detector FireRedVAD ouve música, o áudio original do app selecionado é sobreposto sob a dublagem contínua (a dublagem nunca para; a camada Demucs é silenciada). Permanece ativo com vozes e breves pausas; sai após fala sustentada. Bg ajusta ao vivo o volume da camada de música — ajuste para uma melhor mixagem. Fade exponencial de 0,5 s; apenas CPU; aplica ao vivo. Requer o detector FireRedVAD em Configurações / Modelos (~2,3 MB).",
+    ),
+    "ru": (
+        "Пропускать музыку",
+        "Только режим приложения. Когда детектор FireRedVAD слышит музыку, исходное аудио выбранного приложения добавляется поверх непрерывного дубляжа (дубляж не останавливается; дорожка Demucs приглушается). Остаётся активным при вокале и коротких паузах; отключается после устойчивой речи. Bg регулирует громкость музыкального слоя в реальном времени — настройте для лучшего микса. Экспоненциальный фейд 0,5 с; только CPU; применяется в реальном времени. Нужен детектор FireRedVAD в разделе Настройки / Модели (~2,3 МБ).",
+    ),
+    "ja": (
+        "音楽をそのまま再生",
+        "App モード限定。FireRedVAD 検出器が音楽を検知すると、選択したアプリの元の音声を連続ダブの下に重ねます（ダブは停止せず、Demucs ベッドはミュート）。ボーカルや短い無音でも継続し、持続する発話で解除。Bg で音楽レイヤーの音量をライブ調整できます — ミックスに合わせて調整してください。0.5 秒の指数フェード、CPU のみ、ライブ適用。Setup / Models に FireRedVAD 検出器が必要です（約 2.3 MB）。",
+    ),
+    "ko": (
+        "음악 그대로 재생",
+        "App 모드 전용. FireRedVAD 감지기가 음악을 들으면 선택한 앱의 원본 오디오를 연속 더빙 아래에 겹칩니다(더빙은 멈추지 않으며 Demucs 베드는 음소거). 보컬과 짧은 공백에서도 유지되며 지속적인 발화 후 해제됩니다. Bg로 음악 레이어 볼륨을 실시간 조절 — 더 나은 믹스를 위해 조정하세요. 0.5초 지수 페이드, CPU 전용, 라이브 적용. Setup / Models에 FireRedVAD 감지기가 필요합니다(~2.3 MB).",
+    ),
+    "zh": (
+        "直接播放音乐",
+        "仅 App 模式。FireRedVAD 检测器听到音乐时，将所选应用的原始音频叠加在连续配音下方（配音不会停止；Demucs 底声静音）。人声和短暂间隙时保持开启，持续语音后退出。Bg 可实时调节音乐层音量——可尝试调整以获得更好的混音。0.5 秒指数渐变；仅 CPU；实时生效。需要 Setup / Models 中的 FireRedVAD 检测器（约 2.3 MB）。",
+    ),
+    "ar": (
+        "تمرير الموسيقى",
+        "وضع App فقط. عندما يلتقط كاشف FireRedVAD الموسيقى، يُضاف صوت التطبيق المحدد الأصلي كطبقة أسفل الدبلجة المستمرة (الدبلجة لا تتوقف؛ طبقة Demucs مكتومة). يبقى مفعّلًا مع الغناء والفواصل القصيرة، ويتوقف بعد الكلام المستمر. يتحكم Bg في مستوى صوت طبقة الموسيقى مباشرةً — جرّب تعديله لخلط أفضل. تلاشٍ أسي 0.5 ثانية؛ CPU فقط؛ يُطبّق مباشرةً. يتطلب كاشف FireRedVAD في Setup / Models (~2.3 MB).",
+    ),
 }
-for _lang, _txt in _MUSIC_GATE_T.items():
-    UI_STRINGS.setdefault(_lang, {})[_MUSIC_GATE_LABEL] = _txt
+for _lang, (_lbl, _body) in _MUSIC_GATE_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({_MUSIC_GATE_LABEL: _lbl, _MUSIC_GATE_INFO_EN: _body})
 
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
@@ -1957,6 +1994,7 @@ INFO_TIPS = {
     "target": ("Target language:", _INFO_EN[9]),
     "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
     "samebypass": (_SAME_BYPASS_LABEL, _SAME_BYPASS_EN),
+    "musicpass": (_MUSIC_GATE_LABEL, _MUSIC_GATE_INFO_EN),
     "warmup": ("Warm up Whisper", _WARMUP_EN),
     "collapse": ("Collapse repeated text (Whisper loop guard)", _INFO_EN[10]),
     "capture": ("Capture mode:", _INFO_EN[41]),
