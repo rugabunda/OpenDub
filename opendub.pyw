@@ -1164,6 +1164,7 @@ DEFAULTS = {
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
+    "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -2518,6 +2519,9 @@ class DubEngine:
         self._english_via_mt = bool(cfg.get("english_via_mt", True))
         self._mt_ready = threading.Event()
         self._mt_bypass_ev = threading.Event()   # same-language MT bypass active -> mute Demucs bed
+        self._raw_bypass_ev = threading.Event()  # full raw selected-app bypass (App mode; Vol % only)
+        if cfg.get("raw_bypass"):
+            self._raw_bypass_ev.set()
         self._music_gate_ev = threading.Event()  # FireRedVAD clear-music passthrough active
         self._music_gate_lock = threading.Lock()
         self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
@@ -2700,9 +2704,29 @@ class DubEngine:
         ev = getattr(self, "_music_gate_ev", None)
         return bool(ev is not None and ev.is_set())
 
+    def raw_bypass_active(self) -> bool:
+        """True while the raw selected-app bypass is on (App mode; original audio at Vol %, no effects)."""
+        ev = getattr(self, "_raw_bypass_ev", None)
+        return bool(ev is not None and ev.is_set())
+
+    def set_raw_bypass(self, enabled: bool):
+        """Live-toggle raw bypass: mute/drop dub output, pass selected-app original audio at Vol %."""
+        v = bool(enabled)
+        self.cfg["raw_bypass"] = v
+        ev = getattr(self, "_raw_bypass_ev", None)
+        if v:
+            if ev is not None:
+                ev.set()
+            mte = getattr(self, "_mt_bypass_ev", None)
+            if mte is not None:
+                mte.clear()
+        elif ev is not None:
+            ev.clear()
+        self._apply_bypass_audio_route(self.audio_bypass_active())
+
     def audio_bypass_active(self) -> bool:
-        """True when original audio should replace TTS (same-language bypass or music passthrough)."""
-        return self.mt_bypass_active() or self.music_gate_active()
+        """True when original audio should replace TTS (raw bypass, same-language bypass, or music gate)."""
+        return self.raw_bypass_active() or self.mt_bypass_active() or self.music_gate_active()
 
     def set_music_passthrough(self, enabled: bool):
         """Live-enable/disable the opt-in music pre-gate; disabling clears passthrough immediately."""
@@ -2775,7 +2799,8 @@ class DubEngine:
         warn_logged = False
         while not self.stop_ev.is_set():
             mode = (self._target or {}).get("mode")
-            enabled = bool(self.cfg.get("music_passthrough")) and mode == "app"
+            enabled = (bool(self.cfg.get("music_passthrough")) and mode == "app"
+                       and not self.raw_bypass_active())
             if not enabled:
                 with self._music_gate_lock:
                     self._gate_in = np.zeros(0, dtype=np.float32)
@@ -3006,6 +3031,8 @@ class DubEngine:
         programme with no TTS) and other bypass uses stay at unity gain.
         """
         try:
+            if self.raw_bypass_active():
+                return max(0.0, min(1.0, float(getattr(self, "volume", 1.0))))
             if self.music_gate_active() and not self.mt_bypass_active():
                 return max(0.0, min(1.0, float(getattr(self, "bed_volume", 1.0))))
         except Exception:
@@ -3056,7 +3083,8 @@ class DubEngine:
                 try:
                     ramp_enabled = (bool(self.cfg.get("music_passthrough"))
                                     and bool(self.cfg.get("music_ramp_enabled"))
-                                    and self.music_gate_active() and not self.mt_bypass_active())
+                                    and self.music_gate_active() and not self.mt_bypass_active()
+                                    and not self.raw_bypass_active())
                     start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 10)) / 100.0))
                     hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
                     ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
@@ -3075,7 +3103,7 @@ class DubEngine:
                     a = a[:, :2]
                 chunk_out = layer_gain.process(a, sr, active, gain_target, ramp_enabled, start_gain, hold_s)
                 duck_active = bool(active and self.music_gate_active() and not self.mt_bypass_active()
-                                   and self.playing.is_set())
+                                   and not self.raw_bypass_active() and self.playing.is_set())
                 if duck_active != duck_prev:
                     duck_prev = duck_active
                     self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
@@ -3134,8 +3162,9 @@ class DubEngine:
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self._threads.append(t)
-        if IS_WIN and self.cfg.get("music_passthrough") and self._target.get("mode") == "app":
-            self._start_bypass_passthrough()       # pre-warm original-audio layer capture/output
+        if (IS_WIN and self._target.get("mode") == "app"
+                and (self.cfg.get("music_passthrough") or self.raw_bypass_active())):
+            self._start_bypass_passthrough()       # pre-warm original-audio layer / raw bypass capture
 
     def stop(self, join_timeout: float = 4.0):
         if self.recorder is not None:
@@ -3557,6 +3586,10 @@ class DubEngine:
                 seg, seg_is_max_cut = item
             else:
                 seg = item
+            if self.raw_bypass_active():
+                pending = None
+                text_guards.clear_gap()
+                continue
             if not is_idle:
                 try:
                     live_maxseg = float(self.cfg.get("maxseg", 9.0) or 9.0)
@@ -4254,8 +4287,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.mt_bypass_active():
-                    continue                      # same-language passthrough: drop queued TTS
+                if self.raw_bypass_active() or self.mt_bypass_active():
+                    continue                      # raw/same-language passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -4272,7 +4305,8 @@ class DubEngine:
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
-                    while pos < len(st) and not self.stop_ev.is_set() and not self.mt_bypass_active():
+                    while (pos < len(st) and not self.stop_ev.is_set()
+                           and not self.raw_bypass_active() and not self.mt_bypass_active()):
                         blk = st[pos:pos + 2048]
                         vol = self.volume
                         if vol < 0.999:
@@ -4341,8 +4375,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.mt_bypass_active():
-                    continue                      # same-language passthrough: drop queued TTS
+                if self.raw_bypass_active() or self.mt_bypass_active():
+                    continue                      # raw/same-language passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -4360,7 +4394,8 @@ class DubEngine:
                     step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
                     t_next = time.time()
                     for k in range(0, len(au), step):
-                        if self.stop_ev.is_set():
+                        if (self.stop_ev.is_set() or self.raw_bypass_active()
+                                or self.mt_bypass_active()):
                             break
                         blk = au[k:k + step]
                         vol = self.volume
@@ -5628,6 +5663,7 @@ class OpenDubApp(_TkStub):
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
+            "raw_bypass": bool(self.v_raw_bypass.get()),
             "music_passthrough": bool(self.v_music_passthrough.get()),
             "music_ramp_enabled": (bool(self._music_ramp_pref) if hasattr(self, "_music_ramp_pref")
                                    else bool(self.v_music_ramp.get())),
@@ -6105,8 +6141,17 @@ class OpenDubApp(_TkStub):
         self._record_mode_key_to_disp = {v: k for k, v in self._record_mode_disp_to_key.items()}
         cur_record_mode = record_mode_value(self.cfg.get("record_mode", "off"))
         self.v_record_mode = tk.StringVar(value=self._record_mode_key_to_disp.get(cur_record_mode, _t("Record off")))
+        byrow = ttk.Frame(leftbar)
+        byrow.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self.v_raw_bypass = tk.BooleanVar(value=bool(self.cfg.get("raw_bypass", False)))
+        self.chk_raw_bypass = ttk.Checkbutton(
+            byrow, text=_t("Bypass"), variable=self.v_raw_bypass,
+            command=self._on_raw_bypass_toggle)
+        self.chk_raw_bypass.pack(side="left")
+        self._info_btn(byrow, *INFO_TIPS["rawbypass"]).pack(side="left", padx=(1, 0))
+        self._update_raw_bypass_ui()
         recrow = ttk.Frame(leftbar)
-        recrow.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        recrow.grid(row=2, column=0, sticky="w", pady=(2, 0))
         self.cb_record_mode = ttk.Combobox(
             recrow, textvariable=self.v_record_mode, state="readonly", width=17,
             values=[self._record_mode_key_to_disp[k] for k in ("off", "output", "hear")])
@@ -6226,6 +6271,23 @@ class OpenDubApp(_TkStub):
             show(self.bgf, mode == "app")
             show(self.micf, mode == "mic")
             self._update_sink_hint()
+            self._update_raw_bypass_ui()
+        except Exception:
+            pass
+
+    def _update_raw_bypass_ui(self, *_):
+        """Bypass is App-mode only; grey it out and clear it when another capture mode is selected."""
+        try:
+            app = (self.v_mode.get() or "").strip().lower() == "app"
+            w = getattr(self, "chk_raw_bypass", None)
+            if w is not None:
+                w.state(["!disabled"] if app else ["disabled"])
+            v = getattr(self, "v_raw_bypass", None)
+            if v is not None and not app and bool(v.get()):
+                v.set(False)
+                self.cfg["raw_bypass"] = False
+                if self.engine is not None:
+                    self.engine.set_raw_bypass(False)
         except Exception:
             pass
 
@@ -6574,6 +6636,32 @@ class OpenDubApp(_TkStub):
             "keep_background": bool(c.get("keep_background", False)),
             "record_mode": record_mode_value(c.get("record_mode", "off")),
         }
+
+    def _on_raw_bypass_toggle(self, *_):
+        """App-mode raw bypass: hear selected app's original audio at Vol %, no effects; models stay loaded."""
+        want = bool(self.v_raw_bypass.get())
+        mode = (self.v_mode.get() or "").strip().lower()
+        if want and mode != "app":
+            try:
+                self.v_raw_bypass.set(False)
+            except Exception:
+                pass
+            self.cfg["raw_bypass"] = False
+            self._ui_log("bypass: App mode only — switch Capture mode to App")
+            self._save_cfg()
+            return
+        self.cfg["raw_bypass"] = want
+        if self.engine is not None:
+            try:
+                self.engine.set_raw_bypass(want)
+            except Exception:
+                pass
+        if want:
+            self._ui_log("bypass: on — hearing the selected app's original audio at Vol % only "
+                         "(no dubbing/effects); Whisper/Hy-MT3/TTS/Demucs stay loaded and muted")
+        else:
+            self._ui_log("bypass: off — normal dubbing resumed")
+        self._save_cfg()
 
     def _record_mode_ui_key(self) -> str:
         try:

@@ -190,6 +190,75 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("fresh_after = int(self._bg_captured_total)", src)
         self.assertIn("bed_fade = ExponentialGainRamp(0.5)", src)
 
+    def test_raw_bypass_toggle_app_mode_gate_and_engine_gain(self):
+        class _W:
+            def __init__(self):
+                self.last = None
+            def state(self, spec):
+                self.last = tuple(spec)
+
+        class _V:
+            def __init__(self, v):
+                self.v = v
+            def get(self):
+                return self.v
+            def set(self, v):
+                self.v = v
+
+        calls = []
+        d = SimpleNamespace(
+            cfg={"raw_bypass": False},
+            engine=SimpleNamespace(set_raw_bypass=lambda on: calls.append(bool(on))),
+            logs=[], saved=0, v_mode=_V("app"), chk_raw_bypass=_W(),
+            v_raw_bypass=_V(True),
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+        op_mod.OpenDubApp._on_raw_bypass_toggle(d)
+        self.assertTrue(d.cfg["raw_bypass"])
+        self.assertEqual(calls, [True])
+        self.assertIn("original audio", d.logs[-1])
+        d.v_raw_bypass.set(False)
+        op_mod.OpenDubApp._on_raw_bypass_toggle(d)
+        self.assertFalse(d.cfg["raw_bypass"])
+        self.assertEqual(calls, [True, False])
+        self.assertIn("normal dubbing resumed", d.logs[-1])
+        # Non-App capture modes disable/clear bypass.
+        d.v_mode.set("loopback")
+        d.v_raw_bypass.set(True)
+        op_mod.OpenDubApp._on_raw_bypass_toggle(d)
+        self.assertFalse(d.v_raw_bypass.get())
+        self.assertFalse(d.cfg["raw_bypass"])
+        self.assertEqual(calls, [True, False])
+        op_mod.OpenDubApp._update_raw_bypass_ui(d)
+        self.assertEqual(d.chk_raw_bypass.last, ("disabled",))
+        d.v_mode.set("app")
+        op_mod.OpenDubApp._update_raw_bypass_ui(d)
+        self.assertEqual(d.chk_raw_bypass.last, ("!disabled",))
+
+        # Engine gain: raw bypass plays selected-app audio at Vol %, ignoring Bg/music gate.
+        eng = op_mod.DubEngine.__new__(op_mod.DubEngine)
+        eng.cfg = {}
+        eng._raw_bypass_ev = threading.Event()
+        eng._mt_bypass_ev = threading.Event()
+        eng._music_gate_ev = threading.Event()
+        eng.volume = 0.42
+        eng.bed_volume = 0.5
+        routes = []
+        eng._apply_bypass_audio_route = lambda active: routes.append(bool(active))
+        eng._raw_bypass_ev.set()
+        self.assertTrue(op_mod.DubEngine.raw_bypass_active(eng))
+        self.assertTrue(op_mod.DubEngine.audio_bypass_active(eng))
+        self.assertAlmostEqual(op_mod.DubEngine._passthrough_gain(eng), 0.42)
+        eng._mt_bypass_ev.set()
+        op_mod.DubEngine.set_raw_bypass(eng, True)
+        self.assertFalse(op_mod.DubEngine.mt_bypass_active(eng))
+        self.assertFalse(op_mod.DubEngine.set_raw_bypass(eng, False))
+        self.assertEqual(routes[-1], False)
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn('byrow.grid(row=1, column=0', src)
+        self.assertIn('recrow.grid(row=2, column=0', src)
+
     def test_record_mode_handler_and_loopback_matching(self):
         class Rec:
             def __init__(self):

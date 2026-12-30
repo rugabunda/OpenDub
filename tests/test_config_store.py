@@ -87,6 +87,8 @@ class ConfigStoreTests(unittest.TestCase):
                                           DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
         self.assertFalse(normalize_config({}, DEFAULTS, UI_LANGS)["mt_30b_full_gpu"])
         self.assertTrue(normalize_config({"mt_30b_full_gpu": 1}, DEFAULTS, UI_LANGS)["mt_30b_full_gpu"])
+        self.assertFalse(normalize_config({}, DEFAULTS, UI_LANGS)["raw_bypass"])
+        self.assertTrue(normalize_config({"raw_bypass": 1}, DEFAULTS, UI_LANGS)["raw_bypass"])
         self.assertFalse(normalize_config({}, DEFAULTS, UI_LANGS)["music_passthrough"])
         self.assertTrue(normalize_config({"music_passthrough": 1}, DEFAULTS, UI_LANGS)["music_passthrough"])
         ramp = normalize_config({}, DEFAULTS, UI_LANGS)

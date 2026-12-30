@@ -100,6 +100,20 @@ class InfoTipsTests(unittest.TestCase):
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn('*INFO_TIPS["musicramp"]', src)
 
+    def test_raw_bypass_info_tip_translated(self):
+        self.assertIn("rawbypass", ui_i18n.INFO_TIPS)
+        label, body = ui_i18n.INFO_TIPS["rawbypass"]
+        self.assertEqual(label, "Bypass")
+        self.assertIn("App mode only", body)
+        self.assertIn("Vol %", body)
+        self.assertIn("stay loaded", body)
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            table = ui_i18n.UI_STRINGS.get(lang, {})
+            self.assertTrue(table.get("Bypass"), lang)
+            self.assertTrue(table.get(body), lang)
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn('*INFO_TIPS["rawbypass"]', src)
+
     def test_clear_button_and_demucs_toggle_strings(self):
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Clear"), lang)
