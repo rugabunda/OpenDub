@@ -5164,7 +5164,7 @@ class OpenDubApp(_TkStub):
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
         self.bgf = ttk.Frame(a)
         self.bgf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        ttk.Checkbutton(self.bgf, text=_t("Keep background music/noise (voices removed — App mode)"), variable=self.v_bg,
+        ttk.Checkbutton(self.bgf, text=_t("Keep background music/noise (Demucs removes voices — App mode)"), variable=self.v_bg,
                         command=self._on_background_change).pack(side="left")
         self._info_btn(self.bgf, *INFO_TIPS["bg"]).pack(side="left", padx=(2, 0))
 
@@ -7758,7 +7758,7 @@ class OpenDubApp(_TkStub):
                 "whisper": f"Whisper {model} (Hugging Face cache)",
                 "gender": "Gender voice classifier (0.64 MB)",
                 "diarize": "Speaker diarization models (polyvoice, ~8.5 MB)",
-                "background": "Background voice remover (demucs, ~158 MB)",
+                "background": "Background voice remover (Demucs, ~158 MB)",
             }
             if st.get("llama"):
                 try:
@@ -7833,11 +7833,14 @@ class OpenDubApp(_TkStub):
                             "Embedding/clustering models used by Different voice per speaker (diarization) "
                             "to track speakers across the session. Optional; needs polyvoice on Python 3.12. "
                             "Deleting disables diarization until Download."),
-                "background": ("Background voice remover (HT-Demucs, ~158 MB)",
-                               "App mode only: removes voices with HT-Demucs and plays the music/noise bed "
-                               "under the dub. First bed appears after ~9-15 s.\n\n"
-                               "- CPU (default): no extra VRAM.\n"
-                               "- GPU (optional): needs ~8 GB free VRAM and onnxruntime-gpu; tick "
+                "background": ("Background voice remover (Demucs, ~158 MB)",
+                               "App mode only: Demucs (HT-Demucs vocals model) removes voices and plays the "
+                               "music/noise bed under the dub. First bed appears after ~9-15 s.\n\n"
+                               "- CPU (default): no extra VRAM, but uses ~5 GB of system RAM (measured ~4.9 GiB "
+                               "working set; private memory up to ~9.3 GiB). Low-RAM PCs (e.g. 8 GB) may not "
+                               "be able to run background separation — leave it off or use GPU mode.\n"
+                               "- GPU (optional): uses ~8.4 GB free VRAM instead of system RAM and needs "
+                               "onnxruntime-gpu; tick "
                                "'Use GPU' on this row — OpenDub automatically downloads and installs "
                                "onnxruntime-gpu (~250-300 MB download / ~230 MB installed) into an app-local "
                                "overlay inside .venv (CPU onnxruntime untouched) and, if CUDA/cuDNN DLLs are "

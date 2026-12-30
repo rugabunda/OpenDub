@@ -151,8 +151,8 @@ UI_STRINGS["es"] = {
     "Use System loopback instead": "Usar loopback del sistema",
     "Keep System loopback": "Mantener loopback del sistema",
     "loading…": "cargando…",
-    "Keep background music/noise (voices removed — App mode)":
-        "Mantener música/ruido de fondo (sin voces — modo App)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "Mantener música/ruido de fondo (Demucs quita las voces — modo App)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "Modo App: el audio original va a la salida silenciosa '{name}' mientras se dobla — solo oyes el doblaje.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -230,8 +230,8 @@ UI_STRINGS["fr"] = {
     "Use System loopback instead": "Utiliser le loopback système",
     "Keep System loopback": "Garder le loopback système",
     "loading…": "chargement…",
-    "Keep background music/noise (voices removed — App mode)":
-        "Conserver musique/bruit de fond (voix supprimées — mode App)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "Conserver musique/bruit de fond (Demucs retire les voix — mode App)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "Mode App : l'audio d'origine va vers la sortie muette '{name}' pendant le doublage — vous n'entendez que le doublage.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -309,8 +309,8 @@ UI_STRINGS["de"] = {
     "Use System loopback instead": "Stattdessen System-Loopback verwenden",
     "Keep System loopback": "System-Loopback behalten",
     "loading…": "lädt…",
-    "Keep background music/noise (voices removed — App mode)":
-        "Hintergrundmusik/-rauschen behalten (Stimmen entfernt — App-Modus)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "Hintergrundmusik/-rauschen behalten (Demucs entfernt Stimmen — App-Modus)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "App-Modus: Originalton geht während des Dubbings an die stille Senke '{name}' — du hörst nur den Dub.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -388,8 +388,8 @@ UI_STRINGS["it"] = {
     "Use System loopback instead": "Usa invece il loopback di sistema",
     "Keep System loopback": "Mantieni il loopback di sistema",
     "loading…": "caricamento…",
-    "Keep background music/noise (voices removed — App mode)":
-        "Mantieni musica/rumore di fondo (voci rimosse — modalità App)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "Mantieni musica/rumore di fondo (Demucs rimuove le voci — modalità App)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "Modalità App: l'audio originale va sull'uscita muta '{name}' durante il doppiaggio — senti solo il doppiaggio.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -467,8 +467,8 @@ UI_STRINGS["pt"] = {
     "Use System loopback instead": "Usar loopback do sistema",
     "Keep System loopback": "Manter loopback do sistema",
     "loading…": "carregando…",
-    "Keep background music/noise (voices removed — App mode)":
-        "Manter música/ruído de fundo (vozes removidas — modo App)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "Manter música/ruído de fundo (Demucs remove as vozes — modo App)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "Modo App: o áudio original vai para a saída silenciosa '{name}' durante a dublagem — você ouve só a dublagem.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -546,8 +546,8 @@ UI_STRINGS["ru"] = {
     "Use System loopback instead": "Использовать системный loopback",
     "Keep System loopback": "Оставить системный loopback",
     "loading…": "загрузка…",
-    "Keep background music/noise (voices removed — App mode)":
-        "Сохранять фоновую музыку/шум (без голосов — режим приложения)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "Сохранять фоновую музыку/шум (Demucs убирает голоса — режим приложения)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "Режим приложения: исходный звук идёт в тихий выход '{name}' во время дубляжа — вы слышите только дубляж.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -625,8 +625,8 @@ UI_STRINGS["ja"] = {
     "Use System loopback instead": "システム ループバックを使う",
     "Keep System loopback": "システム ループバックを維持",
     "loading…": "読み込み中…",
-    "Keep background music/noise (voices removed — App mode)":
-        "BGM/環境音を残す（声を除去 — アプリモード）",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "BGM/環境音を残す（Demucs が声を除去 — アプリモード）",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "アプリモード: 吹き替え中は元の音声をサイレント出力 '{name}' へ送ります — 吹き替えだけが聞こえます。",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -704,8 +704,8 @@ UI_STRINGS["ko"] = {
     "Use System loopback instead": "대신 시스템 루프백 사용",
     "Keep System loopback": "시스템 루프백 유지",
     "loading…": "로딩 중…",
-    "Keep background music/noise (voices removed — App mode)":
-        "배경 음악/소음 유지(음성 제거 — 앱 모드)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "배경 음악/소음 유지(Demucs가 음성 제거 — 앱 모드)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "앱 모드: 더빙 중 원본 오디오를 무음 출력 '{name}'으로 보냅니다 — 더빙만 들립니다.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -783,8 +783,8 @@ UI_STRINGS["zh"] = {
     "Use System loopback instead": "改用系统回环",
     "Keep System loopback": "保留系统回环",
     "loading…": "加载中…",
-    "Keep background music/noise (voices removed — App mode)":
-        "保留背景音乐/噪声（去除人声——应用模式）",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "保留背景音乐/噪声（Demucs 去除人声——应用模式）",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "应用模式：配音时原声被送往静音输出“{name}”——你只会听到配音。",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -862,8 +862,8 @@ UI_STRINGS["ar"] = {
     "Use System loopback instead": "استخدام التقاط صوت النظام بدلًا من ذلك",
     "Keep System loopback": "الإبقاء على التقاط صوت النظام",
     "loading…": "جارٍ التحميل…",
-    "Keep background music/noise (voices removed — App mode)":
-        "إبقاء موسيقى/ضجيج الخلفية (بدون الأصوات — وضع التطبيق)",
+    "Keep background music/noise (Demucs removes voices — App mode)":
+        "إبقاء موسيقى/ضجيج الخلفية (Demucs يزيل الأصوات — وضع التطبيق)",
     "App mode: original audio → silent sink '{name}' while dubbing — you hear only the dub.":
         "وضع التطبيق: صوت الأصل ← منفذ صامت '{name}' أثناء الدبلجة — تسمع الدبلجة فقط.",
     "App mode: no silent sink found — install VB-CABLE (free, vb-audio.com/Cable) or Voicemeeter, or use System loopback.":
@@ -918,7 +918,7 @@ _INFO_EN = [
     "Audio input device OpenDub listens to (a system loopback or monitor source). Refresh rescans devices.",
     "The running app whose audio is captured (and muted in App mode), e.g. your browser or player.",
     "Output device for the dubbed speech. Pick a separate device or headphones if you don't want the original to leak.",
-    "App mode only: removes voices with HT-Demucs and plays the music/noise bed under the dub. First bed appears after ~9–15 s. CPU (default) needs no VRAM; GPU needs ~8 GB free VRAM and onnxruntime-gpu — tick 'Use GPU' in Setup / Models.",
+    "App mode only: Demucs (HT-Demucs) removes voices and plays the music/noise bed under the dub. First bed appears after ~9–15 s. CPU (default) uses no VRAM, but needs ~5 GB of system RAM (working set ~4.9 GiB; private memory up to ~9.3 GiB) — low-RAM PCs (e.g. 8 GB) may not be able to run it. GPU (optional) uses ~8.4 GB free VRAM instead and needs onnxruntime-gpu — tick 'Use GPU' in Setup / Models.",
     "Timbre for the dub. Presets and cloned reference clips work with every target language — the spoken language follows Target language.",
     "Per chunk, picks a male/female voice from the selected voice bank that matches the detected speaker; keeps your chosen voice if its gender fits.",
     "Tracks speakers across the session with polyvoice and assigns each a different bank voice, gender-matched on first detection.",
@@ -947,7 +947,7 @@ _INFO_T = {
         "Dispositivo de entrada de audio que escucha OpenDub (loopback del sistema o fuente de monitor). Refresh vuelve a buscar dispositivos.",
         "La app en ejecución cuyo audio se captura (y silencia en modo App), p. ej. tu navegador o reproductor.",
         "Dispositivo de salida para la voz doblada. Elige otro dispositivo o auriculares si no quieres que se escape el original.",
-        "Solo modo App: quita las voces con HT-Demucs y reproduce la música/ruido de fondo bajo el doblaje. El primer fondo aparece tras ~9–15 s. CPU (por defecto) no necesita VRAM; GPU necesita ~8 GB de VRAM libre y onnxruntime-gpu — marca «Use GPU» en Setup / Models.",
+        "Solo modo App: Demucs (HT-Demucs) quita las voces y reproduce la música/ruido de fondo bajo el doblaje. El primer fondo aparece tras ~9–15 s. CPU (por defecto) no usa VRAM, pero necesita ~5 GB de RAM del sistema (conjunto de trabajo ~4,9 GiB; memoria privada hasta ~9,3 GiB); equipos con poca RAM (p. ej., 8 GB) podrían no poder ejecutarlo. GPU (opcional) usa ~8,4 GB de VRAM libre y onnxruntime-gpu — marca «Use GPU» en Setup / Models.",
         "Timbre para el doblaje. Los ajustes y clips clonados funcionan con todos los idiomas de destino — el idioma hablado sigue al idioma de destino.",
         "Por fragmento, elige una voz masculina/femenina del banco seleccionado que coincida con el hablante detectado; conserva tu voz elegida si su género encaja.",
         "Sigue a los hablantes durante la sesión con polyvoice y asigna a cada uno una voz distinta del banco, ajustada por género en la primera detección.",
@@ -974,7 +974,7 @@ _INFO_T = {
         "Périphérique d'entrée audio écouté par OpenDub (loopback système ou source de monitoring). Refresh relance la recherche.",
         "L'application en cours dont l'audio est capturé (et coupé en mode App), p. ex. votre navigateur ou lecteur.",
         "Périphérique de sortie pour la voix doublée. Choisissez un autre périphérique ou un casque si vous ne voulez pas que l'original fuite.",
-        "Mode App uniquement : retire les voix avec HT-Demucs et joue le lit musique/bruit sous le doublage. Premier lit après ~9–15 s. CPU (par défaut) n'utilise pas de VRAM ; GPU demande ~8 Go de VRAM libre et onnxruntime-gpu — cochez « Use GPU » dans Setup / Models.",
+        "Mode App uniquement : Demucs (HT-Demucs) retire les voix et joue le lit musique/bruit sous le doublage. Premier lit après ~9–15 s. CPU (par défaut) n'utilise pas de VRAM, mais demande ~5 Go de RAM système (ensemble de travail ~4,9 Gio ; mémoire privée jusqu'à ~9,3 Gio) — les PC à faible RAM (p. ex. 8 Go) risquent de ne pas pouvoir l'exécuter. GPU (optionnel) utilise ~8,4 Go de VRAM libre et onnxruntime-gpu — cochez « Use GPU » dans Setup / Models.",
         "Timbre du doublage. Les préréglages et clips clonés fonctionnent avec toutes les langues cibles — la langue parlée suit la langue cible.",
         "Par segment, choisit une voix masculine/féminine de la banque sélectionnée correspondant au locuteur détecté ; garde votre voix choisie si son genre convient.",
         "Suit les locuteurs pendant la session avec polyvoice et attribue à chacun une voix différente de la banque, accordée au genre dès la première détection.",
@@ -1001,7 +1001,7 @@ _INFO_T = {
         "Audioeingabegerät, das OpenDub abhört (System-Loopback oder Monitor-Quelle). Refresh sucht Geräte neu.",
         "Die laufende App, deren Ton aufgenommen (und im App-Modus stummgeschaltet) wird, z. B. Browser oder Player.",
         "Ausgabegerät für die gedubbte Stimme. Wähle ein anderes Gerät oder Kopfhörer, wenn das Original nicht durchklingen soll.",
-        "Nur App-Modus: entfernt Stimmen mit HT-Demucs und spielt Musik/Rauschen unter dem Dub ab. Erste Bettschicht nach ~9–15 s. CPU (Standard) braucht keinen VRAM; GPU braucht ~8 GB freien VRAM und onnxruntime-gpu — in Setup / Models „Use GPU“ anhaken.",
+        "Nur App-Modus: Demucs (HT-Demucs) entfernt Stimmen und spielt Musik/Rauschen unter dem Dub ab. Erste Bettschicht nach ~9–15 s. CPU (Standard) braucht keinen VRAM, aber ~5 GB System-RAM (Arbeitssatz ~4,9 GiB; privater Speicher bis ~9,3 GiB) — PCs mit wenig RAM (z. B. 8 GB) können es evtl. nicht ausführen. GPU (optional) nutzt stattdessen ~8,4 GB freien VRAM und onnxruntime-gpu — in Setup / Models „Use GPU“ anhaken.",
         "Klangfarbe für den Dub. Presets und geklonte Referenzclips funktionieren mit jeder Zielsprache — die gesprochene Sprache folgt der Zielsprache.",
         "Wählt pro Block eine männliche/weibliche Stimme aus der gewählten Bank passend zum erkannten Sprecher; behält die eigene Stimme, wenn deren Geschlecht passt.",
         "Verfolgt Sprecher über die Sitzung mit polyvoice und weist jedem eine eigene Bankstimme zu, beim ersten Erkennen geschlechtsangepasst.",
@@ -1028,7 +1028,7 @@ _INFO_T = {
         "Dispositivo di ingresso audio ascoltato da OpenDub (loopback di sistema o sorgente monitor). Refresh ripete la ricerca.",
         "L'app in esecuzione di cui viene catturato l'audio (e silenziato in modalità App), es. browser o player.",
         "Dispositivo di uscita per la voce doppiata. Scegli un altro dispositivo o cuffie se non vuoi che l'originale sfugga.",
-        "Solo modalità App: rimuove le voci con HT-Demucs e riproduce musica/rumore sotto il doppiaggio. Primo letto dopo ~9–15 s. CPU (predefinita) non usa VRAM; GPU richiede ~8 GB di VRAM libera e onnxruntime-gpu — spunta «Use GPU» in Setup / Models.",
+        "Solo modalità App: Demucs (HT-Demucs) rimuove le voci e riproduce musica/rumore sotto il doppiaggio. Primo letto dopo ~9–15 s. CPU (predefinita) non usa VRAM, ma richiede ~5 GB di RAM di sistema (working set ~4,9 GiB; memoria privata fino a ~9,3 GiB) — PC con poca RAM (es. 8 GB) potrebbero non riuscire a eseguirlo. GPU (opzionale) usa ~8,4 GB di VRAM libera e onnxruntime-gpu — spunta «Use GPU» in Setup / Models.",
         "Timbro del doppiaggio. Preset e clip clonati funzionano con ogni lingua di destinazione — la lingua parlata segue la lingua di destinazione.",
         "Per blocco, sceglie una voce maschile/femminile dalla banca selezionata che corrisponda all'interlocutore rilevato; mantiene la voce scelta se il genere è adatto.",
         "Traccia gli interlocutori durante la sessione con polyvoice e assegna a ciascuno una voce diversa dalla banca, abbinata al genere al primo rilevamento.",
@@ -1055,7 +1055,7 @@ _INFO_T = {
         "Dispositivo de entrada de áudio que o OpenDub escuta (loopback do sistema ou fonte de monitoramento). Refresh procura dispositivos de novo.",
         "O app em execução cujo áudio é capturado (e silenciado no modo App), ex. seu navegador ou player.",
         "Dispositivo de saída para a fala dublada. Escolha outro dispositivo ou fones se não quiser que o original vaze.",
-        "Só modo App: remove as vozes com HT-Demucs e toca a música/ruído de fundo sob a dublagem. Primeiro leito após ~9–15 s. CPU (padrão) não usa VRAM; GPU precisa de ~8 GB de VRAM livre e onnxruntime-gpu — marque «Use GPU» em Setup / Models.",
+        "Só modo App: Demucs (HT-Demucs) remove as vozes e toca a música/ruído de fundo sob a dublagem. Primeiro leito após ~9–15 s. CPU (padrão) não usa VRAM, mas precisa de ~5 GB de RAM do sistema (working set ~4,9 GiB; memória privada até ~9,3 GiB) — PCs com pouca RAM (ex.: 8 GB) podem não conseguir executar. GPU (opcional) usa ~8,4 GB de VRAM livre e onnxruntime-gpu — marque «Use GPU» em Setup / Models.",
         "Timbre da dublagem. Presets e clipes clonados funcionam com todos os idiomas de destino — o idioma falado segue o idioma de destino.",
         "Por trecho, escolhe uma voz masculina/feminina do banco selecionado que combine com o falante detectado; mantém sua voz escolhida se o gênero bater.",
         "Acompanha os falantes na sessão com polyvoice e atribui a cada um uma voz diferente do banco, ajustada ao gênero na primeira detecção.",
@@ -1082,7 +1082,7 @@ _INFO_T = {
         "Аудиовход, который слушает OpenDub (системный loopback или источник мониторинга). Refresh заново ищет устройства.",
         "Запущенное приложение, звук которого захватывается (и глушится в режиме App), напр. браузер или плеер.",
         "Устройство вывода для дубляжа. Выберите другое устройство или наушники, если не хотите слышать оригинал.",
-        "Только режим App: удаляет голоса через HT-Demucs и играет музыку/шум под дубляжом. Первый слой через ~9–15 с. CPU (по умолчанию) не использует VRAM; GPU требует ~8 ГБ свободной VRAM и onnxruntime-gpu — отметьте «Use GPU» в Setup / Models.",
+        "Только режим App: Demucs (HT-Demucs) удаляет голоса и играет музыку/шум под дубляжом. Первый слой через ~9–15 с. CPU (по умолчанию) не использует VRAM, но требует ~5 ГБ системной RAM (рабочий набор ~4,9 ГиБ; частная память до ~9,3 ГиБ) — на ПК с малой RAM (например, 8 ГБ) может не хватить памяти. GPU (опционально) использует ~8,4 ГБ свободной VRAM и onnxruntime-gpu — отметьте «Use GPU» в Setup / Models.",
         "Тембр для дубляжа. Пресеты и клонированные клипы работают с любым целевым языком — язык речи задаётся целевым языком.",
         "На каждый фрагмент выбирает мужской/женский голос из выбранного банка под определённого говорящего; оставляет ваш голос, если его пол подходит.",
         "Отслеживает говорящих в течение сессии через polyvoice и назначает каждому свой голос из банка с подбором по полу при первом определении.",
@@ -1109,7 +1109,7 @@ _INFO_T = {
         "OpenDub が聞き取る音声入力デバイス（システム loopback またはモニターソース）。Refresh で再検索。",
         "音声を取得（App モードでは消音）する実行中のアプリ。例：ブラウザやプレーヤー。",
         "ダブ音声の出力デバイス。元音を漏らしたくなければ別デバイスやヘッドホンを使用。",
-        "App モード限定：HT-Demucs で声を除去し、音楽/ノイズのベッドをダブの下に再生。最初のベッドは約 9〜15 秒後。CPU（既定）は VRAM 不要。GPU は空き VRAM 約 8 GB と onnxruntime-gpu が必要です — Setup / Models で「Use GPU」にチェック。",
+        "App モード限定：Demucs（HT-Demucs）が声を除去し、音楽/ノイズのベッドをダブの下に再生。最初のベッドは約 9〜15 秒後。CPU（既定）は VRAM を使いませんが、システム RAM を約 5 GB 使用します（ワーキングセット約 4.9 GiB、プライベートメモリ最大約 9.3 GiB）— 低 RAM の PC（例：8 GB）では実行できない場合があります。GPU（オプション）は代わりに空き VRAM 約 8.4 GB と onnxruntime-gpu が必要です — Setup / Models で「Use GPU」にチェック。",
         "ダブの声質。プリセットやクローンクリップは全ターゲット言語で使用可能 — 話す言語はターゲット言語に従います。",
         "チャンクごとに、検出した話者に合う男性/女性の声を選択中のボイスバンクから選びます。選択中の声の性別が一致すればそれを維持。",
         "polyvoice でセッション中の話者を追跡し、初回検出時に性別を合わせた別々のバンク音声を割り当てます。",
@@ -1136,7 +1136,7 @@ _INFO_T = {
         "OpenDub이 수신하는 오디오 입력 장치(시스템 loopback 또는 모니터 소스). Refresh로 장치를 다시 검색.",
         "오디오를 캡처(및 App 모드에서 음소거)할 실행 중 앱. 예: 브라우저, 플레이어.",
         "더빙 음성 출력 장치. 원본이 새는 게 싫으면 다른 장치나 헤드폰을 사용하세요.",
-        "App 모드 전용: HT-Demucs로 목소리를 제거하고 음악/소음 베드를 더빙 아래에 재생. 첫 베드는 ~9–15초 후. CPU(기본)는 VRAM이 필요 없습니다. GPU는 여유 VRAM ~8 GB와 onnxruntime-gpu가 필요합니다 — Setup / Models에서 'Use GPU'를 선택하세요.",
+        "App 모드 전용: Demucs(HT-Demucs)가 음성을 제거하고 음악/소음 베드를 더빙 아래에 재생. 첫 베드는 ~9–15초 후. CPU(기본)는 VRAM을 사용하지 않지만 시스템 RAM을 약 5 GB 사용합니다(작업 세트 ~4.9 GiB, 프라이빗 메모리 최대 ~9.3 GiB) — RAM이 적은 PC(예: 8 GB)에서는 실행하지 못할 수 있습니다. GPU(선택)는 대신 여유 VRAM ~8.4 GB와 onnxruntime-gpu가 필요합니다 — Setup / Models에서 'Use GPU'를 선택하세요.",
         "더빙 음색. 프리셋과 복제 참조 클립은 모든 대상 언어에서 작동 — 말하는 언어는 대상 언어를 따릅니다.",
         "청크마다 감지된 화자에 맞는 남성/여성 음성을 선택된 음성 은행에서 고르며, 선택한 음성의 성별이 맞으면 유지.",
         "polyvoice로 세션 중 화자를 추적하고 첫 감지 시 성별을 맞춘 서로 다른 은행 음성을 각자에게 배정.",
@@ -1163,7 +1163,7 @@ _INFO_T = {
         "OpenDub 监听的音频输入设备（系统 loopback 或监听源）。Refresh 会重新扫描设备。",
         "被捕获（并在 App 模式下静音）的正在运行的应用，例如浏览器或播放器。",
         "配音语音的输出设备。不想漏出原声就选其他设备或耳机。",
-        "仅 App 模式：用 HT-Demucs 去除人声，并在配音下播放音乐/噪声底。第一段底声约 9–15 秒后出现。CPU（默认）不占显存；GPU 需要约 8 GB 空闲显存和 onnxruntime-gpu — 在 Setup / Models 中勾选“Use GPU”。",
+        "仅 App 模式：Demucs（HT-Demucs）去除人声，并在配音下播放音乐/噪声底。第一段底声约 9–15 秒后出现。CPU（默认）不占显存，但需要约 5 GB 系统内存（工作集约 4.9 GiB；私有内存最高约 9.3 GiB）——低内存电脑（如 8 GB）可能无法运行。GPU（可选）改用约 8.4 GB 空闲显存并需要 onnxruntime-gpu——在 Setup / Models 中勾选“Use GPU”。",
         "配音音色。预设和克隆参考片段适用于所有目标语言 — 说的语言由目标语言决定。",
         "每个片段从所选声音库中挑选与检测到的说话人性别匹配的男/女声；若当前声音性别匹配则保留。",
         "使用 polyvoice 在会话中跟踪说话人，并在首次检测时按性别为每人分配不同的声音库音色。",
@@ -1190,7 +1190,7 @@ _INFO_T = {
         "جهاز إدخال الصوت الذي يستمع إليه OpenDub (loopback النظام أو مصدر مراقبة). Refresh يعيد البحث عن الأجهزة.",
         "التطبيق قيد التشغيل الذي يُلتقط صوته (ويُكتم في وضع App)، مثل المتصفح أو المشغّل.",
         "جهاز إخراج الصوت المدبلج. اختر جهازاً آخر أو سماعات إذا لم تُرد تسرّب الأصل.",
-        "وضع App فقط: يزيل الأصوات عبر HT-Demucs ويشغّل خلفية الموسيقى/الضوضاء تحت الدبلجة. أول خلفية بعد ~9–15 ثانية. CPU (افتراضي) لا يحتاج VRAM؛ GPU يحتاج ~8 غ.ب VRAM حرة وonnxruntime-gpu — فعّل «Use GPU» في Setup / Models.",
+        "وضع App فقط: يزيل Demucs (HT-Demucs) الأصوات ويشغّل خلفية الموسيقى/الضوضاء تحت الدبلجة. أول خلفية بعد ~9–15 ثانية. CPU (افتراضي) لا يستخدم VRAM، لكنه يحتاج ~5 غ.ب من RAM النظام (مجموعة العمل ~4.9 GiB؛ ذاكرة خاصة حتى ~9.3 GiB) — قد لا تتمكن الأجهزة ذات RAM المنخفضة (مثل 8 غ.ب) من تشغيله. GPU (اختياري) يستخدم بدلاً من ذلك ~8.4 غ.ب VRAM حرة وonnxruntime-gpu — فعّل «Use GPU» في Setup / Models.",
         "جرس صوت الدبلجة. الإعدادات والمقاطع المستنسخة تعمل مع كل لغة هدف — اللغة المنطوقة تتبع لغة الهدف.",
         "لكل مقطع، يختار صوتاً ذكراً/أنثوياً من مكتب الأصوات المحدد يطابق المتحدث المكتشف؛ ويُبقي صوتك المختار إن كان جنسه مناسباً.",
         "يتابع المتحدثين خلال الجلسة عبر polyvoice ويخصص لكل واحد صوتاً مختلفاً من المكتب، مع مطابقة الجنس عند أول اكتشاف.",
@@ -1851,7 +1851,7 @@ INFO_TIPS = {
     "loopdev": ("Loopback device:", _INFO_EN[12]),
     "appcap": ("App to capture:", _INFO_EN[13]),
     "dubout": ("Play dub to:", _INFO_EN[14]),
-    "bg": ("Keep background music/noise (voices removed — App mode)", _INFO_EN[15]),
+    "bg": ("Keep background music/noise (Demucs removes voices — App mode)", _INFO_EN[15]),
     "voice": ("Voice:", _TIPS_FULL_EN["voice"]),
     "gender": ("Match voice to speaker gender", _TIPS_FULL_EN["gender"]),
     "diar": ("Different voice per speaker (diarization)", _TIPS_FULL_EN["diar"]),

@@ -33,10 +33,23 @@ class InfoTipsTests(unittest.TestCase):
     def test_clear_button_and_demucs_toggle_strings(self):
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Clear"), lang)
-        bg_tip = ui_i18n.INFO_TIPS["bg"][1]
+        bg_title, bg_tip = ui_i18n.INFO_TIPS["bg"]
+        self.assertIn("Demucs", bg_title)
+        self.assertIn("~5 GB", bg_tip)
+        self.assertIn("RAM", bg_tip)
+        self.assertIn("8.4 GB", bg_tip)
+        self.assertIn("low-RAM", bg_tip)
         self.assertIn("Use GPU", bg_tip)
         self.assertIn("Setup / Models", bg_tip)
         self.assertIn("onnxruntime-gpu", bg_tip)
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            table = ui_i18n.UI_STRINGS.get(lang, {})
+            self.assertIn("Demucs", table.get(bg_title, ""), f"{lang} bg label missing Demucs")
+            self.assertTrue(table.get(bg_tip), f"{lang} bg RAM/VRAM tip missing")
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("Demucs removes voices", src)
+        self.assertIn("uses ~5 GB of system RAM", src)
+        self.assertIn("uses ~8.4 GB free VRAM", src)
 
     def test_shared_info_tips_and_single_source(self):
         self.assertGreaterEqual(len(ui_i18n.INFO_TIPS), 30)
