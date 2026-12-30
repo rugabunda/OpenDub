@@ -148,7 +148,8 @@ from config_store import (  # noqa: E402
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
     MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, mt_model_display_key,
-    format_size as format_mt_size, live_stack_peak_mib, moe_cache_mib, mt_extra_args, normalize_moe_cache_override,
+    format_size as format_mt_size, MOE_CACHE_MAX_MIB, live_stack_peak_mib, moe_cache_mib,
+    moe_full_gpu_fits, moe_full_gpu_required_mib, mt_extra_args, normalize_moe_cache_override,
 )
 from tts_models import (  # noqa: E402
     TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
@@ -1151,6 +1152,7 @@ DEFAULTS = {
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
     "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
+    "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
@@ -2229,12 +2231,13 @@ class MTTServer(_LlamaServer):
         self.reserve_mb = None
         self.launch_detail = ""
         self.cache_override_mib = None
+        self.full_gpu = False
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return mt_healthy(timeout)
 
     def ensure(self, log=print, model_key=None, total_vram_mb=None, reserve_mb=None,
-               cache_override_mib=_MT_UNSET) -> bool:
+               cache_override_mib=_MT_UNSET, full_gpu=None) -> bool:
         key = mt_model_key(model_key or self.model_key)
         spec = mt_model_spec(key)
         self.model_key = key
@@ -2245,6 +2248,8 @@ class MTTServer(_LlamaServer):
             self.reserve_mb = reserve_mb
         if cache_override_mib is not _MT_UNSET:
             self.cache_override_mib = cache_override_mib
+        if full_gpu is not None:
+            self.full_gpu = bool(full_gpu)
         self.LABEL = f"starting translator server (llama-server · {spec['label']})…"
         if self.HEALTH():
             if self.loaded_key is None or self.loaded_key == key:
@@ -2274,13 +2279,17 @@ class MTTServer(_LlamaServer):
         if reserve is None:
             reserve = live_stack_peak_mib("large-v3", "Q8_0")
         extra = mt_extra_args(self.model_key, build=build, total_vram_mb=total_vram,
-                              reserve_mb=reserve, cache_override_mib=self.cache_override_mib)
+                              reserve_mb=reserve, cache_override_mib=self.cache_override_mib,
+                              full_gpu=self.full_gpu)
         self.launch_detail = ""
         if spec.get("kind") == "moe" and str(build).startswith("cuda"):
-            cache = moe_cache_mib(total_vram, reserve, override_mib=self.cache_override_mib)
-            tag = " (manual)" if normalize_moe_cache_override(self.cache_override_mib) is not None else ""
-            self.launch_detail = (f"MoE CPU experts + {cache} MiB GPU cache{tag}" if cache
-                                  else f"MoE CPU experts, no GPU cache{tag}")
+            if self.full_gpu and moe_full_gpu_fits(total_vram, reserve, self.model_key):
+                self.launch_detail = "Full GPU offload (all experts on GPU)"
+            else:
+                cache = moe_cache_mib(total_vram, reserve, override_mib=self.cache_override_mib)
+                tag = " (manual)" if normalize_moe_cache_override(self.cache_override_mib) is not None else ""
+                self.launch_detail = (f"MoE CPU experts + {cache} MiB GPU cache{tag}" if cache
+                                      else f"MoE CPU experts, no GPU cache{tag}")
         args = [str(exe), "-m", str(self.model_path)] + extra + [
                 "-c", "2048", "-np", "1", "--host", TTS_BIND_HOST, "--port", str(MT_PORT)]
         if build == "cpu":
@@ -5135,6 +5144,7 @@ class OpenDubApp(_TkStub):
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
+            "mt_30b_full_gpu": bool(self.cfg.get("mt_30b_full_gpu", False)),
             "tts_quant": self._tts_quant_key(),
             "threshold": round(float(self.v_thr.get()), 4),
             "silence": max(0.2, min(2.0, fnum(self.v_silence, 2.0))),
@@ -7314,7 +7324,8 @@ class OpenDubApp(_TkStub):
             self.mt_server.clear_cancel()
             ok = self.mt_server.ensure(self._ui_log, model_key=key,
                                        total_vram_mb=vram, reserve_mb=reserve,
-                                       cache_override_mib=self.cfg.get("mt_moe_cache_mib"))
+                                       cache_override_mib=self.cfg.get("mt_moe_cache_mib"),
+                                       full_gpu=bool(self.cfg.get("mt_30b_full_gpu", False)))
             if ok and prev != key:
                 detail = getattr(self.mt_server, "launch_detail", "")
                 suffix = f", {detail}" if detail else ""
@@ -8091,11 +8102,14 @@ class OpenDubApp(_TkStub):
                                "and is too tight. Best on 16 GB+ with large-v3.\n"
                                "- 30B-A3B Q4_K_M (~18.17 GiB MoE): CUDA uses CPU experts + auto GPU cache "
                                "(90-94% VRAM). Live on 12 GB (~1.3-1.6 s/chunk); faster on 24 GB+.\n\n"
-                               "30B tuning tip: 12 GB is measured; 16/24/32 GB cache sizes are formula estimates. "
-                               "For your GPU, edit mt_moe_cache_mib in opendub-config.json while OpenDub is closed "
-                               "(e.g. 256, 512, 0; multiple of 128; null = auto), then start dubbing. Please report "
-                               "what works or fails at https://github.com/rugabunda/OpenDub/issues with GPU, VRAM, "
-                               "cache MiB, peak VRAM and latency.\n\n"
+                               "30B tuning tip: 12 GB uses the measured live budget; 16 GB defaults to 4096 MiB, "
+                               "24 GB to 8192 MiB, 32 GB+ to 10240 MiB. With 30B selected, the Setup / Models "
+                               "section below offers exact cache MiB customization (or automatic) and an "
+                               "'Offload everything to GPU' checkbox (greyed out when VRAM is insufficient; "
+                               "needs ~28 GB total with Q8 TTS + large-v3). The same values live in opendub-config.json "
+                               "as mt_moe_cache_mib / mt_30b_full_gpu. Please report what works or fails at "
+                               "https://github.com/rugabunda/OpenDub/issues with GPU, VRAM, cache MiB, peak VRAM "
+                               "and latency.\n\n"
                                "Larger models fixed drones/headlines in testing without a glossary. Selection "
                                "is saved as mt_model and applies on next Start.\n\n"
                                "Glossary: models/mt_glossary.txt (source term = target term)."),
@@ -8336,6 +8350,11 @@ class OpenDubApp(_TkStub):
                 except Exception:
                     pass
             outer.pack(fill="both", expand=True)
+            if active == "30B_A3B_Q4_K_M":
+                try:
+                    self._build_setup_moe_cache_section(top, P)
+                except Exception as e:
+                    self._ui_log(f"30B MoE cache section error: {_short_err(e)}")
             top.update_idletasks()
             w, h = top.winfo_reqwidth(), top.winfo_reqheight()
             top.minsize(w, h)
@@ -8347,6 +8366,141 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
             self._ui_log(f"models manager error: {_short_err(e)}")
+
+    def _setup_moe_cache_info(self):
+        """Return (auto_default_mib, total_vram_mb, reserve_mb, full_gpu_fits) for Setup."""
+        try:
+            vram = self.hw[0] if getattr(self, "hw", None) else None
+        except Exception:
+            vram = None
+        try:
+            reserve = live_stack_peak_mib(self.v_model.get(), self._tts_quant_key())
+        except Exception:
+            reserve = 8286
+        try:
+            auto = moe_cache_mib(vram, reserve)
+        except Exception:
+            auto = 0
+        try:
+            fits = moe_full_gpu_fits(vram, reserve, "30B_A3B_Q4_K_M")
+        except Exception:
+            fits = False
+        return int(auto), vram, int(reserve), bool(fits)
+
+    def _build_setup_moe_cache_section(self, parent, P):
+        """Custom 30B-A3B MoE cache + full-GPU section shown below Setup / Models for 30B."""
+        sec = tk.Frame(parent, bg=P["bg"], padx=14, pady=10)
+        sec.pack(side="bottom", fill="x", pady=(6, 0))
+        tk.Label(sec, text="30B-A3B MoE GPU cache customization", bg=P["bg"], fg=P["fg"],
+                 font=(UI_FAMILY, 10, "bold"), anchor="w").pack(fill="x")
+        auto, vram, reserve, full_fits = self._setup_moe_cache_info()
+        cur = normalize_moe_cache_override(self.cfg.get("mt_moe_cache_mib"))
+        full_on = bool(self.cfg.get("mt_30b_full_gpu", False)) and full_fits
+        gpu_txt = (f"{vram} MiB VRAM" if vram else "VRAM unknown")
+        default_txt = (f"Defaults: 12 GB uses the measured live budget ({auto} MiB here); "
+                       "16 GB → 4096 MiB; 24 GB → 8192 MiB; 32 GB+ → 10240 MiB.")
+        tk.Label(sec, text=default_txt, bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8),
+                 justify="left", wraplength=640, anchor="w").pack(fill="x", pady=(2, 0))
+        state_txt = ("Full GPU offload" if full_on else
+                     ("Automatic" if cur is None else f"Manual {cur} MiB"))
+        self.lbl_setup_moe_cache_state = tk.Label(
+            sec, text=f"{state_txt} — current GPU: {gpu_txt}; automatic default {auto} MiB.",
+            bg=P["bg"], fg=P["fg"], font=(UI_FAMILY, 8), anchor="w")
+        self.lbl_setup_moe_cache_state.pack(fill="x", pady=(2, 4))
+        row = tk.Frame(sec, bg=P["bg"])
+        row.pack(fill="x")
+        tk.Label(row, text="GPU expert cache (MiB):", bg=P["bg"], fg=P["fg"],
+                 font=(UI_FAMILY, 9)).pack(side="left")
+        self.v_setup_moe_cache = tk.StringVar(value=("" if cur is None else str(cur)))
+        self.ent_setup_moe_cache = ttk.Entry(row, textvariable=self.v_setup_moe_cache, width=10,
+                                             state=("disabled" if full_on else "normal"))
+        self.ent_setup_moe_cache.pack(side="left", padx=(6, 0))
+        self.ent_setup_moe_cache.bind("<Return>", lambda _e: self._apply_setup_moe_cache())
+        enable = ("disabled" if full_on else "normal")
+        self.btn_setup_moe_apply = ttk.Button(row, text="Apply", state=enable,
+                                              command=self._apply_setup_moe_cache)
+        self.btn_setup_moe_apply.pack(side="left", padx=(6, 0))
+        self.btn_setup_moe_auto = ttk.Button(
+            row, text="Use automatic", state=enable,
+            command=lambda: self._apply_setup_moe_cache(reset=True))
+        self.btn_setup_moe_auto.pack(side="left", padx=(4, 0))
+        tk.Label(sec, text="Enter exact MiB (0 disables the GPU expert cache; max 16384). "
+                           "Blank or 'auto' uses the default. Applies on next translator start.",
+                 bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8), justify="left",
+                 wraplength=640, anchor="w").pack(fill="x", pady=(4, 0))
+        self.v_setup_mt_full_gpu = tk.BooleanVar(value=full_on)
+        self.chk_setup_mt_full_gpu = ttk.Checkbutton(
+            sec, text="Offload everything to GPU (all 30B layers, no CPU experts)",
+            variable=self.v_setup_mt_full_gpu, command=self._on_setup_moe_full_gpu_toggle,
+            state=("normal" if full_fits else "disabled"))
+        self.chk_setup_mt_full_gpu.pack(anchor="w", pady=(6, 0))
+        req = moe_full_gpu_required_mib("30B_A3B_Q4_K_M", reserve)
+        if full_fits:
+            full_txt = (f"Fits on this GPU: full GPU needs ~{req} MiB + 512 MiB headroom; "
+                        "ignores the cache field while checked.")
+        else:
+            full_txt = (f"Greyed out: full GPU needs ~{req} MiB + 512 MiB headroom for this stack; "
+                        f"this GPU has {vram or 0} MiB.")
+        tk.Label(sec, text=full_txt, bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8),
+                 justify="left", wraplength=640, anchor="w").pack(fill="x", pady=(2, 0))
+
+    def _apply_setup_moe_cache(self, reset=False):
+        raw = "" if reset else str(self.v_setup_moe_cache.get() or "").strip()
+        if raw.lower() in ("", "auto"):
+            val = None
+        else:
+            try:
+                val = int(raw)
+            except Exception:
+                self._ui_log(f"30B MoE cache: enter a whole number of MiB (0–{MOE_CACHE_MAX_MIB}) "
+                             "or leave blank for automatic")
+                return
+            if val < 0 or val > MOE_CACHE_MAX_MIB:
+                self._ui_log(f"30B MoE cache: {val} out of range (0–{MOE_CACHE_MAX_MIB} MiB)")
+                return
+        self.cfg["mt_moe_cache_mib"] = val
+        if self.engine is not None:
+            try:
+                self.engine.cfg["mt_moe_cache_mib"] = val
+            except Exception:
+                pass
+        self._save_cfg()
+        auto, _vram, _reserve, _fits = self._setup_moe_cache_info()
+        if val is None:
+            self._ui_log(f"30B MoE cache: automatic default ({auto} MiB for this GPU) — "
+                         "applies on next translator start")
+        else:
+            self._ui_log(f"30B MoE cache: {val} MiB manual — applies on next translator start")
+        try:
+            self._refresh_mt_manager()
+        except Exception:
+            pass
+
+    def _on_setup_moe_full_gpu_toggle(self, *_):
+        want = bool(self.v_setup_mt_full_gpu.get())
+        _auto, vram, reserve, fits = self._setup_moe_cache_info()
+        if want and not fits:
+            self.v_setup_mt_full_gpu.set(False)
+            req = moe_full_gpu_required_mib("30B_A3B_Q4_K_M", reserve)
+            self._ui_log(f"30B full GPU offload unavailable: needs ~{req} MiB + 512 MiB headroom; "
+                         f"GPU has {vram or 0} MiB — staying hybrid")
+            return
+        self.cfg["mt_30b_full_gpu"] = want
+        if self.engine is not None:
+            try:
+                self.engine.cfg["mt_30b_full_gpu"] = want
+            except Exception:
+                pass
+        self._save_cfg()
+        if want:
+            self._ui_log("30B full GPU offload: on — all layers on GPU, ignores cache; "
+                         "applies on next translator start")
+        else:
+            self._ui_log("30B full GPU offload: off — hybrid CPU experts + GPU cache")
+        try:
+            self._refresh_mt_manager()
+        except Exception:
+            pass
 
     def _preview_voice(self):
         # snapshot Tk state on the UI thread (Tk calls from worker threads can hang)

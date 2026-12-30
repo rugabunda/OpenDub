@@ -65,6 +65,15 @@ MOE_VRAM_TARGET_PCT = 94.0
 MOE_CACHE_STEP_MIB = 128
 MOE_CACHE_MAX_MIB = 16384
 MOE_CPU_SHARE = "0.6"
+# 30B-A3B default GPU expert cache by total VRAM (user-chosen safe defaults; 12 GB keeps
+# the measured live budget formula). Override exactly via `mt_moe_cache_mib`.
+MOE_CACHE_VRAM_DEFAULTS_MIB = (
+    (32768, 10240),
+    (24576, 8192),
+    (16384, 4096),
+)
+MOE_FULL_GPU_OVERHEAD_MIB = 1024
+MOE_FULL_GPU_HEADROOM_MIB = 512
 
 
 MT_MODEL_DISPLAY_KEYS = {
@@ -136,17 +145,15 @@ def live_stack_peak_mib(whisper_model="large-v3", tts_quant="Q8_0") -> int:
 
 
 def normalize_moe_cache_override(value, max_mib=MOE_CACHE_MAX_MIB,
-                                 step_mib=MOE_CACHE_STEP_MIB) -> int | None:
-    """Normalize manual `mt_moe_cache_mib` config: None/''/'auto' -> auto; number -> [0, max] in step."""
+                                 step_mib=None) -> int | None:
+    """Normalize manual `mt_moe_cache_mib`: None/''/'auto' -> auto; exact integer MiB clamped [0, max]."""
     if value is None or (isinstance(value, str) and value.strip().lower() in ("", "auto")):
         return None
     try:
-        v = int(float(value))
+        v = int(float(str(value).strip())) if isinstance(value, str) else int(value)
     except Exception:
         return None
-    step = max(1, int(step_mib))
-    v = max(0, min(int(max_mib), v))
-    return (v // step) * step
+    return max(0, min(int(max_mib), v))
 
 
 def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT,
@@ -165,6 +172,9 @@ def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT
         return 0
     if total <= 0:
         return 0
+    for min_vram, default_cache in MOE_CACHE_VRAM_DEFAULTS_MIB:
+        if total >= min_vram:
+            return max(0, min(int(default_cache), int(max_mib)))
     try:
         reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB if reserve_mb is None else reserve_mb)
         target = float(target_pct)
@@ -178,12 +188,37 @@ def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT
     return max(0, min(cache, int(max_mib)))
 
 
+def moe_full_gpu_required_mib(key="30B_A3B_Q4_K_M", reserve_mb=None) -> int:
+    """Conservative VRAM needed to put all 30B MoE weights on GPU with the live stack."""
+    spec = mt_model_meta(key)
+    try:
+        reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB if reserve_mb is None else reserve_mb)
+    except Exception:
+        reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB)
+    reserve_i = int(reserve + (0 if reserve == int(reserve) else 1))
+    weights_mib = (int(spec.get("size") or 0) + 1024 * 1024 - 1) // (1024 * 1024)
+    return int(weights_mib + MOE_FULL_GPU_OVERHEAD_MIB + reserve_i)
+
+
+def moe_full_gpu_fits(total_vram_mb, reserve_mb=None, key="30B_A3B_Q4_K_M") -> bool:
+    """True when total VRAM covers full-GPU 30B plus live reserve and safety headroom."""
+    try:
+        total = float(total_vram_mb)
+    except Exception:
+        return False
+    if total <= 0:
+        return False
+    return total >= (moe_full_gpu_required_mib(key, reserve_mb) + MOE_FULL_GPU_HEADROOM_MIB)
+
+
 def mt_extra_args(key=None, build=None, total_vram_mb=None, reserve_mb=None,
-                  cache_override_mib=None) -> list:
+                  cache_override_mib=None, full_gpu=False) -> list:
     """Extra llama-server args for the selected translator model and runtime/VRAM budget."""
     spec = mt_model_meta(key)
     is_cuda = str(build or "").strip().lower().startswith("cuda")
     if spec.get("kind") == "moe" and is_cuda:
+        if full_gpu and moe_full_gpu_fits(total_vram_mb, reserve_mb, key or "30B_A3B_Q4_K_M"):
+            return ["-ngl", "99"]
         cache = moe_cache_mib(total_vram_mb, reserve_mb, override_mib=cache_override_mib)
         args = ["-ngl", "99", "-cmoe", "-lm", "none"]
         if cache > 0:

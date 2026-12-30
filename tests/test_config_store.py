@@ -75,6 +75,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(normalize_config({"mt_same_lang_bypass": True}, DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
         self.assertEqual(normalize_config({"mt_same_lang_bypass": "Transcript with Bypass MT"},
                                           DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
+        self.assertFalse(normalize_config({}, DEFAULTS, UI_LANGS)["mt_30b_full_gpu"])
+        self.assertTrue(normalize_config({"mt_30b_full_gpu": 1}, DEFAULTS, UI_LANGS)["mt_30b_full_gpu"])
         bypass_cfg = normalize_config({"mt_same_lang_bypass": True, "lang_lock": True}, DEFAULTS, UI_LANGS)
         self.assertFalse(bypass_cfg["lang_lock"])
         self.assertEqual(same_lang_bypass_mode("garbage"), "off")

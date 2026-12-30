@@ -111,10 +111,10 @@ Continuous-sampled peak VRAM for Qwen3-TTS + faster-whisper while loaded/warmed;
   -ngl 99 -cmoe -lm none [--moe-cache-cpu-share 0.6 --moe-cache-mib N]
   ```
   - Reserve = measured peak for the selected TTS quant + Whisper size (`live_stack_peak_mib`).
-  - Base = 2,560 MiB (non-expert weights/KV/overhead).
-  - Target total VRAM = `total_vram_mb * 0.94`.
-  - `N = floor((total*0.94 - reserve - 2560) / 128) * 128`, clamped to `0..16384`.
+  - Defaults by total VRAM: 12 GB keeps the measured live budget `floor((total*0.94 - reserve - 2560)/128)*128` (640 MiB with Q8 TTS + large-v3); 16 GB → **4096 MiB**; 24 GB → **8192 MiB**; 32 GB+ → **10240 MiB** (user-chosen conservative defaults; unverified on those GPUs).
+  - Manual override `mt_moe_cache_mib` is an **exact** integer MiB (clamped `0..16384`; no rounding). Editable in Setup / Models → 30B-A3B MoE GPU cache customization when 30B is selected.
   - If no cache fits, only `-cmoe` is used (safe, slower); if total VRAM is unknown, no cache is guessed.
+  - **Full GPU checkbox** (`mt_30b_full_gpu` in config): when checked and VRAM fits, launches `-ngl 99` with no CPU experts/cache. Fit check: model file MiB (18,600) + 1,024 overhead + live reserve + 512 headroom; e.g. ~28,422 MiB needed with Q8 TTS + large-v3, so 32 GB+ fits and 16/24 GB cards show it greyed out. Insufficient VRAM safely falls back to hybrid args.
 - 30B-A3B on **Vulkan/CPU**: standard `-ngl 99` only (the hybrid CPU-expert/expert-cache flags are only auto-enabled for CUDA builds). High-VRAM Vulkan users can still run it full-GPU; low-VRAM Vulkan/CPU 30B is not tested/recommended.
 - The app logs the ready line with launch detail, e.g. `translator server ready ✓ (Hy-MT3-30B-A3B Q4_K_M, MoE CPU experts + 640 MiB GPU cache)`.
 
@@ -131,11 +131,11 @@ Using the measured reserve table above and the 94% target; only the 12 GB Q8+lar
 | 12 GB | Q8_0 + small | 5,518 | 3,456 | ~93.9% |
 | 12 GB | IQ4_XS + large-v3 | 7,498 | 1,408 | ~93.3% |
 | 12 GB | Q4_K_M + large-v3 | 7,710 | 1,280 | ~94.0% |
-| 16 GB | Q8_0 + large-v3 | 8,286 | 4,480 | ~93.5% |
-| 24 GB | Q8_0 + large-v3 | 8,286 | 12,160 | ~93.6% |
-| 32 GB+ | Q8_0 + large-v3 | 8,286 | 16,384 (cap) | ~84.1% on 32 GB; cache holds all experts |
+| 16 GB | Q8_0 + large-v3 | 8,286 | 4,096 | ~91.2% |
+| 24 GB | Q8_0 + large-v3 | 8,286 | 8,192 | ~77.5% |
+| 32 GB+ | Q8_0 + large-v3 | 8,286 | 10,240 | ~64.3% on 32 GB; full-GPU checkbox available |
 
-\* Projected max = reserve + 2,560 + cache; actual peak can be lower because the reserve includes a transient warm-up peak. 16/24/32 GB values are **formula-based**, not measured on those GPUs.
+\* Projected max = reserve + 2,560 + cache; actual peak can be lower because the reserve includes a transient warm-up peak. 16/24/32 GB defaults are **unverified conservative defaults**, not measured on those GPUs; the 32 GB+ full-GPU mode is also projected (~28.4 GB required with Q8 TTS + large-v3).
 
 **RAM/disk notes:** the 30B Q4_K_M file is ~18.2 GiB and CPU experts are read from system RAM; 64 GB RAM was tested. 32 GB RAM may work with the model cached and little else running; much less RAM risks mmap/disk thrash. Keep ~20 GB free disk for the download plus temp space. Download is resumable via the standard Setup/Models path.
 
@@ -149,9 +149,12 @@ llama-server.exe -m models\Hy-MT3-30B-A3B-Q4_K_M.gguf -c 2048 -np 1 --jinja ^
 llama-server.exe -m models\Hy-MT3-30B-A3B-Q4_K_M.gguf -c 2048 -np 1 --jinja ^
   -ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib 8192
 
-:: 24 GB live (Q8 TTS + large-v3) projected
+:: 24 GB live (Q8 TTS + large-v3) default cache
 llama-server.exe -m models\Hy-MT3-30B-A3B-Q4_K_M.gguf -c 2048 -np 1 --jinja ^
-  -ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib 12160
+  -ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib 8192
+
+:: 32 GB+ full GPU mode (no CPU experts; checkbox "Offload everything to GPU")
+llama-server.exe -m models\Hy-MT3-30B-A3B-Q4_K_M.gguf -c 2048 -np 1 --jinja -ngl 99
 ```
 
 **Verifying a different machine:** close GPU-heavy apps; start the full stack; sample VRAM continuously (not just after load), e.g. `nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits -lms 200`; raise cache in 128–256 MiB steps only while peak stays comfortably below **94%** and leave ≥0.5–0.7 GB headroom for desktop/browser growth. The tested 12 GB machine had ~0.6–0.9 GB desktop usage; extra desktop VRAM should reduce the cache budget accordingly (or lower Whisper/TTS quant).
@@ -195,9 +198,10 @@ A community summary for “Hy-MT3-30B on Windows 12 GB VRAM + 64 GB RAM” was r
 
 ## 8. Manual cache tuning for other GPUs (field reports wanted)
 
-The automatic 30B-A3B CUDA cache is measured on 12 GB; the 16/24/32 GB sizes are formula estimates from that machine. Users can override the GPU expert cache in `opendub-config.json` (app folder, edit while OpenDub is closed):
+The automatic 30B-A3B CUDA cache is measured on 12 GB; the 16/24/32 GB defaults (4096 / 8192 / 10240 MiB) are conservative unverified values chosen for safety. When 30B is selected in Setup / Models, a **30B-A3B MoE GPU cache customization** section appears below the inventory:
 
-- `"mt_moe_cache_mib": null` or `"auto"` — automatic VRAM-budget sizing (default).
-- `"mt_moe_cache_mib": 640` — manual cache in MiB, rounded/clamped to 128 MiB steps (`0`–`16384`; `0` disables the GPU expert cache for maximum headroom). Applies on next translator start.
+- **GPU expert cache (MiB):** leave blank/Auto for the automatic default, or enter an **exact** whole number of MiB (`0` disables the GPU expert cache; clamped `0..16384`). Applies on next translator start.
+- **Offload everything to GPU:** when VRAM fits, launches all 30B layers on GPU (`-ngl 99`, no CPU experts/cache; cache field ignored). Greyed out on cards without enough VRAM. Fit = model file MiB (18,600) + 1,024 overhead + live reserve + 512 headroom (~28,422 MiB with Q8 TTS + large-v3, so 32 GB+ only; 24 GB does not fit even with the smallest live reserve).
+- The same settings live in `opendub-config.json` as `"mt_moe_cache_mib"` and `"mt_30b_full_gpu"` (edit while OpenDub is closed if preferred).
 
-Try values in 128–256 MiB steps while watching continuous peak VRAM (keep peak ≤ ~94% with desktop/browser headroom). Please report what works or fails at **https://github.com/rugabunda/OpenDub/issues** and include GPU model, total VRAM, cache MiB, peak VRAM, chunk latency/tok/s, Whisper/TTS settings, and whether it was live dubbing or standalone.
+Try values while watching continuous peak VRAM (keep peak ≤ ~94% with desktop/browser headroom). Please report what works or fails at **https://github.com/rugabunda/OpenDub/issues** and include GPU model, total VRAM, cache MiB (or full-GPU mode), peak VRAM, chunk latency/tok/s, Whisper/TTS settings, and whether it was live dubbing or standalone.

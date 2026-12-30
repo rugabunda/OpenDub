@@ -5,7 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from mt_models import (  # noqa: E402
     DEFAULT_MT_MODEL, MT_MODELS, format_size, live_stack_peak_mib, moe_cache_mib,
-    mt_extra_args, mt_model_display_key, mt_model_key, mt_model_meta,
+    moe_full_gpu_fits, moe_full_gpu_required_mib, mt_extra_args, mt_model_display_key,
+    mt_model_key, mt_model_meta,
 )
 
 
@@ -52,15 +53,39 @@ class MTModelsTests(unittest.TestCase):
         self.assertEqual(live_stack_peak_mib("unknown", "bogus"), 8286)
 
     def test_moe_cache_budget_scaling(self):
-        # 12 GB + Q8 TTS + large-v3 reserve => ~91-92% measured live peak with 640 MiB cache.
+        # 12 GB keeps the measured live budget formula; larger cards use user-chosen defaults.
         self.assertEqual(moe_cache_mib(12288, 8286), 640)
         self.assertEqual(moe_cache_mib(12288, 6662), 2304)
-        self.assertEqual(moe_cache_mib(16384, 8286), 4480)
-        self.assertEqual(moe_cache_mib(24576, 8286), 12160)
-        self.assertEqual(moe_cache_mib(65536, 8286), 16384)  # capped below full expert set
+        self.assertEqual(moe_cache_mib(16384, 8286), 4096)
+        self.assertEqual(moe_cache_mib(24576, 8286), 8192)
+        self.assertEqual(moe_cache_mib(32768, 8286), 10240)
+        self.assertEqual(moe_cache_mib(65536, 8286), 10240)
         self.assertEqual(moe_cache_mib(8192, 8286), 0)
         self.assertEqual(moe_cache_mib(None, 8286), 0)
         self.assertEqual(moe_cache_mib(0, 8286), 0)
+
+    def test_moe_full_gpu_fit_and_args(self):
+        self.assertEqual(moe_full_gpu_required_mib("30B_A3B_Q4_K_M", 8286), 19624 + 8286)
+        self.assertFalse(moe_full_gpu_fits(24576, 8286))
+        self.assertFalse(moe_full_gpu_fits(24576, 4858))     # even minimal reserve can't fit safely on 24 GB
+        self.assertTrue(moe_full_gpu_fits(32768, 8286))
+        self.assertTrue(moe_full_gpu_fits(49152, 8286))
+        self.assertFalse(moe_full_gpu_fits(None, 8286))
+        self.assertEqual(
+            mt_extra_args("30B_A3B_Q4_K_M", build="cuda-13.5", total_vram_mb=32768,
+                          reserve_mb=8286, full_gpu=True),
+            ["-ngl", "99"])
+        # Insufficient VRAM ignores full_gpu and falls back to hybrid args.
+        self.assertEqual(
+            mt_extra_args("30B_A3B_Q4_K_M", build="cuda-13.5", total_vram_mb=24576,
+                          reserve_mb=8286, full_gpu=True),
+            ["-ngl", "99", "-cmoe", "-lm", "none", "--moe-cache-cpu-share", "0.6",
+             "--moe-cache-mib", "8192"])
+        self.assertEqual(
+            mt_extra_args("30B_A3B_Q4_K_M", build="cuda-13.5", total_vram_mb=12288,
+                          reserve_mb=8286, full_gpu=True),
+            ["-ngl", "99", "-cmoe", "-lm", "none", "--moe-cache-cpu-share", "0.6",
+             "--moe-cache-mib", "640"])
 
     def test_mt_extra_args_cuda_moe_and_dense(self):
         args = mt_extra_args("30B_A3B_Q4_K_M", build="cuda-13.5",
@@ -89,7 +114,7 @@ class MTModelsTests(unittest.TestCase):
         self.assertIsNone(normalize_moe_cache_override("auto"))
         self.assertIsNone(normalize_moe_cache_override("bad"))
         self.assertEqual(normalize_moe_cache_override(0), 0)
-        self.assertEqual(normalize_moe_cache_override(300), 256)   # floor to 128 MiB step
+        self.assertEqual(normalize_moe_cache_override(300), 300)   # exact user-chosen MiB, no rounding
         self.assertEqual(normalize_moe_cache_override(999999), 16384)
         self.assertEqual(normalize_moe_cache_override(-50), 0)
         # Explicit 0 disables GPU expert cache even on CUDA MoE; auto formula unchanged when None.
@@ -128,6 +153,13 @@ class MTModelsTests(unittest.TestCase):
             args_auto = srv._args(Path("."))
             self.assertEqual(args_auto[args_auto.index("--moe-cache-mib") + 1], "640")
             self.assertNotIn("(manual)", srv.launch_detail)
+            # Full-GPU mode only activates when VRAM fits; otherwise hybrid fallback.
+            srv.total_vram_mb = 32768
+            srv.full_gpu = True
+            self.assertNotIn("-cmoe", srv._args(Path(".")))
+            self.assertIn("Full GPU", srv.launch_detail)
+            srv.total_vram_mb = 24576
+            self.assertIn("-cmoe", srv._args(Path(".")))
         finally:
             op_mod.detect_llama_build = old_build
             op_mod.mt_model_spec = old_spec
