@@ -176,8 +176,9 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertEqual(calls, [True, False])
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn("chk_music_passthrough", src)
-        self.assertIn("music gate: skipping dubbing for", src)
+        self.assertNotIn("music gate: skipping dubbing for", src)
         self.assertIn("def _music_gate_worker", src)
+        self.assertIn("gate_muted = self.music_gate_active()", src)
 
     def test_bypass_keeps_silent_sink_and_uses_selected_pid_passthrough(self):
         calls = []

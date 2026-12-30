@@ -5,9 +5,9 @@ Live policy (opt-in; default off):
   - Window speech: >= 30% of frames have speech >= 0.40.
   - Window music entry: >= 60% of frames have music >= 0.50 and speech <= 10% (singing allowed).
   - Enter bypass after 3 consecutive music windows.
-  - While bypassed, stay while music stays >= 50% of the window (even with singing/vocals).
-    Sustained speech (2 consecutive speech windows) exits to dubbing immediately; otherwise
-    music must drop below 50% for 4 consecutive windows (~1 s) before leaving bypass.
+  - While bypassed, stay while music stays >= 50% of the window (even with singing/vocals or
+    false speech spikes inside music). Once music drops below 50%, sustained speech (2 consecutive
+    speech windows) exits to dubbing; otherwise 4 consecutive sub-50% windows (~1 s) leave bypass.
     "normal" and "dub" both mean normal dubbing (no bypass).
 
 This module is pure CPU inference (tiny 2.3 MB ONNX model) and does not touch audio routing;
@@ -151,16 +151,17 @@ class MusicGateDecision:
         is_speech = speech_frac >= self.speech_window_frac
         is_music = music_frac >= self.music_window_frac and speech_frac <= self.max_speech_frac
         if self.state == "bypass":
-            if is_speech:
+            if music_frac >= self.hold_music_frac:
+                # Music remains active: stay bypassed through vocals/singing and isolated
+                # speech-head spikes inside music (FireRed fires on some music windows).
+                self._speech_streak = 0
+                self._neutral_streak = 0
+            elif is_speech:
                 self._neutral_streak = 0
                 self._speech_streak += 1
                 if self._speech_streak >= self.speech_exit_windows:
                     self.state = "dub"
                     self._speech_streak = 0
-            elif music_frac >= self.hold_music_frac:
-                # Keep passing music through vocals/singing/mixed windows while music remains active.
-                self._speech_streak = 0
-                self._neutral_streak = 0
             else:
                 self._speech_streak = 0
                 self._neutral_streak += 1

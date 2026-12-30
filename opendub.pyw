@@ -2665,7 +2665,7 @@ class DubEngine:
             self.log(
                 f"music gate: music detected (speech {d.get('speech_frac', 0) * 100:.0f}% / "
                 f"singing {d.get('singing_frac', 0) * 100:.0f}% / music {d.get('music_frac', 0) * 100:.0f}%) — "
-                "passing original app audio; TTS and Demucs muted")
+                "passing original app audio; dub output muted (pipeline still running), Demucs bed muted")
         elif was_bypass:
             if new_state == "dub":
                 self.log("music gate: speech detected — resuming dubbing")
@@ -2711,7 +2711,7 @@ class DubEngine:
                     gate = WindowMusicGate(MUSIC_GATE_MODEL, MUSIC_GATE_CMVN, threads=1)
                     stream = MusicGateStream(gate, window_s=MUSIC_GATE_WINDOW_S, hop_s=MUSIC_GATE_HOP_S)
                     if not model_logged:
-                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s window, 0.25 s hop; holds music through vocals until sustained speech or music drop)")
+                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s window, 0.25 s hop; dubbing keeps running muted while music is active)")
                         model_logged = True
                 except Exception as e:
                     if not warn_logged:
@@ -3411,9 +3411,6 @@ class DubEngine:
                 # (no TTS/voice clone, no MT).
                 self.log(f"bypass transcript | {text}")
                 continue
-            if self.music_gate_active():
-                self.log(f"music gate: skipping dubbing for {dur:.1f}s chunk — original audio passthrough active")
-                continue
             spoken = text
             mt_t = 0.0
             if use_mt and not bypass_now:
@@ -3921,8 +3918,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.audio_bypass_active():
-                    continue                      # original-audio passthrough: drop queued TTS
+                if self.mt_bypass_active():
+                    continue                      # same-language passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -3933,15 +3930,21 @@ class DubEngine:
                         au = pitch_preserve_speed(au, sp, int(self.out_sr))
                     except Exception as e:
                         self.log(f"playback speed error: {_short_err(e)}")
-                self.playing.set()
+                if not self.music_gate_active():
+                    self.playing.set()
                 if self.recorder is not None:
                     self.recorder.cue_begin(text)
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
-                    while pos < len(st) and not self.stop_ev.is_set() and not self.audio_bypass_active():
+                    while pos < len(st) and not self.stop_ev.is_set() and not self.mt_bypass_active():
+                        gate_muted = self.music_gate_active()
+                        if gate_muted:
+                            self.playing.clear()     # keep loopback capture of original music active
+                        else:
+                            self.playing.set()
                         blk = st[pos:pos + 2048]
-                        vol = self.volume
+                        vol = 0.0 if gate_muted else self.volume
                         if vol < 0.999:
                             blk = blk * vol
                         if self.recorder is not None:
@@ -4008,8 +4011,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.audio_bypass_active():
-                    continue                      # original-audio passthrough: drop queued TTS
+                if self.mt_bypass_active():
+                    continue                      # same-language passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -4020,7 +4023,8 @@ class DubEngine:
                         au = pitch_preserve_speed(au, sp, int(self.out_sr))
                     except Exception as e:
                         self.log(f"playback speed error: {_short_err(e)}")
-                self.playing.set()
+                if not self.music_gate_active():
+                    self.playing.set()
                 if self.recorder is not None:
                     self.recorder.cue_begin(text)
                 try:
@@ -4029,8 +4033,13 @@ class DubEngine:
                     for k in range(0, len(au), step):
                         if self.stop_ev.is_set():
                             break
+                        gate_muted = self.music_gate_active()
+                        if gate_muted:
+                            self.playing.clear()
+                        else:
+                            self.playing.set()
                         blk = au[k:k + step]
-                        vol = self.volume
+                        vol = 0.0 if gate_muted else self.volume
                         if vol < 0.999:
                             blk = blk * vol
                         if self.recorder is not None:
@@ -9079,8 +9088,8 @@ class OpenDubApp(_TkStub):
                 self._log_swallowed("music passthrough toggle", e)
         if want:
             self._ui_log("music passthrough: on — FireRedVAD runs on CPU (1.5 s window / 0.25 s hop); "
-                         "music passes original audio through with TTS/Demucs muted and stays engaged through "
-                         "vocals until sustained speech or a real music drop (App/loopback modes)")
+                         "music passes original audio through while dubbing keeps running muted (Demucs bed muted) "
+                         "and stays engaged through vocals until music really drops (App/loopback modes)")
         else:
             self._ui_log("music passthrough: off — normal dubbing resumed")
         self._save_cfg()

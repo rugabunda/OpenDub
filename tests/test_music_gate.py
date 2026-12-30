@@ -34,18 +34,17 @@ class MusicGateTests(unittest.TestCase):
         self.assertTrue(r["changed"])
         # music/vocal holds bypass even with singing present
         self.assertEqual(d.update(0.0, 0.85, 0.95)["state"], "bypass")
-        # one speech window is not enough to leave bypass (avoids single-window false exits)
+        # isolated speech-head spikes inside active music do NOT exit bypass
         self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "bypass")
-        # music in between resets the speech streak
-        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "bypass")
-        self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "bypass")
-        # second consecutive speech window exits to dubbing
-        self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "dub")
+        self.assertEqual(d.update(0.30, 0.0, 0.95)["state"], "bypass")
+        # once music drops below 0.50, sustained speech exits after 2 windows
+        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
+        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "dub")
         # re-entry requires 3 consecutive music windows
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "bypass")
-        # music must drop below 0.50 for 4 consecutive windows to leave bypass
+        # no-speech music drop below 0.50 for 4 consecutive windows -> normal
         for _ in range(3):
             self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "bypass")
         self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "normal")
