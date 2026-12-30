@@ -312,6 +312,74 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertEqual(d.cfg["music_ramp_hold_seconds"], 120.0)
         self.assertEqual(d.v_music_ramp_hold.get(), "120")
 
+    def test_music_ramp_requires_passthrough_and_restores_preference(self):
+        class _W:
+            def __init__(self):
+                self.states = []
+            def state(self, spec):
+                self.states.append(tuple(spec))
+
+        class _Var:
+            def __init__(self, value):
+                self.value = value
+            def get(self):
+                return self.value
+            def set(self, value):
+                self.value = value
+
+        d = SimpleNamespace(
+            cfg={"music_passthrough": False, "music_ramp_enabled": True,
+                 "music_ramp_start_percent": 15, "music_ramp_hold_seconds": 8.0},
+            engine=SimpleNamespace(cfg={}, set_music_passthrough=lambda on: None),
+            logs=[], saved=0, _music_ramp_pref=True,
+            v_music_passthrough=_Var(False), v_music_ramp=_Var(False),
+            chk_music_ramp=_W(), lbl_music_ramp_start_title=_W(),
+            sc_music_ramp_start=_W(), lbl_music_ramp_start=_W(),
+            lbl_music_ramp_hold_title=_W(), sp_music_ramp_hold=_W(),
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+        d._update_music_ramp_ui = lambda: op_mod.OpenDubApp._update_music_ramp_ui(d)
+
+        # Pass-through off: ramp shown off, unchecked box and all ramp controls disabled.
+        op_mod.OpenDubApp._update_music_ramp_ui(d)
+        self.assertTrue(d.chk_music_ramp.states[-1] == ("disabled",))
+        for w in (d.lbl_music_ramp_start_title, d.sc_music_ramp_start, d.lbl_music_ramp_start,
+                  d.lbl_music_ramp_hold_title, d.sp_music_ramp_hold):
+            self.assertEqual(w.states[-1], ("disabled",))
+
+        # Enabling pass-through restores the remembered ramp-on preference.
+        d.v_music_passthrough.set(True)
+        op_mod.OpenDubApp._on_music_passthrough_toggle(d)
+        self.assertTrue(d.v_music_ramp.get())
+        self.assertTrue(d.engine.cfg["music_ramp_enabled"])
+        self.assertEqual(d.chk_music_ramp.states[-1], ("!disabled",))
+        self.assertEqual(d.sp_music_ramp_hold.states[-1], ("!disabled",))
+
+        # Disabling pass-through unchecks/greys ramp but keeps the remembered preference on disk.
+        d.v_music_passthrough.set(False)
+        op_mod.OpenDubApp._on_music_passthrough_toggle(d)
+        self.assertFalse(d.v_music_ramp.get())
+        self.assertTrue(d.cfg["music_ramp_enabled"])
+        self.assertFalse(d.engine.cfg["music_ramp_enabled"])
+        self.assertEqual(d.chk_music_ramp.states[-1], ("disabled",))
+        self.assertEqual(d.sp_music_ramp_hold.states[-1], ("disabled",))
+
+        # Re-enabling pass-through brings Ramp up music back automatically.
+        d.v_music_passthrough.set(True)
+        op_mod.OpenDubApp._on_music_passthrough_toggle(d)
+        self.assertTrue(d.v_music_ramp.get())
+        self.assertTrue(d.engine.cfg["music_ramp_enabled"])
+        self.assertEqual(d.sp_music_ramp_hold.states[-1], ("!disabled",))
+
+        # With pass-through on, toggling Ramp up off disables only the dependent controls.
+        d.v_music_ramp.set(False)
+        op_mod.OpenDubApp._on_music_ramp_toggle(d)
+        self.assertFalse(d.cfg["music_ramp_enabled"])
+        self.assertFalse(d.engine.cfg["music_ramp_enabled"])
+        self.assertEqual(d.chk_music_ramp.states[-1], ("!disabled",))
+        self.assertEqual(d.sc_music_ramp_start.states[-1], ("disabled",))
+
     def test_music_passthrough_checkbox_updates_engine_and_var(self):
         calls = []
         d = SimpleNamespace(

@@ -3032,7 +3032,8 @@ class DubEngine:
                 if not active and layer_gain.stage == "idle":
                     continue
                 try:
-                    ramp_enabled = (bool(self.cfg.get("music_ramp_enabled"))
+                    ramp_enabled = (bool(self.cfg.get("music_passthrough"))
+                                    and bool(self.cfg.get("music_ramp_enabled"))
                                     and self.music_gate_active() and not self.mt_bypass_active())
                     start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 15)) / 100.0))
                     hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 8.0))))
@@ -5585,7 +5586,8 @@ class OpenDubApp(_TkStub):
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "music_passthrough": bool(self.v_music_passthrough.get()),
-            "music_ramp_enabled": bool(self.v_music_ramp.get()),
+            "music_ramp_enabled": (bool(self._music_ramp_pref) if hasattr(self, "_music_ramp_pref")
+                                   else bool(self.v_music_ramp.get())),
             "music_ramp_start_percent": int(round(max(0.0, min(100.0, fnum(self.v_music_ramp_start, 15.0))))),
             "music_ramp_hold_seconds": round(max(0.0, min(120.0, fnum(self.v_music_ramp_hold, 8.0))), 2),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
@@ -5969,13 +5971,16 @@ class OpenDubApp(_TkStub):
             command=self._on_music_passthrough_toggle)
         self.chk_music_passthrough.pack(side="left")
         self._info_btn(mgrow, *INFO_TIPS["musicpass"]).pack(side="left", padx=(1, 0))
-        self.v_music_ramp = tk.BooleanVar(value=bool(self.cfg.get("music_ramp_enabled", False)))
+        self._music_ramp_pref = bool(self.cfg.get("music_ramp_enabled", False))
+        self.v_music_ramp = tk.BooleanVar(
+            value=bool(self._music_ramp_pref and self.cfg.get("music_passthrough", False)))
         self.chk_music_ramp = ttk.Checkbutton(
             mgrow, text=_t("Ramp up music"), variable=self.v_music_ramp,
             command=self._on_music_ramp_toggle)
         self.chk_music_ramp.pack(side="left", padx=(14, 0))
         self._info_btn(mgrow, *INFO_TIPS["musicramp"]).pack(side="left", padx=(1, 0))
-        ttk.Label(mgrow, text=_t("Start %:")).pack(side="left", padx=(8, 0))
+        self.lbl_music_ramp_start_title = ttk.Label(mgrow, text=_t("Start %:"))
+        self.lbl_music_ramp_start_title.pack(side="left", padx=(8, 0))
         start_pct = int(round(float(self.cfg.get("music_ramp_start_percent", 15))))
         self.v_music_ramp_start = tk.DoubleVar(value=float(start_pct))
         self.sc_music_ramp_start = ttk.Scale(
@@ -5985,7 +5990,8 @@ class OpenDubApp(_TkStub):
         self.sc_music_ramp_start.bind("<ButtonRelease-1>", lambda *_: self._save_cfg())
         self.lbl_music_ramp_start = ttk.Label(mgrow, text=f"{start_pct}%", width=4)
         self.lbl_music_ramp_start.pack(side="left")
-        ttk.Label(mgrow, text=_t("Hold (s):")).pack(side="left", padx=(8, 0))
+        self.lbl_music_ramp_hold_title = ttk.Label(mgrow, text=_t("Hold (s):"))
+        self.lbl_music_ramp_hold_title.pack(side="left", padx=(8, 0))
         hold_s = float(self.cfg.get("music_ramp_hold_seconds", 8.0))
         self.v_music_ramp_hold = tk.StringVar(value=f"{hold_s:g}")
         self.sp_music_ramp_hold = ttk.Spinbox(
@@ -5994,6 +6000,7 @@ class OpenDubApp(_TkStub):
         self.sp_music_ramp_hold.pack(side="left")
         self.sp_music_ramp_hold.bind("<FocusOut>", self._on_music_ramp_hold_change)
         self.sp_music_ramp_hold.bind("<Return>", self._on_music_ramp_hold_change)
+        self._update_music_ramp_ui()
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left", padx=(16, 0))
@@ -9452,16 +9459,52 @@ class OpenDubApp(_TkStub):
                          "log transcript; source Lock disabled (Auto follows language changes)")
         self._save_cfg()
 
+    def _update_music_ramp_ui(self, *_):
+        """Ramp controls follow Pass through music; the saved ramp preference returns when re-enabled."""
+        try:
+            passthrough = bool(self.v_music_passthrough.get())
+            ramp_on = bool(self.v_music_ramp.get()) if passthrough else False
+            if passthrough:
+                self.chk_music_ramp.state(["!disabled"])
+            else:
+                self.chk_music_ramp.state(["disabled"])
+            sub_state = ["!disabled"] if (passthrough and ramp_on) else ["disabled"]
+            for name in ("lbl_music_ramp_start_title", "sc_music_ramp_start", "lbl_music_ramp_start",
+                         "lbl_music_ramp_hold_title", "sp_music_ramp_hold"):
+                w = getattr(self, name, None)
+                if w is not None:
+                    w.state(sub_state)
+        except Exception:
+            pass
+
     def _on_music_passthrough_toggle(self, *_):
         """Live opt-in FireRedVAD pre-gate: pass original audio during clear non-vocal music."""
         want = bool(self.v_music_passthrough.get())
         self.cfg["music_passthrough"] = want
+        if want:
+            pref = bool(self.cfg.get("music_ramp_enabled", getattr(self, "_music_ramp_pref", False)))
+            self._music_ramp_pref = pref
+            try:
+                self.v_music_ramp.set(pref)
+            except Exception:
+                pass
+        else:
+            self._music_ramp_pref = bool(self.cfg.get("music_ramp_enabled",
+                                                      getattr(self, "_music_ramp_pref", False)))
+            try:
+                self.v_music_ramp.set(False)
+            except Exception:
+                pass
         if self.engine is not None:
             try:
                 self.engine.cfg["music_passthrough"] = want
+                self.engine.cfg["music_ramp_enabled"] = (bool(self._music_ramp_pref) if want else False)
                 self.engine.set_music_passthrough(want)
             except Exception as e:
                 self._log_swallowed("music passthrough toggle", e)
+        upd = getattr(self, "_update_music_ramp_ui", None)
+        if callable(upd):
+            upd()
         if want:
             self._ui_log("music passthrough: on — FireRedVAD runs on CPU (1.5 s window / 0.25 s hop) in App mode; "
                          "the dub keeps playing continuously and original app music is layered underneath while "
@@ -9471,13 +9514,28 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
 
     def _on_music_ramp_toggle(self, *_):
+        vp = getattr(self, "v_music_passthrough", None)
+        passthrough = bool(vp.get()) if vp is not None else bool(self.cfg.get("music_passthrough", True))
+        if not passthrough:
+            try:
+                self.v_music_ramp.set(False)
+            except Exception:
+                pass
+            upd = getattr(self, "_update_music_ramp_ui", None)
+            if callable(upd):
+                upd()
+            return
         want = bool(self.v_music_ramp.get())
+        self._music_ramp_pref = want
         self.cfg["music_ramp_enabled"] = want
         if self.engine is not None:
             try:
                 self.engine.cfg["music_ramp_enabled"] = want
             except Exception:
                 pass
+        upd = getattr(self, "_update_music_ramp_ui", None)
+        if callable(upd):
+            upd()
         if want:
             pct = int(round(float(self.cfg.get("music_ramp_start_percent", 15))))
             hold = float(self.cfg.get("music_ramp_hold_seconds", 8.0))
