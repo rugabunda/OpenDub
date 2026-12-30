@@ -1662,37 +1662,38 @@ _RAMPUP_T = {
 for _lang, (_lbl, _body) in _RAMPUP_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({"Ramp up": _lbl, _RAMPUP_EN: _body})
 
-# ---------- After music option + info card ----------
+# ---------- Post Silence option + info card ----------
 _AFTER_MUSIC_EN = (
     "Requires Ramp up. When checked, Ramp up restarts after a period without detected speech — "
     "including silence or music-only audio (5 s or more), or a chunk skipped as no-speech — so "
-    "speech resuming after music starts again with short fresh chunks (e.g. 2.7 → 4.1 → 6.1 → "
-    "9.0 s). Uncheck to keep the current chunk limit across music/no-speech gaps. Applies live."
+    "speech resuming after a silence/no-speech gap starts again with short fresh chunks (e.g. "
+    "2.7 → 4.1 → 6.1 → 9.0 s). Uncheck to keep the current chunk limit across silence/no-speech "
+    "gaps. Applies live."
 )
 _AFTER_MUSIC_T = {
-    "es": ("Después de música",
-           "Requiere Arranque progresivo. Si está marcada, el arranque progresivo se reinicia tras un periodo sin voz detectada —incluido silencio o audio solo musical (5 s o más), o un fragmento omitido por no contener voz—, de modo que al volver la voz tras la música se empieza de nuevo con fragmentos cortos (p. ej. 2.7 → 4.1 → 6.1 → 9.0 s). Desmárcala para mantener el límite actual durante música/silencio. Se aplica en vivo."),
-    "fr": ("Après la musique",
-           "Nécessite Montée en charge. Si coché, la montée en charge redémarre après une période sans parole détectée — y compris silence ou audio musical seul (5 s ou plus), ou un segment ignoré faute de parole — afin que la reprise après la musique recommence par des segments courts (ex. 2,7 → 4,1 → 6,1 → 9,0 s). Décochez pour conserver la limite actuelle pendant la musique/le silence. S'applique en direct."),
-    "de": ("Nach Musik",
-           "Benötigt Sanfter Start. Wenn aktiviert, beginnt der Sanftstart nach einer Phase ohne erkannte Sprache neu — einschließlich Stille oder reiner Musik (5 s oder mehr) oder eines als sprachlos übersprungenen Blocks — sodass Sprache nach Musik wieder mit kurzen frischen Blöcken startet (z. B. 2,7 → 4,1 → 6,1 → 9,0 s). Deaktivieren, um das aktuelle Blocklimit über Musik-/Stillepausen hinweg zu behalten. Gilt live."),
-    "it": ("Dopo la musica",
-           "Richiede Avvio progressivo. Se selezionato, l'avvio progressivo riparte dopo un periodo senza parlato rilevato — inclusi silenzio o solo musica (5 s o più), o un blocco saltato perché senza voce — così quando la voce riprende dopo la musica si ricomincia con blocchi brevi (es. 2,7 → 4,1 → 6,1 → 9,0 s). Deseleziona per mantenere il limite attuale attraverso musica/silenzio. Si applica in tempo reale."),
-    "pt": ("Depois da música",
-           "Requer Aumento gradual. Se marcado, o aumento gradual recomeça após um período sem fala detectada — incluindo silêncio ou áudio só de música (5 s ou mais), ou um bloco ignorado por não ter fala — para que a fala, ao voltar depois da música, comece de novo com blocos curtos (ex.: 2,7 → 4,1 → 6,1 → 9,0 s). Desmarque para manter o limite atual durante música/silêncio. Aplica-se ao vivo."),
-    "ru": ("После музыки",
-           "Требует Плавный разгон. Если включено, разгон начинается заново после периода без обнаруженной речи — включая тишину или только музыку (5 с и более) либо фрагмент, пропущенный как без речи, — чтобы после музыки речь снова начиналась с коротких свежих фрагментов (напр., 2,7 → 4,1 → 6,1 → 9,0 с). Снимите флажок, чтобы сохранять текущий лимит на протяжении музыки/тишины. Применяется в реальном времени."),
-    "ja": ("音楽の後",
-           "「ランプアップ」が必要です。チェックすると、検出された発話がない期間 — 無音や音楽のみの音声（5 秒以上）、または発話なしとしてスキップされたチャンク — の後にランプアップが再開され、音楽の後に話し声が戻ると短いチャンクから新しく始まります（例：2.7 → 4.1 → 6.1 → 9.0 秒）。音楽/無音をまたいで現在のチャンク上限を維持するにはオフにしてください。ライブで適用されます。"),
-    "ko": ("음악 후",
-           "점진적 확대가 필요합니다. 선택하면 감지된 음성이 없는 기간 — 무음 또는 음악만 있는 오디오(5초 이상), 또는 음성 없음으로 건너뛴 청크 — 후에 점진적 확대가 다시 시작되어 음악 뒤에 음성이 돌아오면 짧은 청크부터 새로 시작합니다(예: 2.7 → 4.1 → 6.1 → 9.0초). 음악/무음을 넘어 현재 청크 제한을 유지하려면 끄세요. 실시간 적용됩니다."),
-    "zh": ("音乐之后",
-           "需要渐进启动。勾选后，在检测不到语音的时段——包括静音或纯音乐（5 秒或以上），或被判定为无语音而跳过的片段——之后渐进启动会重新开始，因此音乐后语音恢复时会重新从较短片段开始（例如 2.7 → 4.1 → 6.1 → 9.0 秒）。取消勾选则跨音乐/静音保持当前片段上限。实时生效。"),
-    "ar": ("بعد الموسيقى",
-           "يتطلب بدء تدريجي. عند التحديد، يُعاد بدء التدريج بعد فترة بلا كلام مكتشف — بما فيها الصمت أو الموسيقى فقط (5 ث أو أكثر)، أو مقطع تم تخطيه لعدم وجود كلام — بحيث يبدأ الكلام مجددًا بمقاطع قصيرة بعد الموسيقى (مثل 2.7 ← 4.1 ← 6.1 ← 9.0 ث). ألغِ التحديد للحفاظ على الحد الحالي عبر الموسيقى/الصمت. يُطبَق مباشرةً."),
+    "es": ("Tras silencio",
+           "Requiere Arranque progresivo. Si está marcada, el arranque progresivo se reinicia tras un periodo sin voz detectada —incluido silencio o audio solo musical (5 s o más), o un fragmento omitido por no contener voz—, de modo que al volver la voz tras una pausa sin voz se empieza de nuevo con fragmentos cortos (p. ej. 2.7 → 4.1 → 6.1 → 9.0 s). Desmárcala para mantener el límite actual durante silencios/pausas sin voz. Se aplica en vivo."),
+    "fr": ("Après silence",
+           "Nécessite Montée en charge. Si coché, la montée en charge redémarre après une période sans parole détectée — y compris silence ou audio musical seul (5 s ou plus), ou un segment ignoré faute de parole — afin que la reprise après une pause sans parole recommence par des segments courts (ex. 2,7 → 4,1 → 6,1 → 9,0 s). Décochez pour conserver la limite actuelle pendant les silences/pauses sans parole. S'applique en direct."),
+    "de": ("Nach Stille",
+           "Benötigt Sanfter Start. Wenn aktiviert, beginnt der Sanftstart nach einer Phase ohne erkannte Sprache neu — einschließlich Stille oder reiner Musik (5 s oder mehr) oder eines als sprachlos übersprungenen Blocks — sodass Sprache nach einer Sprachpause wieder mit kurzen frischen Blöcken startet (z. B. 2,7 → 4,1 → 6,1 → 9,0 s). Deaktivieren, um das aktuelle Blocklimit über Stille-/Sprachpausen hinweg zu behalten. Gilt live."),
+    "it": ("Dopo silenzio",
+           "Richiede Avvio progressivo. Se selezionato, l'avvio progressivo riparte dopo un periodo senza parlato rilevato — inclusi silenzio o solo musica (5 s o più), o un blocco saltato perché senza voce — così quando la voce riprende dopo una pausa senza voce si ricomincia con blocchi brevi (es. 2,7 → 4,1 → 6,1 → 9,0 s). Deseleziona per mantenere il limite attuale attraverso silenzi/pause senza voce. Si applica in tempo reale."),
+    "pt": ("Pós-silêncio",
+           "Requer Aumento gradual. Se marcado, o aumento gradual recomeça após um período sem fala detectada — incluindo silêncio ou áudio só de música (5 s ou mais), ou um bloco ignorado por não ter fala — para que a fala, ao voltar depois de uma pausa sem fala, comece de novo com blocos curtos (ex.: 2,7 → 4,1 → 6,1 → 9,0 s). Desmarque para manter o limite atual durante silêncios/pausas sem fala. Aplica-se ao vivo."),
+    "ru": ("После тишины",
+           "Требует Плавный разгон. Если включено, разгон начинается заново после периода без обнаруженной речи — включая тишину или только музыку (5 с и более) либо фрагмент, пропущенный как без речи, — чтобы после паузы без речи речь снова начиналась с коротких свежих фрагментов (напр., 2,7 → 4,1 → 6,1 → 9,0 с). Снимите флажок, чтобы сохранять текущий лимит на протяжении тишины/пауз без речи. Применяется в реальном времени."),
+    "ja": ("無音の後",
+           "「ランプアップ」が必要です。チェックすると、検出された発話がない期間 — 無音や音楽のみの音声（5 秒以上）、または発話なしとしてスキップされたチャンク — の後にランプアップが再開され、無音・発話なしの後で話し声が戻ると短いチャンクから新しく始まります（例：2.7 → 4.1 → 6.1 → 9.0 秒）。無音/発話なしの区間をまたいで現在のチャンク上限を維持するにはオフにしてください。ライブで適用されます。"),
+    "ko": ("무음 후",
+           "점진적 확대가 필요합니다. 선택하면 감지된 음성이 없는 기간 — 무음 또는 음악만 있는 오디오(5초 이상), 또는 음성 없음으로 건너뛴 청크 — 후에 점진적 확대가 다시 시작되어 무음/무발화 뒤에 음성이 돌아오면 짧은 청크부터 새로 시작합니다(예: 2.7 → 4.1 → 6.1 → 9.0초). 무음/무발화 구간을 넘어 현재 청크 제한을 유지하려면 끄세요. 실시간 적용됩니다."),
+    "zh": ("静音之后",
+           "需要渐进启动。勾选后，在检测不到语音的时段——包括静音或纯音乐（5 秒或以上），或被判定为无语音而跳过的片段——之后渐进启动会重新开始，因此静音/无语音后语音恢复时会重新从较短片段开始（例如 2.7 → 4.1 → 6.1 → 9.0 秒）。取消勾选则跨静音/无语音间隔保持当前片段上限。实时生效。"),
+    "ar": ("بعد الصمت",
+           "يتطلب بدء تدريجي. عند التحديد، يُعاد بدء التدريج بعد فترة بلا كلام مكتشف — بما فيها الصمت أو الموسيقى فقط (5 ث أو أكثر)، أو مقطع تم تخطيه لعدم وجود كلام — بحيث يبدأ الكلام مجددًا بمقاطع قصيرة بعد الصمت/انقطاع الكلام (مثل 2.7 ← 4.1 ← 6.1 ← 9.0 ث). ألغِ التحديد للحفاظ على الحد الحالي عبر فترات الصمت/انقطاع الكلام. يُطبَق مباشرةً."),
 }
 for _lang, (_lbl, _body) in _AFTER_MUSIC_T.items():
-    UI_STRINGS.setdefault(_lang, {}).update({"After music": _lbl, _AFTER_MUSIC_EN: _body})
+    UI_STRINGS.setdefault(_lang, {}).update({"Post Silence": _lbl, _AFTER_MUSIC_EN: _body})
 
 # ---------- Overlap (s) option + info card ----------
 _OVERLAP_EN = (
@@ -2229,7 +2230,7 @@ INFO_TIPS = {
     "lock": (_INFO_EN[1], _INFO_EN[5]),
     "maxseg": ("Max chunk (s):", _INFO_EN[6]),
     "rampup": ("Ramp up", _RAMPUP_EN),
-    "aftermusic": ("After music", _AFTER_MUSIC_EN),
+    "aftermusic": ("Post Silence", _AFTER_MUSIC_EN),
     "overlap": ("Overlap (s):", _OVERLAP_EN),
     "vad": ("VAD floor:", _INFO_EN[7]),
     "silence": ("Silence gap (s):", _INFO_EN[8]),

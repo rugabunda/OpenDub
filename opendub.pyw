@@ -6081,7 +6081,7 @@ class OpenDubApp(_TkStub):
         self._info_btn(rampbox, *INFO_TIPS["rampup"]).pack(side="left", padx=(1, 0))
         self.v_ramp_after_music = tk.BooleanVar(value=bool(self.cfg.get("ramp_up_after_music", True)))
         self.chk_ramp_after_music = ttk.Checkbutton(
-            rampbox, text=_t("After music"), variable=self.v_ramp_after_music,
+            rampbox, text=_t("Post Silence"), variable=self.v_ramp_after_music,
             command=self._on_ramp_after_music_toggle)
         self.chk_ramp_after_music.pack(side="left", padx=(8, 0))
         self._info_btn(rampbox, *INFO_TIPS["aftermusic"]).pack(side="left", padx=(1, 0))
@@ -7547,7 +7547,7 @@ class OpenDubApp(_TkStub):
         self._ui_log(f"silence gap: {v:g} s (applies on next dub)")
 
     def _update_chunk_ramp_ui(self, *_):
-        """After music belongs to Ramp up: disabled/greyed when Ramp up is off."""
+        """Post Silence belongs to Ramp up: disabled/greyed when Ramp up is off."""
         try:
             w = getattr(self, "chk_ramp_after_music", None)
             if w is not None:
@@ -7566,7 +7566,7 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
 
     def _on_ramp_after_music_toggle(self, *_):
-        """After music toggled: live-toggle chunk-ramp reset after music/no-speech gaps."""
+        """Post Silence toggled: live-toggle chunk-ramp reset after music/no-speech gaps."""
         want = bool(self.v_ramp_after_music.get())
         self.cfg["ramp_up_after_music"] = want
         if self.engine is not None:
