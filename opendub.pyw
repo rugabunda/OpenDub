@@ -2488,6 +2488,8 @@ class DubEngine:
         self.bed_q = queue.Queue()          # background music/noise bed segments (16 kHz mono) for _bed_player
         self._bg_lock = threading.Lock()
         self._bg_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples waiting for the bed worker
+        self._bg_captured_total = 0                  # total 16 kHz samples tapped into the Demucs stream
+        self._bg_stream_base = 0                     # capture sample index where the current BedStreamer starts
         self._win_bed_out = None            # active PortAudio bed output stream (aborted on stop)
         self._linux_bed_proc = None
         self.out_sr = 48000
@@ -3816,6 +3818,7 @@ class DubEngine:
             x = np.asarray(x16, dtype=np.float32)
             with self._bg_lock:
                 self._bg_in = np.concatenate([self._bg_in, x]) if len(self._bg_in) else x.copy()
+                self._bg_captured_total += len(x)
                 cap = 4 * 124800             # at most ~31 s backlog (4 × 7.8 s windows)
                 if len(self._bg_in) > cap:
                     self._bg_in = self._bg_in[-cap:]
@@ -3844,6 +3847,11 @@ class DubEngine:
         active_prev = False
         warned_mode = False
         logged_missing = False
+        emit_idx = 0
+        try:
+            from background_sep import HOP_16K as _BED_HOP
+        except Exception:
+            _BED_HOP = 93600
         while not self.stop_ev.is_set():
             bg_on = bool(self.cfg.get("keep_background"))
             in_app = (self._target or {}).get("mode") == "app"
@@ -3888,6 +3896,10 @@ class DubEngine:
                     sep = background_sep.BackgroundSeparator(str(DEMUCS_MODEL), threads=8, device=want_dev)
                     sep_want = want_dev
                     streamer = background_sep.BedStreamer(sep)
+                    emit_idx = 0
+                    with self._bg_lock:
+                        self._bg_in = np.zeros(0, dtype=np.float32)
+                        self._bg_stream_base = self._bg_captured_total
                     logged_missing = False
                     self.log(f"background separator ready (demucs vocals, {sep.device}) in {time.time() - t0:.1f}s")
                 except Exception as e:
@@ -3899,8 +3911,10 @@ class DubEngine:
             if not active_prev:
                 active_prev = True
                 streamer.reset()
+                emit_idx = 0
                 with self._bg_lock:
                     self._bg_in = np.zeros(0, dtype=np.float32)
+                    self._bg_stream_base = self._bg_captured_total
             with self._bg_lock:
                 new = self._bg_in
                 if len(new):
@@ -3914,9 +3928,13 @@ class DubEngine:
                 if not self.stop_ev.is_set():
                     self.log(f"background separator error: {_short_err(e)}")
                 streamer.reset()
+                emit_idx = 0
+                with self._bg_lock:
+                    self._bg_stream_base = max(0, self._bg_captured_total - len(self._bg_in))
                 self.stop_ev.wait(0.2)
                 continue
             dropped = 0
+            base = self._bg_stream_base
             for s in segs:
                 try:
                     while self.bed_q.qsize() > 2:
@@ -3924,9 +3942,36 @@ class DubEngine:
                         dropped += 1
                 except Exception:
                     pass
-                self.bed_q.put(s)
+                src_start = base + emit_idx * _BED_HOP
+                src_end = src_start + _BED_HOP
+                emit_idx += 1
+                # tuple: (bed samples at 16 kHz, source start sample, source end sample)
+                self.bed_q.put((s, src_start, src_end))
             if dropped:
                 self.log(f"background layer slower than realtime: dropped {dropped} stale bed segment(s)")
+
+    @staticmethod
+    def _bed_segment_fresh(item, fresh_after):
+        """Return bed samples from a queue item, trimmed to fresh_after (16 kHz capture samples).
+
+        fresh_after marks the capture position when bypass/music mode ended. Segments whose
+        source range ends before it are stale (delayed Demucs audio from before the handoff) and
+        return None; a segment crossing the mark is trimmed to start exactly at fresh_after.
+        """
+        if isinstance(item, tuple) and len(item) == 3:
+            bed, src_start, src_end = item
+        else:
+            bed, src_start, src_end = item, None, None
+        if fresh_after is None or src_start is None:
+            return bed
+        if src_end <= fresh_after:
+            return None
+        if src_start < fresh_after:
+            skip = int(fresh_after - src_start)
+            if skip >= len(bed):
+                return None
+            return bed[skip:]
+        return bed
 
     def _bed_player(self):
         if not IS_WIN:
@@ -3936,16 +3981,35 @@ class DubEngine:
         out = None
         sr, ch = 48000, 1
         prev_err, last_err_t = None, 0.0
+        active_prev = False
+        fresh_after = None
+        bed_fade = None
         try:
             while not self.stop_ev.is_set():
                 try:
-                    bed = self.bed_q.get(timeout=0.2)
+                    item = self.bed_q.get(timeout=0.2)
                 except queue.Empty:
+                    if not self._bed_active():
+                        active_prev = False
+                        fresh_after = None
+                        bed_fade = None
                     continue
-                if bed is None:
+                if item is None:
                     break
                 if not self._bed_active():
+                    active_prev = False
+                    fresh_after = None
+                    bed_fade = None
                     continue
+                if not active_prev:
+                    active_prev = True
+                    with self._bg_lock:
+                        fresh_after = int(self._bg_captured_total)
+                    bed_fade = None
+                bed = self._bed_segment_fresh(item, fresh_after)
+                if bed is None:
+                    continue
+                fresh_after = None
                 try:
                     if out is None:
                         dev = self._output_device_info(p, self.cfg.get("output"))
@@ -3956,6 +4020,9 @@ class DubEngine:
                         out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
                                      output_device_index=dev["index"], frames_per_buffer=1024)
                         self._win_bed_out = out
+                    if bed_fade is None:
+                        bed_fade = ExponentialGainRamp(0.5)
+                        bed_fade.ramp_to(1.0, sr)
                     try:
                         y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
                     except Exception:
@@ -3965,11 +4032,18 @@ class DubEngine:
                     pos = 0
                     while pos < len(st) and not self.stop_ev.is_set() and self._bed_active():
                         blk = st[pos:pos + step]
+                        if bed_fade is not None:
+                            fb = bed_fade.apply(blk)
+                            blk = fb if fb is not None else np.zeros_like(blk)
                         bvol = self.bed_volume
                         if bvol < 0.999:
                             blk = blk * bvol
                         out.write(blk.tobytes())
                         pos += step
+                    if not self._bed_active():
+                        active_prev = False
+                        fresh_after = None
+                        bed_fade = None
                 except Exception as e:
                     # a failed open / write must not kill the bed thread for the whole session
                     if self.stop_ev.is_set():
@@ -4006,17 +4080,32 @@ class DubEngine:
         import pulse
         proc = None
         prev_err, last_err_t = None, 0.0
+        active_prev = False
+        fresh_after = None
         try:
             sr = 48000
             while not self.stop_ev.is_set():
                 try:
-                    bed = self.bed_q.get(timeout=0.2)
+                    item = self.bed_q.get(timeout=0.2)
                 except queue.Empty:
+                    if not self._bed_active():
+                        active_prev = False
+                        fresh_after = None
                     continue
-                if bed is None:
+                if item is None:
                     break
                 if not self._bed_active():
+                    active_prev = False
+                    fresh_after = None
                     continue
+                if not active_prev:
+                    active_prev = True
+                    with self._bg_lock:
+                        fresh_after = int(self._bg_captured_total)
+                bed = self._bed_segment_fresh(item, fresh_after)
+                if bed is None:
+                    continue
+                fresh_after = None
                 try:
                     if proc is None:
                         sinks = pulse.list_sinks()

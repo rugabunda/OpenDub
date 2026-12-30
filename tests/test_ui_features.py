@@ -8,6 +8,8 @@ import threading
 import time
 import unittest
 from pathlib import Path
+
+import numpy as np
 from types import SimpleNamespace
 from unittest import mock
 
@@ -171,6 +173,22 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("tk.Label(row_frame, text=bg_note", src)
         self.assertIn("wraplength=600", src)
         self.assertNotIn('Label(inner, text="GPU Demucs needs ~8.4 GB free VRAM', src)
+
+    def test_bed_segment_freshness_trim_and_stale_drop(self):
+        bed = np.arange(10, dtype=np.float32)
+        # stale segment entirely before handoff -> None
+        self.assertIsNone(op_mod.DubEngine._bed_segment_fresh((bed, 100, 110), 110))
+        self.assertIsNone(op_mod.DubEngine._bed_segment_fresh((bed, 100, 110), 115))
+        # crossing segment trimmed to the handoff sample (105)
+        trimmed = op_mod.DubEngine._bed_segment_fresh((bed, 100, 110), 105)
+        np.testing.assert_array_equal(trimmed, bed[5:])
+        # fresh segment unchanged; legacy raw array unchanged
+        np.testing.assert_array_equal(op_mod.DubEngine._bed_segment_fresh((bed, 110, 120), 105), bed)
+        np.testing.assert_array_equal(op_mod.DubEngine._bed_segment_fresh(bed, 105), bed)
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("self.bed_q.put((s, src_start, src_end))", src)
+        self.assertIn("fresh_after = int(self._bg_captured_total)", src)
+        self.assertIn("bed_fade = ExponentialGainRamp(0.5)", src)
 
     def test_record_mode_handler_and_loopback_matching(self):
         class Rec:
