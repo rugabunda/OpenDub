@@ -5974,6 +5974,7 @@ class OpenDubApp(_TkStub):
             mgrow, text=_t("Ramp up music"), variable=self.v_music_ramp,
             command=self._on_music_ramp_toggle)
         self.chk_music_ramp.pack(side="left", padx=(14, 0))
+        self._info_btn(mgrow, *INFO_TIPS["musicramp"]).pack(side="left", padx=(1, 0))
         ttk.Label(mgrow, text=_t("Start %:")).pack(side="left", padx=(8, 0))
         start_pct = int(round(float(self.cfg.get("music_ramp_start_percent", 15))))
         self.v_music_ramp_start = tk.DoubleVar(value=float(start_pct))

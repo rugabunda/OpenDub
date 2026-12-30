@@ -2038,6 +2038,111 @@ for _lang, (_ramp, _start, _hold) in _MUSIC_RAMP_LABELS_T.items():
         "Ramp up music": _ramp, "Start %:": _start, "Hold (s):": _hold,
     })
 
+_MUSIC_RAMP_INFO_EN = (
+    "Jumping straight to full Bg volume when music returns can let the background "
+    "overpower the dubbing voice — especially at layer handoffs where slight audio "
+    "delays create hard edges.\n\n"
+    "Ramp up music eases each music entry in: it starts at Start %, holds for "
+    "Hold (s), then rises to live Bg over about 1 second. This softens those edges "
+    "so the voice stays clear while the music settles underneath. Applies from the "
+    "next music entry."
+)
+_MUSIC_RAMP_INFO_T = {
+    "es": (
+        "Saltar directamente al volumen Bg completo cuando vuelve la música puede "
+        "hacer que el fondo tape la voz del doblaje, sobre todo en los relevos de "
+        "capa donde pequeños retrasos de audio crean cortes bruscos.\n\n"
+        "Subir música suaviza cada entrada de música: empieza en Inicio %, se "
+        "mantiene durante Espera (s) y luego sube hasta el Bg en vivo en "
+        "aproximadamente 1 segundo. Esto suaviza esos bordes para que la voz siga "
+        "clara mientras la música se asienta debajo. Se aplica desde la siguiente "
+        "entrada de música."
+    ),
+    "fr": (
+        "Passer directement au volume Bg complet au retour de la musique peut faire "
+        "dominer le fond sur la voix du doublage — surtout lors des bascules de "
+        "couche où de légers délais audio créent des ruptures brutales.\n\n"
+        "Montée musique adoucit chaque entrée musicale : elle démarre à Début %, "
+        "maintient pendant Maintien (s), puis monte jusqu'au Bg en direct en "
+        "environ 1 seconde. Cela adoucit ces transitions pour que la voix reste "
+        "claire pendant que la musique s'installe dessous. S'applique dès l'entrée "
+        "musicale suivante."
+    ),
+    "de": (
+        "Springt die Musik direkt auf volle Bg-Lautstärke, kann der Hintergrund die "
+        "Dub-Stimme übertönen — besonders an Schichtübergängen, an denen kleine "
+        "Audioverzögerungen harte Kanten erzeugen.\n\n"
+        "Musik hochfahren glättet jeden Musikeinstieg: Der Pegel startet bei "
+        "Start %, hält für Halten (s) und steigt dann in etwa 1 Sekunde auf das "
+        "aktive Bg. Das mildert diese Kanten, damit die Stimme klar bleibt, während "
+        "die Musik darunter einschwingt. Gilt ab dem nächsten Musikeinstieg."
+    ),
+    "it": (
+        "Saltare direttamente al volume Bg pieno quando torna la musica può far sì "
+        "che il sottofondo copra la voce del doppiaggio — soprattutto ai passaggi "
+        "di livello, dove piccoli ritardi audio creano stacchi bruschi.\n\n"
+        "Salita musica ammorbidisce ogni ingresso musicale: parte da Inizio %, "
+        "resta per Attesa (s), poi sale al Bg attivo in circa 1 secondo. Questo "
+        "attenua quei bordi così la voce resta chiara mentre la musica si assesta "
+        "sotto. Si applica dal prossimo ingresso musicale."
+    ),
+    "pt": (
+        "Saltar direto para o volume Bg total quando a música volta pode fazer o "
+        "fundo abafar a voz da dublagem — sobretudo nas trocas de camada, onde "
+        "pequenos atrasos de áudio criam cortes bruscos.\n\n"
+        "Subir música suaviza cada entrada musical: começa em Início %, mantém por "
+        "Espera (s) e depois sobe até o Bg ao vivo em cerca de 1 segundo. Isso "
+        "suaviza essas bordas para que a voz continue clara enquanto a música se "
+        "acomoda por baixo. Aplica-se a partir da próxima entrada musical."
+    ),
+    "ru": (
+        "Если музыка сразу возвращается на полную громкость Bg, фон может "
+        "перекрыть голос дубляжа — особенно на стыках слоёв, где небольшие "
+        "задержки звука создают резкие переходы.\n\n"
+        "Нарастание музыки смягчает каждое появление музыки: старт на Старт %, "
+        "удержание Удержание (с), затем подъём до текущего Bg примерно за "
+        "1 секунду. Это сглаживает края, чтобы голос оставался чётким, пока "
+        "музыка плавно уходит под него. Применяется со следующего появления "
+        "музыки."
+    ),
+    "ja": (
+        "音楽が戻るときにいきなり Bg のフル音量まで上がると、特にレイヤー切替時の"
+        "わずかな音声遅延による急な切り替わりで、背景がダブ音声を圧倒することが"
+        "あります。\n\n"
+        "音楽をランプアップは各音楽入口を滑らかにします。開始 % から始まり、"
+        "保持 (秒) の間そのまま維持し、約 1 秒かけてライブ Bg まで上がります。"
+        "これにより切り替わりの角が和らぎ、音楽が下で落ち着く間も声がはっきり"
+        "保たれます。次の音楽入口から適用されます。"
+    ),
+    "ko": (
+        "음악이 돌아올 때 곧바로 Bg 전체 볼륨으로 치솟으면 배경음이 더빙 목소리를 "
+        "덮을 수 있습니다. 특히 레이어 전환 시 약간의 오디오 지연이 강한 경계를 "
+        "만들 때 그렇습니다.\n\n"
+        "음악 램프 업은 각 음악 진입을 완만하게 만듭니다. 시작 %에서 시작해 "
+        "유지 (초) 동안 머문 뒤 약 1초에 걸쳐 현재 Bg까지 올라갑니다. 이렇게 "
+        "경계를 부드럽게 해 목소리는 선명하게 유지되고 음악은 그 아래로 자연스럽게 "
+        "깔립니다. 다음 음악 진입부터 적용됩니다."
+    ),
+    "zh": (
+        "音乐回来时直接跳到完整 Bg 音量，可能让背景盖过配音人声——尤其在音频层"
+        "切换时，轻微延迟会造成生硬的边缘。\n\n"
+        "音乐渐强会让每次音乐进入更平滑：从起始 % 开始，保持 保持 (秒)，再用约 "
+        "1 秒升到实时 Bg。这样能柔化这些边缘，让人声保持清晰，同时音乐在下方自然"
+        "铺开。从下一次音乐进入开始生效。"
+    ),
+    "ar": (
+        "القفز مباشرةً إلى مستوى Bg الكامل عند عودة الموسيقى قد يجعل الخلفية تطغى "
+        "على صوت الدبلجة — خصوصًا عند انتقال الطبقات حيث تُنشئ تأخيرات الصوت "
+        "الطفيفة حواف حادة.\n\n"
+        "تصعيد الموسيقى يلطّف كل دخول للموسيقى: يبدأ من البداية %، ويثبت لمدة "
+        "الثبات (ث)، ثم يرتفع إلى Bg المباشر خلال ثانية تقريبًا. هذا يلطّف تلك "
+        "الحواف ليبقى الصوت واضحًا بينما تستقر الموسيقى في الخلفية. يُطبّق بدءًا من "
+        "دخول الموسيقى التالي."
+    ),
+}
+for _lang, _body in _MUSIC_RAMP_INFO_T.items():
+    UI_STRINGS.setdefault(_lang, {})[_MUSIC_RAMP_INFO_EN] = _body
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
@@ -2053,6 +2158,7 @@ INFO_TIPS = {
     "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
     "samebypass": (_SAME_BYPASS_LABEL, _SAME_BYPASS_EN),
     "musicpass": (_MUSIC_GATE_LABEL, _MUSIC_GATE_INFO_EN),
+    "musicramp": ("Ramp up music", _MUSIC_RAMP_INFO_EN),
     "recordmode": ("Record output", _RECORD_MODE_INFO_EN),
     "warmup": ("Warm up Whisper", _WARMUP_EN),
     "collapse": ("Collapse repeated text (Whisper loop guard)", _INFO_EN[10]),
