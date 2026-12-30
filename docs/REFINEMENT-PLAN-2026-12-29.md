@@ -299,7 +299,7 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
    - Gate: glossary must hit `drones`/`headlines` in ≥90% of sampled runs while leaving unmatched items'
      prompts byte-identical (already guaranteed by `glossary_prompt_prefix` returning `""`).
 
-### Phase C — Root-cause speech/music separation study (vocal stems, not phrase lists) (`[ ]`, mostly idle-window)
+### Phase C — Root-cause speech/music separation study (vocal stems, not phrase lists) (`[~]`, mostly idle-window; live3 dev screening done, no promotion)
 
 1. **Product decision boundary — lyric dubbing is a desired future option, not the default yet**
    - User (2026-12-29): "the lyric idea sounds great" — keep **dubbing sung/chant lyrics** as a
@@ -355,7 +355,24 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
      (1,799.72 s = 28,795,520 samples, 308 segments, 430.1 s wall, **RTF .239**, CPU 8 threads).
    - **Remaining:** cache the other captures as needed (untouched holdout live2 command is in the handoff
      RUNME; ~14 min CPU per 60 min at observed RTF). The offline Arms A–E evaluator is now built (item 4).
-4. **Offline candidate arms (exact chunks, `large-v3` primary + `medium`/`small` cross-check)** `[~]` *(evaluator built; GPU runs pending)*
+4. **Offline candidate arms (exact chunks, `large-v3` primary + `medium`/`small` cross-check)** `[x]` *(screened on live3 dev; no candidate promoted)*
+   - **Screening result (2026-12-29, live3 30 min, 203 chunks, `large-v3`, `task=transcribe`, auto language, no labels attached):**
+     `recordings/vocal-arms-dev-live3/` (B7 base, all 50 A/C/D/E arms via cached model calls) and
+     `recordings/vocal-arms-dev-live3-B8/` (A/C under active B8); smoke `recordings/vocal-arms-smoke-live3/`.
+     - B7 Arm A: 186 emitted, 15 empty, 2 duplicate skips, 2 exact CTA labels.
+     - Arm C: only change = chunk 1433.94 s (mix VAD 1.552 s, vocal VAD 0.0 s) skipped instead of
+       emitting `اشتركوا في القناة` (CTA); 185 emitted, 1 CTA label; no other row changed.
+     - Arm D (all 12 combos): only change = chunk 1509.32 s (vocal VAD 3.48 s, mix VAD 0.0) emitted as
+       lone `شكرا` ("thanks"); 187 emitted, no label/duplicate change.
+     - Arm E (all 36 combos): rejected that single D fallback candidate (mix-open token F1 0.0 < .4–.6);
+       186 emitted identical to A.
+     - Under active B8: A = 184 emitted/15 empty/2 label skips; C = 184 emitted/16 empty/1 label skip;
+       single row diff is 1433.94 s label-skip vs VAD-empty (same user-visible drop; zero emitted text diff).
+     - **Decision:** no arm beats A on user-visible output; C's benefit is already subsumed by B8's label
+       guard; D's lone `شكرا` recovery is low-value/hallucination-risk and rejected by E. **No promotion; B8 and
+       defaults unchanged.** No holdout/cross-model sweep run because no dev candidate won (per gate). Arm B
+       diagnostic skipped. Unlabeled live3 dev limits recall accuracy claims; if revisiting, use labeled/Tier-1
+       pools + untouched captures.
    - **Built 2026-12-29:** `scripts/evaluate_vocal_arms.py` + tests + `docs/VOCAL-ARMS-EVALUATOR.md`.
      Implements Arms A (mix control), B (dev-only negative control), C (vocal-VAD gate on mix ASR),
      D (gated vocal-stem fallback with `v_min`/`r_min`/floor sweeps), E (cross-view mix-open token-F1 gate).

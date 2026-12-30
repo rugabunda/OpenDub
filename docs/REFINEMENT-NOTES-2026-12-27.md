@@ -179,6 +179,16 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **Verification (CUDA hidden):** full unittest suite **165/165 OK** (157 prior + 8 new). Real dry-run on handoff `config-dev-live3.json` → `DRY RUN OK: 1 run(s), 50 arm spec(s), GPU loaded=False`, live3 203 chunks (all dev), live3 capture PCM SHA matched cached vocal index. No GPU model benchmark run here (user will have another AI run the actual tests).
 - **Handoff (untracked):** `D:\AI\Audio\Zen-Audio\recordings\vocal-arms-handoff-20261229\` containing `config-dev-live3.json` (ready now; live3 full cache exists), `config-holdout-live2.json` (expects live2 vocal cache; build command in RUNME), `labels-template.json`, `RUNME.md` (exact unit-test, dry-run, GPU smoke, full sweep, holdout, and medium/small non-regression commands + reporting checklist).
 
+### R. Arms A–E screening run on live3 dev — no promotion (2026-12-29)
+
+- **Runs:** executed evaluator on live3 (30 min, 203 chunks, `large-v3`, `task=transcribe`, unlocked auto language, base policy B7, no labels attached). Smoke (40 chunks, A/C + one D combo) in `recordings/vocal-arms-smoke-live3/`; full 50-arm sweep (A, C, 12 D combos, 36 E combos; cached model calls) in `recordings/vocal-arms-dev-live3/`; active-policy B8 cross-check (A/C) in `recordings/vocal-arms-dev-live3-B8/`. OpenDub stopped / GPU idle; 0 errors.
+- **B7 results (A control = 186 emitted, 15 empty, 2 duplicate skips, 2 exact CTA labels):**
+  - **Arm C:** 185 emitted, 16 empty, 1 CTA label; single row change at 1433.94 s (mix VAD 1.552 s passed, vocal VAD 0.0 s): A emitted `اشتركوا في القناة` (CTA), C skipped it. No other row changed. This is hallucination suppression, but B8 already removes both exact CTA labels.
+  - **Arm D (all 12 combos identical):** 187 emitted, 14 empty; recovered only chunk 1509.32 s (mix VAD 0.0, vocal VAD 3.48 s) as lone `شكرا` (“thanks”). No exact label or duplicate change. Single-word thanks is low-value / possible outro hallucination.
+  - **Arm E (all 36 combos identical):** rejected that only D fallback candidate (mix-open text produced token F1 0.0 < 0.4–0.6), leaving exactly A (186 emitted, 15 empty).
+- **Active B8 cross-check:** A = **184 emitted, 15 empty, 2 label skips, 0 exact labels**; C = **184 emitted, 16 empty, 1 label skip, 0 exact labels**. The single row difference (1433.94 s) is `non_speech_label` skip vs empty via VAD precheck — same user-visible output (dropped), zero emitted-text difference. So C adds no unique benefit under B8.
+- **Decision:** **no arm promoted**; active baseline stays **B8**, defaults/config unchanged. Per gate, no holdout or medium/small sweep was run because no dev candidate beat A on user-visible output. Arm B diagnostic skipped. Limits: live3 dev had no label pool attached, so genuine-speech recall/F1 accuracy not scored; E/A equivalence and C subsumption are clear at exact-row level. Phase C remains evaluation-only unless revisited with labeled/Tier-1 pools on untouched captures.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:
