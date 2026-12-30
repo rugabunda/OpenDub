@@ -221,6 +221,8 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("def _hear_capture_worker", src)
         self.assertIn('record_mode") == "hear"', src)
         self.assertIn("what you hear: capturing output loopback", src)
+        self.assertIn("recrow = ttk.Frame(leftbar)", src)
+        self.assertIn('self._info_btn(recrow, *INFO_TIPS["recordmode"]).pack(side="left"', src)
 
     def test_music_gate_component_in_setup_inventory(self):
         old_m, old_c = op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN

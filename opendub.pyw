@@ -5942,12 +5942,14 @@ class OpenDubApp(_TkStub):
         self._record_mode_key_to_disp = {v: k for k, v in self._record_mode_disp_to_key.items()}
         cur_record_mode = record_mode_value(self.cfg.get("record_mode", "off"))
         self.v_record_mode = tk.StringVar(value=self._record_mode_key_to_disp.get(cur_record_mode, _t("Off")))
+        recrow = ttk.Frame(leftbar)
+        recrow.grid(row=1, column=0, sticky="w", pady=(2, 0))
         self.cb_record_mode = ttk.Combobox(
-            leftbar, textvariable=self.v_record_mode, state="readonly", width=17,
+            recrow, textvariable=self.v_record_mode, state="readonly", width=17,
             values=[self._record_mode_key_to_disp[k] for k in ("off", "output", "hear")])
         self.cb_record_mode.bind("<<ComboboxSelected>>", self._on_record_mode_change)
-        self.cb_record_mode.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        self._info_btn(leftbar, *INFO_TIPS["recordmode"]).grid(row=1, column=1, sticky="w", pady=(2, 0), padx=(2, 0))
+        self.cb_record_mode.pack(side="left")
+        self._info_btn(recrow, *INFO_TIPS["recordmode"]).pack(side="left", padx=(1, 0))
         # voice level meter with the volume slider directly beneath it: meter and slider share the same
         # grid column (identical left/right edges, 230 px); "Vol 100%" sits to the left, outside the meter
         right = ttk.Frame(bar)
