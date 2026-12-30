@@ -565,7 +565,10 @@ stops only the server/model process it started (`proc.terminate()` in `finally`,
 
 ## 5b. Deferred backlog (2026-12-30)
 
-All items currently not actionable or deferred by choice are tracked in `docs/REFINEMENT-NOTES-2026-12-27.md` → **“Current status and deferred backlog — 2026-12-30”**. In short: human Arabic ear review (no reviewer available), 16/24/32 GB 30B cache field reports (need hardware/reports), external/noisy code-switch holdout (needs future feed), uncaptured misses `18:00:41`/`18:36:20`, overnight/long bypass soak, optional 640-vs-384 cache rerun, glossary mining (long-term/community), vocal arms/singing policy (no promotion; revisit only with labeled pools), optional GPU Demucs UI click check, 0.6/0.8 MT temperature sweep (deferred by choice), and all release/tag/`main` work (needs explicit user go). Active backlog: none beyond these deferred triggers.
+Tracked in `docs/REFINEMENT-NOTES-2026-12-27.md` → **“Current status and deferred backlog — 2026-12-30”**.
+
+- **Deferred (external dependency, cannot resolve now):** human Arabic ear review (also final labels for singing/vocal-arm policy), 16/24/32 GB 30B cache field reports, external/noisy code-switch holdout, uncaptured misses `18:00:41`/`18:36:20`, overnight capture / long bypass soak.
+- **Open/actionable (controllable, not auto-started):** 0.6/0.8 MT temperature sweep, longer 640-vs-384 cache benchmark, glossary mining, optional GPU Demucs UI click check, lyric-dubbing opt-in design, and release/tag/`main` work (needs explicit user go).
 
 ## 6. Decisions deferred to the user (non-blocking for Batches 2 and passive soak)
 
