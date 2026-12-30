@@ -88,6 +88,7 @@ class InfoTipsTests(unittest.TestCase):
         self.assertIn("Start %", body)
         self.assertIn("Hold (s)", body)
         self.assertIn("Ramp (s)", body)
+        self.assertIn("default 2 s", body)
         self.assertIn("0.1–8 s", body)
         self.assertIn("Bg", body)
         self.assertIn("softens those edges", body)

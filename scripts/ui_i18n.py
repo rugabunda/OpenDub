@@ -2084,7 +2084,7 @@ _MUSIC_RAMP_INFO_EN = (
     "overpower the dubbing voice — especially at layer handoffs where slight audio "
     "delays create hard edges.\n\n"
     "Ramp up music eases each music entry in: it starts at Start %, holds for "
-    "Hold (s), then rises to live Bg over the Ramp (s) time (default 1 s, 0.1–8 s). "
+    "Hold (s), then rises to live Bg over the Ramp (s) time (default 2 s, 0.1–8 s). "
     "This softens those edges so the voice stays clear while the music settles "
     "underneath. Applies from the next music entry."
 )
@@ -2095,7 +2095,7 @@ _MUSIC_RAMP_INFO_T = {
         "capa donde pequeños retrasos de audio crean cortes bruscos.\n\n"
         "Subir música suaviza cada entrada de música: empieza en Inicio %, se "
         "mantiene durante Espera (s) y luego sube hasta el Bg en vivo durante el "
-        "tiempo Subida (s) (1 s por defecto, 0,1–8 s). Esto suaviza esos bordes para "
+        "tiempo Subida (s) (2 s por defecto, 0,1–8 s). Esto suaviza esos bordes para "
         "que la voz siga clara mientras la música se asienta debajo. Se aplica desde "
         "la siguiente entrada de música."
     ),
@@ -2105,7 +2105,7 @@ _MUSIC_RAMP_INFO_T = {
         "couche où de légers délais audio créent des ruptures brutales.\n\n"
         "Montée musique adoucit chaque entrée musicale : elle démarre à Début %, "
         "maintient pendant Maintien (s), puis monte jusqu'au Bg en direct pendant le "
-        "temps Montée (s) (1 s par défaut, 0,1–8 s). Cela adoucit ces transitions "
+        "temps Montée (s) (2 s par défaut, 0,1–8 s). Cela adoucit ces transitions "
         "pour que la voix reste claire pendant que la musique s'installe dessous. "
         "S'applique dès l'entrée musicale suivante."
     ),
@@ -2115,7 +2115,7 @@ _MUSIC_RAMP_INFO_T = {
         "Audioverzögerungen harte Kanten erzeugen.\n\n"
         "Musik hochfahren glättet jeden Musikeinstieg: Der Pegel startet bei "
         "Start %, hält für Halten (s) und steigt dann über die Anstieg (s)-Zeit "
-        "(Standard 1 s, 0,1–8 s) auf das aktive Bg. Das mildert diese Kanten, damit "
+        "(Standard 2 s, 0,1–8 s) auf das aktive Bg. Das mildert diese Kanten, damit "
         "die Stimme klar bleibt, während die Musik darunter einschwingt. Gilt ab "
         "dem nächsten Musikeinstieg."
     ),
@@ -2125,7 +2125,7 @@ _MUSIC_RAMP_INFO_T = {
         "di livello, dove piccoli ritardi audio creano stacchi bruschi.\n\n"
         "Salita musica ammorbidisce ogni ingresso musicale: parte da Inizio %, "
         "resta per Attesa (s), poi sale al Bg attivo per il tempo Salita (s) "
-        "(1 s predefinito, 0,1–8 s). Questo attenua quei bordi così la voce resta "
+        "(2 s predefinito, 0,1–8 s). Questo attenua quei bordi così la voce resta "
         "chiara mentre la musica si assesta sotto. Si applica dal prossimo ingresso "
         "musicale."
     ),
@@ -2135,7 +2135,7 @@ _MUSIC_RAMP_INFO_T = {
         "pequenos atrasos de áudio criam cortes bruscos.\n\n"
         "Subir música suaviza cada entrada musical: começa em Início %, mantém por "
         "Espera (s) e depois sobe até o Bg ao vivo durante o tempo Subida (s) "
-        "(1 s padrão, 0,1–8 s). Isso suaviza essas bordas para que a voz continue "
+        "(2 s padrão, 0,1–8 s). Isso suaviza essas bordas para que a voz continue "
         "clara enquanto a música se acomoda por baixo. Aplica-se a partir da próxima "
         "entrada musical."
     ),
@@ -2145,7 +2145,7 @@ _MUSIC_RAMP_INFO_T = {
         "задержки звука создают резкие переходы.\n\n"
         "Нарастание музыки смягчает каждое появление музыки: старт на Старт %, "
         "удержание Удержание (с), затем подъём до текущего Bg за время Подъём (с) "
-        "(по умолчанию 1 с, 0,1–8 с). Это сглаживает края, чтобы голос оставался "
+        "(по умолчанию 2 с, 0,1–8 с). Это сглаживает края, чтобы голос оставался "
         "чётким, пока музыка плавно уходит под него. Применяется со следующего "
         "появления музыки."
     ),
@@ -2154,7 +2154,7 @@ _MUSIC_RAMP_INFO_T = {
         "わずかな音声遅延による急な切り替わりで、背景がダブ音声を圧倒することが"
         "あります。\n\n"
         "音楽をランプアップは各音楽入口を滑らかにします。開始 % から始まり、"
-        "保持 (秒) の間そのまま維持し、ランプ (秒) の時間（既定 1 秒、0.1～8 秒）"
+        "保持 (秒) の間そのまま維持し、ランプ (秒) の時間（既定 2 秒、0.1～8 秒）"
         "でライブ Bg まで上がります。これにより切り替わりの角が和らぎ、音楽が下で"
         "落ち着く間も声がはっきり保たれます。次の音楽入口から適用されます。"
     ),
@@ -2163,7 +2163,7 @@ _MUSIC_RAMP_INFO_T = {
         "덮을 수 있습니다. 특히 레이어 전환 시 약간의 오디오 지연이 강한 경계를 "
         "만들 때 그렇습니다.\n\n"
         "음악 램프 업은 각 음악 진입을 완만하게 만듭니다. 시작 %에서 시작해 "
-        "유지 (초) 동안 머문 뒤 램프 (초) 시간(기본 1초, 0.1–8초) 동안 현재 Bg까지 "
+        "유지 (초) 동안 머문 뒤 램프 (초) 시간(기본 2초, 0.1–8초) 동안 현재 Bg까지 "
         "올라갑니다. 이렇게 경계를 부드럽게 해 목소리는 선명하게 유지되고 음악은 "
         "그 아래로 자연스럽게 깔립니다. 다음 음악 진입부터 적용됩니다."
     ),
@@ -2171,7 +2171,7 @@ _MUSIC_RAMP_INFO_T = {
         "音乐回来时直接跳到完整 Bg 音量，可能让背景盖过配音人声——尤其在音频层"
         "切换时，轻微延迟会造成生硬的边缘。\n\n"
         "音乐渐强会让每次音乐进入更平滑：从起始 % 开始，保持 保持 (秒)，再用 "
-        "渐强 (秒) 的时间（默认 1 秒，0.1–8 秒）升到实时 Bg。这样能柔化这些边缘，"
+        "渐强 (秒) 的时间（默认 2 秒，0.1–8 秒）升到实时 Bg。这样能柔化这些边缘，"
         "让人声保持清晰，同时音乐在下方自然铺开。从下一次音乐进入开始生效。"
     ),
     "ar": (
@@ -2179,7 +2179,7 @@ _MUSIC_RAMP_INFO_T = {
         "على صوت الدبلجة — خصوصًا عند انتقال الطبقات حيث تُنشئ تأخيرات الصوت "
         "الطفيفة حواف حادة.\n\n"
         "تصعيد الموسيقى يلطّف كل دخول للموسيقى: يبدأ من البداية %، ويثبت لمدة "
-        "الثبات (ث)، ثم يرتفع إلى Bg المباشر خلال زمن التصعيد (ث) (الافتراضي 1 ث، "
+        "الثبات (ث)، ثم يرتفع إلى Bg المباشر خلال زمن التصعيد (ث) (الافتراضي 2 ث، "
         "0.1–8 ث). هذا يلطّف تلك الحواف ليبقى الصوت واضحًا بينما تستقر الموسيقى في "
         "الخلفية. يُطبّق بدءًا من دخول الموسيقى التالي."
     ),

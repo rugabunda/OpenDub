@@ -1166,7 +1166,7 @@ DEFAULTS = {
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
     "music_ramp_hold_seconds": 15.0, # hold time before the ramp to live Bg
-    "music_ramp_seconds": 1.0,     # ramp duration from hold level to live Bg (0.1-8.0 s)
+    "music_ramp_seconds": 2.0,     # ramp duration from hold level to live Bg (0.1-8.0 s)
     "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
     "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
     "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
@@ -3050,7 +3050,7 @@ class DubEngine:
                                     and self.music_gate_active() and not self.mt_bypass_active())
                     start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 10)) / 100.0))
                     hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
-                    ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 1.0))))
+                    ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
                 except Exception:
                     ramp_enabled, start_gain, hold_s, ramp_s = False, 0.10, 15.0, 1.0
                 layer_gain.ramp_up_s = ramp_s
@@ -5614,7 +5614,7 @@ class OpenDubApp(_TkStub):
                                    else bool(self.v_music_ramp.get())),
             "music_ramp_start_percent": int(round(max(0.0, min(100.0, fnum(self.v_music_ramp_start, 10.0))))),
             "music_ramp_hold_seconds": round(max(0.0, min(120.0, fnum(self.v_music_ramp_hold, 15.0))), 2),
-            "music_ramp_seconds": round(max(0.1, min(8.0, fnum(self.v_music_ramp_seconds, 1.0))), 2),
+            "music_ramp_seconds": round(max(0.1, min(8.0, fnum(self.v_music_ramp_seconds, 2.0))), 2),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
             "mt_30b_full_gpu": bool(self.cfg.get("mt_30b_full_gpu", False)),
@@ -6039,7 +6039,7 @@ class OpenDubApp(_TkStub):
         self.sp_music_ramp_hold.bind("<Return>", self._on_music_ramp_hold_change)
         self.lbl_music_ramp_seconds_title = ttk.Label(mgrow, text=_t("Ramp (s):"))
         self.lbl_music_ramp_seconds_title.pack(side="left", padx=(8, 0))
-        ramp_seconds = float(self.cfg.get("music_ramp_seconds", 1.0))
+        ramp_seconds = float(self.cfg.get("music_ramp_seconds", 2.0))
         self.v_music_ramp_seconds = tk.StringVar(value=f"{ramp_seconds:g}")
         self.sp_music_ramp_seconds = ttk.Spinbox(
             mgrow, from_=0.1, to=8.0, increment=0.1, textvariable=self.v_music_ramp_seconds,
@@ -9613,7 +9613,7 @@ class OpenDubApp(_TkStub):
         if want:
             pct = int(round(float(self.cfg.get("music_ramp_start_percent", 10))))
             hold = float(self.cfg.get("music_ramp_hold_seconds", 15.0))
-            ramp_s = float(self.cfg.get("music_ramp_seconds", 1.0))
+            ramp_s = float(self.cfg.get("music_ramp_seconds", 2.0))
             self._ui_log(f"music ramp-up: on — each music entry fades in briefly to {pct}% (absolute), "
                          f"holds {hold:g} s, then ramps over {ramp_s:g} s to 100% of current Bg "
                          "(applies on next music entry)")
@@ -9658,7 +9658,7 @@ class OpenDubApp(_TkStub):
         try:
             sec = max(0.1, min(8.0, round(float(str(self.v_music_ramp_seconds.get()).strip().replace(",", ".")), 2)))
         except Exception:
-            sec = float(self.cfg.get("music_ramp_seconds", 1.0))
+            sec = float(self.cfg.get("music_ramp_seconds", 2.0))
         try:
             self.v_music_ramp_seconds.set(f"{sec:g}")
         except Exception:
