@@ -1791,7 +1791,7 @@ _WHAT_YOU_HEAR_T = {
 for _lang, _txt in _WHAT_YOU_HEAR_T.items():
     UI_STRINGS.setdefault(_lang, {})[_WHAT_YOU_HEAR_LABEL] = _txt
 
-_RECORD_OFF_LABEL = "Record Off"
+_RECORD_OFF_LABEL = "Record off"
 _RECORD_OFF_T = {
     "es": "Grabación off", "fr": "Enregistrement off", "de": "Aufnahme aus",
     "it": "Registrazione off", "pt": "Gravação off", "ru": "Запись выкл.",
@@ -1801,7 +1801,7 @@ for _lang, _txt in _RECORD_OFF_T.items():
     UI_STRINGS.setdefault(_lang, {})[_RECORD_OFF_LABEL] = _txt
 
 _RECORD_MODE_INFO_EN = (
-    "Record Off: no recording. Record output: records only the dubbed voice (mono 48 kHz 16-bit WAV, "
+    "Record off: no recording. Record output: records only the dubbed voice (mono 48 kHz 16-bit WAV, "
     "after Vol) with the 15 s pre-roll and JSON/SRT/VTT sidecars; the original-music layer, "
     "Demucs bed and other layers are not included. What you Hear: records the final mixed output "
     "of the selected playback device — dub voice, original-music pass-through and Demucs bed — "

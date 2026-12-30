@@ -22,13 +22,13 @@ class InfoTipsTests(unittest.TestCase):
     def test_record_output_label_translated(self):
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             table = ui_i18n.UI_STRINGS.get(lang, {})
-            self.assertTrue(table.get("Record Off"), lang)
+            self.assertTrue(table.get("Record off"), lang)
             self.assertTrue(table.get("Record output"), lang)
             self.assertTrue(table.get("What you Hear"), lang)
         self.assertIn("recordmode", ui_i18n.INFO_TIPS)
         title, body = ui_i18n.INFO_TIPS["recordmode"]
         self.assertEqual(title, "Record output")
-        self.assertIn("Record Off", body)
+        self.assertIn("Record off", body)
         self.assertIn("What you Hear", body)
         self.assertIn("WASAPI loopback", body)
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:

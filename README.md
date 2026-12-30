@@ -302,7 +302,7 @@ Whisper transcription uses base-audio VAD prechecking (<1.0 s speech skipped; B8
 
 ### Output recording
 
-- **Recording drop menu** (beside **Start/Stop**, below the status line, with an **(i)** card): **Record Off**, **Record output**, or **What you Hear**.
+- **Recording drop menu** (beside **Start/Stop**, below the status line, with an **(i)** card): **Record off**, **Record output**, or **What you Hear**.
   - **Record output:** records only the dubbed playback voice (mono 48 kHz 16-bit WAV, after **Vol**) to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav`. The recording timeline is continuous realtime (silence gaps included); the background music/noise bed and original-music pass-through layer are not included.
   - **What you Hear:** records the final mixed output of the selected playback device — dub voice, original-music pass-through layer, and Demucs bed exactly as heard — via Windows WASAPI loopback (mono 48 kHz 16-bit WAV, same `OpenDub-output-YYYYMMDD-HHMMSS` name and JSON/SRT/VTT sidecars). 15 s pre-roll is included only when available from the current session (continuous dub pre-roll is preserved for **Record output**).
 - Choosing a recording mode while dubbing starts/stops recording immediately; stopping dubbing or switching off finalizes the file and logs its path.
