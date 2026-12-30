@@ -1850,13 +1850,14 @@ for _lang, _txt in _VERBOSE_T.items():
 _SAME_BYPASS_LABEL = "Bypass MT on same language"
 _SAME_BYPASS_EN = (
     "Off (default): dubbing routes always translate with Hy-MT3, even when the source language "
-    "matches the target. On: when the detected (or fixed) source language equals the target "
-    "language — for example English → English — OpenDub bypasses dubbing for that chunk: it "
-    "skips Hy-MT3 and TTS and mutes the Demucs background bed. In App mode the silent sink stays "
-    "active so other apps stay muted, while the selected app's audio is passed through at 48 kHz "
-    "stereo (loopback is already audible). It still transcribes to watch for a language change, "
-    "then resumes normal dubbing automatically when a new source language is detected. The "
-    "translator server still starts as usual with the route."
+    "matches the target. Bypass MT on same language: when the detected (or fixed) source language "
+    "equals the target language — for example English → English — OpenDub skips Hy-MT3 and TTS, "
+    "mutes the Demucs background bed, and keeps the silent sink active so other apps stay muted "
+    "while only the selected app's 48 kHz stereo audio is passed through (loopback is already "
+    "audible). The accepted Whisper transcript is still shown in the log (`bypass transcript | …`) "
+    "because Whisper already transcribes each chunk for language detection; no extra ASR pass or "
+    "TTS/voice cloning runs. It watches for a new source language and resumes normal dubbing "
+    "automatically when detected. The translator server still starts as usual with the route."
 )
 _SAME_BYPASS_T = {
     "es": (
@@ -1902,6 +1903,28 @@ _SAME_BYPASS_T = {
 }
 for _lang, (_lbl, _body) in _SAME_BYPASS_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({_SAME_BYPASS_LABEL: _lbl, _SAME_BYPASS_EN: _body})
+
+_OFF_T = {
+    "es": "Desactivado", "fr": "Désactivé", "de": "Aus", "it": "Spento",
+    "pt": "Desligado", "ru": "Выкл.", "ja": "オフ", "ko": "꺼짐", "zh": "关闭", "ar": "إيقاف",
+}
+for _lang, _txt in _OFF_T.items():
+    UI_STRINGS.setdefault(_lang, {})["Off"] = _txt
+_SAME_TRANSCRIPT_LABEL = "Transcript with Bypass MT"
+_SAME_TRANSCRIPT_T = {
+    "es": "Transcripción con Bypass MT",
+    "fr": "Transcription avec Bypass MT",
+    "de": "Transkript mit Bypass MT",
+    "it": "Trascrizione con Bypass MT",
+    "pt": "Transcrição com Bypass MT",
+    "ru": "Расшифровка с обходом MT",
+    "ja": "バイパス MT + 文字起こし",
+    "ko": "MT 우회 + 전사",
+    "zh": "绕过 MT 并显示转写",
+    "ar": "تفريغ مع تجاوز MT",
+}
+for _lang, _txt in _SAME_TRANSCRIPT_T.items():
+    UI_STRINGS.setdefault(_lang, {})[_SAME_TRANSCRIPT_LABEL] = _txt
 
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.

@@ -35,9 +35,11 @@ class InfoTipsTests(unittest.TestCase):
         label, body = ui_i18n.INFO_TIPS["samebypass"]
         self.assertEqual(label, "Bypass MT on same language")
         self.assertIn("Demucs", body)
+        self.assertIn("transcript", body.lower())
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             table = ui_i18n.UI_STRINGS.get(lang, {})
             self.assertTrue(table.get("Bypass MT on same language"), lang)
+            self.assertTrue(table.get("Off"), lang)
             self.assertTrue(table.get(body), lang)
 
     def test_clear_button_and_demucs_toggle_strings(self):

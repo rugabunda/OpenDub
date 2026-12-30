@@ -4,7 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from config_store import (  # noqa: E402
-    live_auto_reset_due, live_auto_reset_seconds, normalize_config, should_bypass_mt, target_uses_mt,
+    live_auto_reset_due, live_auto_reset_seconds, normalize_config, same_lang_bypass_mode,
+    should_bypass_mt, target_uses_mt,
 )
 
 DEFAULTS = {
@@ -70,8 +71,11 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertTrue(normalize_config({}, DEFAULTS, UI_LANGS)["english_via_mt"])
         self.assertFalse(normalize_config({"english_via_mt": 0}, DEFAULTS, UI_LANGS)["english_via_mt"])
         self.assertTrue(normalize_config({"english_via_mt": "yes"}, DEFAULTS, UI_LANGS)["english_via_mt"])
-        self.assertFalse(normalize_config({}, DEFAULTS, UI_LANGS)["mt_same_lang_bypass"])
-        self.assertTrue(normalize_config({"mt_same_lang_bypass": True}, DEFAULTS, UI_LANGS)["mt_same_lang_bypass"])
+        self.assertEqual(normalize_config({}, DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "off")
+        self.assertEqual(normalize_config({"mt_same_lang_bypass": True}, DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
+        self.assertEqual(normalize_config({"mt_same_lang_bypass": "Transcript with Bypass MT"},
+                                          DEFAULTS, UI_LANGS)["mt_same_lang_bypass"], "bypass")
+        self.assertEqual(same_lang_bypass_mode("garbage"), "off")
         self.assertEqual(normalize_config({}, DEFAULTS, UI_LANGS)["mt_model"], "Q8_0")
         self.assertEqual(normalize_config({"mt_model": " Q4_K_M "}, DEFAULTS, UI_LANGS)["mt_model"], "Q4_K_M")
         self.assertEqual(normalize_config({"mt_model": " 30B_A3B_Q4_K_M "}, DEFAULTS, UI_LANGS)["mt_model"],
@@ -85,11 +89,13 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertTrue(target_uses_mt("zh", {"english_via_mt": False}))
 
     def test_same_language_bypass_route(self):
-        off = {"mt_same_lang_bypass": False}
-        on = {"mt_same_lang_bypass": True}
+        off = {"mt_same_lang_bypass": "off"}
+        on = {"mt_same_lang_bypass": "bypass"}
+        legacy_on = {"mt_same_lang_bypass": True}
         self.assertFalse(should_bypass_mt("en", "en", off))
         self.assertFalse(should_bypass_mt("en", "en", {}))
         self.assertTrue(should_bypass_mt("EN", "en", on))
+        self.assertTrue(should_bypass_mt("EN", "en", legacy_on))
         self.assertTrue(should_bypass_mt("es", "es", on))
         self.assertFalse(should_bypass_mt("ar", "en", on))
         self.assertFalse(should_bypass_mt(None, "en", on))

@@ -142,7 +142,8 @@ from chunker import (  # noqa: E402
     OverlapState,
 )
 from config_store import (  # noqa: E402
-    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, should_bypass_mt, target_uses_mt,
+    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, same_lang_bypass_mode,
+    SAME_LANG_BYPASS_LABELS, should_bypass_mt, target_uses_mt,
 )
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
@@ -1147,7 +1148,7 @@ DEFAULTS = {
     "lang_lock": True,         # source Auto lock; default is False on NVIDIA GPU, True on CPU (see _load_cfg/reset)
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
-    "mt_same_lang_bypass": False,  # skip Hy-MT3 per chunk when active source == target (toggle in Engine options)
+    "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
     "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
@@ -3251,7 +3252,10 @@ class DubEngine:
             text = gd.text
             norm = gd.norm
             if bypass_now:
-                continue                          # original audio passthrough: no TTS / background dub
+                # Whisper already transcribes for language detection; show it while bypassed
+                # (no TTS/voice clone, no MT).
+                self.log(f"bypass transcript | {text}")
+                continue
             spoken = text
             mt_t = 0.0
             if use_mt and not bypass_now:
@@ -5126,7 +5130,7 @@ class OpenDubApp(_TkStub):
             "lang_lock": bool(self.v_lang_lock.get()),
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
-            "mt_same_lang_bypass": bool(self.v_mt_same_lang_bypass.get()),
+            "mt_same_lang_bypass": self._same_lang_bypass_ui_mode(),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
             "tts_quant": self._tts_quant_key(),
@@ -5491,11 +5495,14 @@ class OpenDubApp(_TkStub):
                                               variable=self.v_english_mt, command=self._on_english_mt_toggle)
         self.chk_english_mt.pack(side="left")
         self._info_btn(colf, *INFO_TIPS["englishmt"]).pack(side="left", padx=(1, 0))
-        self.v_mt_same_lang_bypass = tk.BooleanVar(value=bool(self.cfg.get("mt_same_lang_bypass", False)))
-        self.chk_mt_same_lang_bypass = ttk.Checkbutton(
-            colf, text=_t("Bypass MT on same language"), variable=self.v_mt_same_lang_bypass,
-            command=self._on_mt_same_lang_bypass_toggle)
-        self.chk_mt_same_lang_bypass.pack(side="left", padx=(16, 0))
+        _sb_mode = same_lang_bypass_mode(self.cfg.get("mt_same_lang_bypass", "off"))
+        self.v_mt_same_lang_bypass = tk.StringVar(value=self._same_lang_bypass_label(_sb_mode))
+        self.cb_mt_same_lang_bypass = ttk.Combobox(
+            colf, textvariable=self.v_mt_same_lang_bypass,
+            values=[self._same_lang_bypass_label(m) for m in ("off", "bypass")],
+            state="readonly", width=27)
+        self.cb_mt_same_lang_bypass.pack(side="left", padx=(16, 0))
+        self.cb_mt_same_lang_bypass.bind("<<ComboboxSelected>>", self._on_mt_same_lang_bypass_change)
         self._info_btn(colf, *INFO_TIPS["samebypass"]).pack(side="left", padx=(1, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
@@ -8633,22 +8640,32 @@ class OpenDubApp(_TkStub):
             return
         self._apply_english_mt_live(want)
 
-    def _on_mt_same_lang_bypass_toggle(self, *_):
-        """Bypass Hy-MT3 per chunk when the active detected/fixed source language equals the target."""
-        want = bool(self.v_mt_same_lang_bypass.get())
-        self.cfg["mt_same_lang_bypass"] = want
+    def _same_lang_bypass_label(self, mode) -> str:
+        m = same_lang_bypass_mode(mode)
+        return _t(SAME_LANG_BYPASS_LABELS[m])
+
+    def _same_lang_bypass_ui_mode(self) -> str:
+        raw = str(self.v_mt_same_lang_bypass.get() or "").strip()
+        for m in ("off", "bypass"):
+            if raw == self._same_lang_bypass_label(m):
+                return m
+        return same_lang_bypass_mode(raw)
+
+    def _on_mt_same_lang_bypass_change(self, *_):
+        """Same-language dropdown: off / original-audio bypass with automatic transcript log."""
+        mode = self._same_lang_bypass_ui_mode()
+        self.cfg["mt_same_lang_bypass"] = mode
         if self.engine is not None:
             try:
-                self.engine.cfg["mt_same_lang_bypass"] = want
-                if not want:
+                self.engine.cfg["mt_same_lang_bypass"] = mode
+                if mode == "off":
                     self.engine.clear_mt_bypass()
             except Exception:
                 pass
-        self._ui_log(
-            "same-language bypass: on — skip Hy-MT3/TTS and pass through only the selected app (Demucs muted) when source matches target"
-            if want else
-            "same-language bypass: off — normal dubbing resumed; Hy-MT3/TTS and Demucs background active"
-        )
+        if mode == "off":
+            self._ui_log("same-language bypass: off — normal dubbing resumed; Hy-MT3/TTS and Demucs background active")
+        else:
+            self._ui_log("same-language bypass: on — skip Hy-MT3/TTS, pass through only the selected app (Demucs muted), and log transcript")
         self._save_cfg()
 
     def _apply_english_mt_live(self, want, why=None):

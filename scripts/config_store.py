@@ -35,14 +35,36 @@ def target_uses_mt(target_code: str, cfg=None) -> bool:
     return bool((cfg or {}).get("english_via_mt", True))
 
 
+SAME_LANG_BYPASS_MODES = ("off", "bypass")
+SAME_LANG_BYPASS_LABELS = {
+    "off": "Off",
+    "bypass": "Bypass MT on same language",
+}
+
+
+def same_lang_bypass_mode(value) -> str:
+    """Normalize the same-language bypass setting (legacy bool -> 'bypass'/'off')."""
+    if isinstance(value, bool):
+        return "bypass" if value else "off"
+    low = str(value or "").strip().lower().replace("_", " ").replace("-", " ")
+    if low in ("bypass", "bypass mt on same language", "transcript", "transcript with bypass mt",
+               "transcript with bypass", "on", "true", "1", "yes"):
+        return "bypass"
+    return "off"
+
+
+def same_lang_bypass_enabled(cfg=None) -> bool:
+    return same_lang_bypass_mode((cfg or {}).get("mt_same_lang_bypass", "off")) != "off"
+
+
 def should_bypass_mt(source_lang, target_code, cfg=None) -> bool:
-    """True when `mt_same_lang_bypass` is enabled and the active source matches the target.
+    """True when same-language bypass is enabled and the active source matches the target.
 
     The caller only consults this on translation routes; the optimized route is evaluated per
     chunk from the current detected/fixed language, so it switches only when a new source
     language is detected and reverts automatically if the source changes back.
     """
-    if not bool((cfg or {}).get("mt_same_lang_bypass", False)):
+    if not same_lang_bypass_enabled(cfg):
         return False
     src = str(source_lang or "").strip().lower()
     target = str(target_code or "").strip().lower()
@@ -70,7 +92,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
     cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
     cfg["english_via_mt"] = bool(cfg.get("english_via_mt", True))
-    cfg["mt_same_lang_bypass"] = bool(cfg.get("mt_same_lang_bypass", False))
+    cfg["mt_same_lang_bypass"] = same_lang_bypass_mode(cfg.get("mt_same_lang_bypass", "off"))
     cfg["mt_model"] = str(cfg.get("mt_model") or "Q8_0").strip()
     cfg["tts_quant"] = tts_quant_key(cfg.get("tts_quant"))
     cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()
