@@ -2222,6 +2222,39 @@ _MUSIC_RAMP_INFO_T = {
 for _lang, _body in _MUSIC_RAMP_INFO_T.items():
     UI_STRINGS.setdefault(_lang, {})[_MUSIC_RAMP_INFO_EN] = _body
 
+_HARMOCRONO_LABEL = "HarmoChrono splitter"
+_HARMOCRONO_INFO_EN = (
+    "Experimental App-mode test (optional local package). Replaces the Demucs bed with the tiny "
+    "HarmoChrono sep_base_48k splitter: the accompaniment stem plays under the continuous dub at "
+    "Bg and ducks to 25% while the dub speaks; original app audio still plays for music-only "
+    "passthrough. CPU/GPU; Demucs is paused while on. Weights are CC-BY-NC-SA-4.0 (non-commercial). "
+    "Applies live."
+)
+_HARMOCRONO_T = {
+    "es": ("Separador HarmoChrono",
+           "Prueba experimental en modo App (paquete local opcional). Sustituye el lecho Demucs por el pequeño separador HarmoChrono sep_base_48k: la pista de acompañamiento suena bajo el doblaje continuo a Bg y baja al 25% mientras habla el doblaje; el audio original de la app sigue para el paso solo de música. CPU/GPU; Demucs se pausa mientras está activo. Pesos CC-BY-NC-SA-4.0 (no comercial). Se aplica en vivo."),
+    "fr": ("Séparateur HarmoChrono",
+           "Test expérimental en mode App (paquet local optionnel). Remplace le lit Demucs par le petit séparateur HarmoChrono sep_base_48k : la piste d'accompagnement joue sous le doublage continu à Bg et baisse à 25 % quand le doublage parle ; l'audio d'origine de l'app reste pour le passage musique seule. CPU/GPU ; Demucs est mis en pause. Poids CC-BY-NC-SA-4.0 (non commercial). S'applique en direct."),
+    "de": ("HarmoChrono-Trenner",
+           "Experimenteller App-Modus-Test (optionales lokales Paket). Ersetzt das Demucs-Bett durch den kleinen HarmoChrono-Trenner sep_base_48k: die Begleitungs-Spur läuft unter dem durchgehenden Dub mit Bg und wird auf 25 % gedämpft, während der Dub spricht; Original-App-Audio bleibt für reine Musik-Durchleitung. CPU/GPU; Demucs pausiert bei Aktivierung. Gewichte CC-BY-NC-SA-4.0 (nicht kommerziell). Wirkt live."),
+    "it": ("Separatore HarmoChrono",
+           "Test sperimentale in modalità App (pacchetto locale opzionale). Sostituisce il letto Demucs con il piccolo separatore HarmoChrono sep_base_48k: la traccia di accompagnamento suona sotto il doppiaggio continuo a Bg e scende al 25% mentre il doppiaggio parla; l'audio originale dell'app resta per il passaggio solo musica. CPU/GPU; Demucs in pausa quando attivo. Pesi CC-BY-NC-SA-4.0 (non commerciale). Si applica dal vivo."),
+    "pt": ("Separador HarmoChrono",
+           "Teste experimental no modo App (pacote local opcional). Substitui o leito Demucs pelo pequeno separador HarmoChrono sep_base_48k: a faixa de acompanhamento toca sob a dublagem contínua em Bg e abaixa para 25% enquanto a dublagem fala; o áudio original do app continua para passagem só de música. CPU/GPU; Demucs fica pausado enquanto ativo. Pesos CC-BY-NC-SA-4.0 (não comercial). Aplica ao vivo."),
+    "ru": ("Разделитель HarmoChrono",
+           "Экспериментальный тест в режиме App (необязательный локальный пакет). Заменяет подложку Demucs маленьким разделителем HarmoChrono sep_base_48k: дорожка аккомпанемента играет под непрерывным дубляжем на Bg и приглушается до 25%, пока говорит дубляж; исходное аудио приложения остаётся для пропуска одной музыки. CPU/GPU; Demucs на паузе. Веса CC-BY-NC-SA-4.0 (некоммерческие). Применяется сразу."),
+    "ja": ("HarmoChrono スプリッター",
+           "App モード限定の実験的テスト（任意のローカルパッケージ）。Demucs ベッドを小型の HarmoChrono sep_base_48k に置き換えます：伴奏ステムが連続ダブの下で Bg の音量で流れ、ダブ発話中は 25% にダッキング。音楽のみのパススルーには元のアプリ音声を使用。CPU/GPU、有効中 Demucs は一時停止。重みは CC-BY-NC-SA-4.0（非商用）。ライブ適用。"),
+    "ko": ("HarmoChrono 분리기",
+           "App 모드 전용 실험 테스트(선택적 로컬 패키지). Demucs 베드를 소형 HarmoChrono sep_base_48k로 교체합니다: 반주 스템이 연속 더빙 아래에서 Bg로 재생되고 더빙이 말하는 동안 25%로 덕킹됩니다. 음악만 통과할 때는 앱 원본 오디오를 유지합니다. CPU/GPU, 켜져 있는 동안 Demucs 일시 정지. 가중치 CC-BY-NC-SA-4.0(비상업). 실시간 적용."),
+    "zh": ("HarmoChrono 分离器",
+           "App 模式实验性测试（可选本地包）。用小型 HarmoChrono sep_base_48k 分离器替代 Demucs 底声：伴奏分轨在连续配音下以 Bg 音量播放，配音说话时压低到 25%；仅音乐直通时仍播放应用原始音频。CPU/GPU；开启时暂停 Demucs。权重 CC-BY-NC-SA-4.0（非商业）。实时生效。"),
+    "ar": ("فاصل HarmoChrono",
+           "اختبار تجريبي في وضع App (حزمة محلية اختيارية). يستبدل طبقة Demucs بفاصل HarmoChrono sep_base_48k الصغير: تعمل طبقة المرافقة تحت الدبلجة المستمرة بمستوى Bg وتخفض إلى 25% أثناء كلام الدبلجة؛ ويبقى صوت التطبيق الأصلي لتمرير الموسيقى فقط. CPU/GPU؛ يتوقف Demucs مؤقتًا عند التفعيل. الأوزان CC-BY-NC-SA-4.0 (غير تجارية). يُطبّق مباشرةً."),
+}
+for _lang, (_lbl, _body) in _HARMOCRONO_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({_HARMOCRONO_LABEL: _lbl, _HARMOCRONO_INFO_EN: _body})
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
@@ -2238,6 +2271,7 @@ INFO_TIPS = {
     "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
     "samebypass": (_SAME_BYPASS_LABEL, _SAME_BYPASS_EN),
     "rawbypass": (_RAW_BYPASS_LABEL, _RAW_BYPASS_INFO_EN),
+    "harmochrono": (_HARMOCRONO_LABEL, _HARMOCRONO_INFO_EN),
     "musicpass": (_MUSIC_GATE_LABEL, _MUSIC_GATE_INFO_EN),
     "musicramp": ("Ramp up music", _MUSIC_RAMP_INFO_EN),
     "recordmode": ("Record output", _RECORD_MODE_INFO_EN),

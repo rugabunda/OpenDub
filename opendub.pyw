@@ -1165,6 +1165,7 @@ DEFAULTS = {
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
+    "harmochrono_bed": False,      # App mode (test): HarmoChrono sep_base_48k accompaniment bed replaces Demucs
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -2732,6 +2733,29 @@ class DubEngine:
             ev.clear()
         self._apply_bypass_audio_route(self.audio_bypass_active())
 
+    def harmochrono_bed_active(self) -> bool:
+        """True when the experimental HarmoChrono accompaniment bed is selected."""
+        try:
+            return bool((self.cfg or {}).get("harmochrono_bed"))
+        except Exception:
+            return False
+
+    def set_harmochrono_bed(self, enabled: bool):
+        """Live-toggle the harmochrono accompaniment bed (App mode)."""
+        v = bool(enabled)
+        self.cfg["harmochrono_bed"] = v
+        try:
+            if v:
+                from harmochrono_live import prepare_ort_gpu_overlay
+                prepare_ort_gpu_overlay(self.log)
+            if IS_WIN and (self._target or {}).get("mode") == "app" and getattr(self, "_pa", None) is not None:
+                if v or self.cfg.get("music_passthrough") or self.raw_bypass_active() or self.audio_bypass_active():
+                    self._start_bypass_passthrough()
+                elif not self.audio_bypass_active():
+                    self._stop_bypass_passthrough()
+        except Exception as e:
+            self.log(f"harmochrono routing error: {_short_err(e)}")
+
     def audio_bypass_active(self) -> bool:
         """True when original audio should replace TTS (raw bypass, same-language bypass, or music gate)."""
         return self.raw_bypass_active() or self.mt_bypass_active() or self.music_gate_active()
@@ -2754,6 +2778,8 @@ class DubEngine:
         """Hold the original layer until the next fresh Demucs segment so the exit can crossfade."""
         if self.raw_bypass_active() or self.mt_bypass_active():
             return False
+        if self.harmochrono_bed_active():
+            return False       # HarmoChrono bed is continuous/aligned; no Demucs handoff wait
         if not self.cfg.get("music_passthrough"):
             return False
         if not (bool(self.cfg.get("keep_background")) and (self._target or {}).get("mode") == "app"):
@@ -2780,7 +2806,7 @@ class DubEngine:
             self._gate_in = np.zeros(0, dtype=np.float32)
         if not enabled:
             self._set_music_gate_state("off", quiet=True)
-            if IS_WIN and not self.audio_bypass_active():
+            if IS_WIN and not self.audio_bypass_active() and not self.cfg.get("harmochrono_bed"):
                 self._stop_bypass_passthrough()
         else:
             if getattr(self, "_gate_state", "off") == "off":
@@ -2887,6 +2913,7 @@ class DubEngine:
             if len(chunk) == 0:
                 self.stop_ev.wait(0.02)
                 continue
+            gate.decision.early_speech_exit = bool(self.cfg.get("harmochrono_bed"))
             try:
                 results = stream.feed(chunk)
             except Exception as e:
@@ -2926,8 +2953,9 @@ class DubEngine:
                 if active:
                     if getattr(self, "_sink_switched", False):
                         self._start_bypass_passthrough()
-                elif not (mode == "app" and bool((getattr(self, "cfg", None) or {}).get("music_passthrough"))):
-                    # Music passthrough pre-warms this thread in App mode so transitions don't pause.
+                elif not (mode == "app" and (bool((getattr(self, "cfg", None) or {}).get("music_passthrough"))
+                                              or bool((getattr(self, "cfg", None) or {}).get("harmochrono_bed")))):
+                    # Music passthrough / HarmoChrono pre-warm this thread in App mode.
                     self._stop_bypass_passthrough()
             else:
                 if active:
@@ -3104,6 +3132,18 @@ class DubEngine:
             return
         cap = None
         out = None
+        hc_sep = None
+        hc_stream = None
+        hc_label = ""
+        hc_prev_on = False
+        hc_retry_t = 0.0
+        hc_bed_on = False
+        hc_fade = ExponentialGainRamp(0.3)
+        hc_duck = DuckGain()
+        hc_win_t = time.monotonic()
+        hc_win_n = 0
+        hc_win_acc_energy = 0.0
+        hc_win_voc_energy = 0.0
         try:
             from procloop import ProcessLoopback
             cap = ProcessLoopback(pid, include_tree=True, rate=48000, channels=2, preserve_channels=True)
@@ -3123,7 +3163,8 @@ class DubEngine:
             duck_gain = DuckGain()
             duck_prev = False
             while not ev.is_set() and not self.stop_ev.is_set():
-                keepalive = bool(self.cfg.get("music_passthrough")) and (self._target or {}).get("mode") == "app"
+                keepalive = (bool(self.cfg.get("music_passthrough")) or bool(self.cfg.get("harmochrono_bed"))) \
+                            and (self._target or {}).get("mode") == "app"
                 if not keepalive and not self.audio_bypass_active():
                     break
                 tgt = self._target or {}
@@ -3131,50 +3172,156 @@ class DubEngine:
                     break
                 # Drain continuously: when idle this keeps the loopback stream live (no device
                 # startup pause). Layer transitions use a 0.5 s exponential fade; with Ramp up
-                # music enabled on the music layer: 80 ms exponential fade-in -> hold at start %
-                # -> 1 s exponential curved ramp to live Bg, then track Bg live.
+                # music enabled on the music layer: 80 ms fade-in -> hold at start % -> curved
+                # ramp to live Bg, then track Bg live. In HarmoChrono mode the same worker also
+                # separates every incoming 48 kHz stereo block and plays the accompaniment stem
+                # as the normal background bed under the continuous dub (ducked while TTS plays).
                 a = cap.read()
                 if len(a) == 0:
                     time.sleep(0.005)
                     continue
+                raw = np.asarray(a, dtype=np.float32)
+                if raw.ndim == 1:
+                    raw = np.repeat(raw[:, None], 2, axis=1)
+                if raw.shape[1] == 1:
+                    raw = np.repeat(raw, 2, axis=1)
+                raw = raw[:, :2]
+
+                hc_on = bool(self.cfg.get("harmochrono_bed"))
+                if hc_on != hc_prev_on:
+                    if hc_stream is not None:
+                        try:
+                            hc_stream.reset()
+                        except Exception:
+                            pass
+                    hc_prev_on = hc_on
+                    hc_bed_on = False
+                    hc_fade.set_immediate(0.0)
+                    hc_duck.reset()
+                hc_acc = None
+                hc_voc = None
+                if hc_on:
+                    if hc_sep is None and time.monotonic() >= hc_retry_t:
+                        try:
+                            from harmochrono_live import (prepare_ort_gpu_overlay, load_harmochrono_separator,
+                                                          HarmoChronoStream)
+                            prepare_ort_gpu_overlay(self.log)
+                            hc_sep, hc_label = load_harmochrono_separator(
+                                MODELS_DIR / ".cache" / "harmochrono-hf", log=self.log)
+                            hc_stream = HarmoChronoStream(hc_sep)
+                            hc_retry_t = 0.0
+                            self.log(f"harmochrono: live splitter ready (sep_base_48k, {hc_label}; "
+                                     "10 ms hops, ~53 ms delay) — accompaniment bed under dub, 25% duck while speaking")
+                        except Exception as e:
+                            hc_retry_t = time.monotonic() + 5.0
+                            self.log(f"harmochrono unavailable: {_short_err(e)} — using original layer/Demucs fallback")
+                    if hc_sep is not None and hc_stream is not None:
+                        try:
+                            hc_acc, hc_voc = hc_stream.process(raw)
+                        except Exception as e:
+                            self.log(f"harmochrono processing error: {_short_err(e)}")
+                            try:
+                                hc_stream.reset()
+                            except Exception:
+                                pass
+
                 active = self.music_layer_active()
-                if not active and layer_gain.stage == "idle":
-                    continue
-                try:
-                    ramp_enabled = (bool(self.cfg.get("music_passthrough"))
-                                    and bool(self.cfg.get("music_ramp_enabled"))
-                                    and self.music_gate_active() and not self.mt_bypass_active()
-                                    and not self.raw_bypass_active())
-                    start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 10)) / 100.0))
-                    hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
-                    ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
-                except Exception:
-                    ramp_enabled, start_gain, hold_s, ramp_s = False, 0.10, 15.0, 1.0
-                layer_gain.ramp_up_s = ramp_s
-                gain_target = self._passthrough_gain() if active else 0.0
-                a = np.asarray(a, dtype=np.float32)
-                if a.ndim == 1:
-                    a = np.repeat(a[:, None], 2, axis=1)
-                if sr != 48000:
-                    a = resample_poly(a, sr, 48000, axis=0).astype(np.float32)
-                if ch == 1:
-                    a = a.mean(axis=1, keepdims=True)
-                elif ch >= 2:
-                    a = a[:, :2]
-                chunk_out = layer_gain.process(a, sr, active, gain_target, ramp_enabled, start_gain, hold_s)
-                duck_active = bool(active and (self.music_gate_active() or self.music_handoff_active())
-                                   and not self.mt_bypass_active()
-                                   and not self.raw_bypass_active() and self.playing.is_set())
-                if duck_active != duck_prev:
-                    duck_prev = duck_active
-                    self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
-                             f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
-                if chunk_out is not None:
-                    chunk_out = duck_gain.process(chunk_out, sr, duck_active)
-                    out.write(chunk_out.astype(np.float32).tobytes())
-                elif layer_gain.stage == "idle":
-                    duck_gain.reset()
-                    duck_prev = False
+                layer_out = None
+                duck_active = False
+                if active or layer_gain.stage != "idle":
+                    try:
+                        ramp_enabled = (bool(self.cfg.get("music_passthrough"))
+                                        and bool(self.cfg.get("music_ramp_enabled"))
+                                        and self.music_gate_active() and not self.mt_bypass_active()
+                                        and not self.raw_bypass_active())
+                        start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 10)) / 100.0))
+                        hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
+                        ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
+                    except Exception:
+                        ramp_enabled, start_gain, hold_s, ramp_s = False, 0.10, 15.0, 1.0
+                    layer_gain.ramp_up_s = ramp_s
+                    gain_target = self._passthrough_gain() if active else 0.0
+                    a_out = raw
+                    if sr != 48000:
+                        a_out = resample_poly(a_out, sr, 48000, axis=0).astype(np.float32)
+                    if ch == 1:
+                        a_out = a_out.mean(axis=1, keepdims=True)
+                    elif ch >= 2:
+                        a_out = a_out[:, :2]
+                    layer_out = layer_gain.process(a_out, sr, active, gain_target, ramp_enabled, start_gain, hold_s)
+                    duck_active = bool(active and (self.music_gate_active() or self.music_handoff_active())
+                                       and not self.mt_bypass_active()
+                                       and not self.raw_bypass_active() and self.playing.is_set())
+                    if duck_active != duck_prev:
+                        duck_prev = duck_active
+                        self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
+                                 f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
+
+                if layer_out is not None:
+                    if hc_bed_on:
+                        hc_bed_on = False
+                        hc_fade.set_immediate(0.0)
+                        hc_duck.reset()
+                    layer_out = duck_gain.process(layer_out, sr, duck_active)
+                    out.write(layer_out.astype(np.float32).tobytes())
+                else:
+                    if layer_gain.stage == "idle" and not active:
+                        duck_gain.reset()
+                        duck_prev = False
+                    hc_bed_allowed = bool(
+                        hc_on and self.cfg.get("keep_background")
+                        and (self._target or {}).get("mode") == "app"
+                        and not self.audio_bypass_active() and not self.music_handoff_active()
+                        and hc_acc is not None and len(hc_acc) > 0)
+                    if hc_bed_allowed:
+                        if not hc_bed_on:
+                            hc_bed_on = True
+                            hc_fade.set_immediate(0.0)
+                            hc_fade.ramp_to(1.0, sr)
+                        bed = hc_acc
+                        if sr != 48000:
+                            bed = resample_poly(bed, sr, 48000, axis=0).astype(np.float32)
+                        if ch == 1:
+                            bed = bed.mean(axis=1, keepdims=True)
+                        elif ch >= 2:
+                            bed = bed[:, :2]
+                        bed = hc_fade.apply(bed)
+                        if bed is not None:
+                            bed = bed * np.float32(self.bed_volume)
+                            hc_duck_active = bool(self.playing.is_set() and not self.raw_bypass_active()
+                                                  and not self.mt_bypass_active())
+                            bed = hc_duck.process(bed, sr, hc_duck_active)
+                            out.write(bed.astype(np.float32).tobytes())
+                    else:
+                        if hc_bed_on:
+                            hc_bed_on = False
+                            hc_fade.set_immediate(0.0)
+                            hc_duck.reset()
+
+                if hc_on and hc_acc is not None and len(hc_acc):
+                    try:
+                        a64 = hc_acc.astype(np.float64)
+                        hc_win_acc_energy += float(np.sum(a64 * a64))
+                        if hc_voc is not None and len(hc_voc):
+                            v64 = hc_voc.astype(np.float64)
+                            hc_win_voc_energy += float(np.sum(v64 * v64))
+                        hc_win_n += int(hc_acc.shape[0])
+                        now = time.monotonic()
+                        if now - hc_win_t >= 2.0 and hc_win_n > 0:
+                            def _db(en):
+                                return round(20.0 * math.log10(max(math.sqrt(en / max(1, hc_win_n)), 1e-6)), 1)
+                            self.log(
+                                f"harmochrono window: vocal {_db(hc_win_voc_energy)} dB / "
+                                f"accompaniment {_db(hc_win_acc_energy)} dB | "
+                                f"layer {'on' if self.music_layer_active() else 'off'} | "
+                                f"bed {'on' if hc_bed_on else 'off'} | "
+                                f"dub {'playing' if self.playing.is_set() else 'idle'}")
+                            hc_win_t = now
+                            hc_win_n = 0
+                            hc_win_acc_energy = 0.0
+                            hc_win_voc_energy = 0.0
+                    except Exception:
+                        pass
         except Exception as e:
             if not ev.is_set() and not self.stop_ev.is_set():
                 self.log(f"audio bypass: passthrough unavailable: {_short_err(e)}")
@@ -3217,6 +3364,12 @@ class DubEngine:
             self._hear_mode_ev.set()
         else:
             self._hear_mode_ev.clear()
+        if self.cfg.get("harmochrono_bed"):
+            try:
+                from harmochrono_live import prepare_ort_gpu_overlay
+                prepare_ort_gpu_overlay(self.log)
+            except Exception:
+                pass
         self._threads = []
         for fn in (self._worker, self._player, self._capture, self._bed_worker, self._bed_player,
                    self._music_gate_worker, self._hear_capture_worker):
@@ -3224,8 +3377,9 @@ class DubEngine:
             t.start()
             self._threads.append(t)
         if (IS_WIN and self._target.get("mode") == "app"
-                and (self.cfg.get("music_passthrough") or self.raw_bypass_active())):
-            self._start_bypass_passthrough()       # pre-warm original-audio layer / raw bypass capture
+                and (self.cfg.get("music_passthrough") or self.cfg.get("harmochrono_bed")
+                     or self.raw_bypass_active())):
+            self._start_bypass_passthrough()       # pre-warm original-audio layer / raw bypass / HarmoChrono capture
 
     def stop(self, join_timeout: float = 4.0):
         if self.recorder is not None:
@@ -3338,7 +3492,7 @@ class DubEngine:
                 self.log(f"capture: switching live to app mode (pid {new['pid']}) — original-audio passthrough "
                          "active (only this PID audible)")
             else:
-                if IS_WIN and self.cfg.get("music_passthrough"):
+                if IS_WIN and (self.cfg.get("music_passthrough") or self.cfg.get("harmochrono_bed")):
                     self._start_bypass_passthrough()   # pre-warm for the new app PID
                 self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, "
                          "dubbing continues")
@@ -3959,7 +4113,7 @@ class DubEngine:
         same-language translator bypass or music-gate passthrough. Demucs keeps processing during
         bypass so it can resume immediately; the bed player mutes/ignores segments while bypass is active."""
         try:
-            if self.audio_bypass_active():
+            if self.audio_bypass_active() or self.harmochrono_bed_active():
                 return False
             return bool(self.cfg.get("keep_background")) and (self._target or {}).get("mode") == "app"
         except Exception:
@@ -4010,7 +4164,7 @@ class DubEngine:
         except Exception:
             _BED_HOP = 93600
         while not self.stop_ev.is_set():
-            bg_on = bool(self.cfg.get("keep_background"))
+            bg_on = bool(self.cfg.get("keep_background")) and not bool(self.cfg.get("harmochrono_bed"))
             in_app = (self._target or {}).get("mode") == "app"
             active = bg_on and in_app
             if not active:
@@ -5756,6 +5910,7 @@ class OpenDubApp(_TkStub):
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "raw_bypass": bool(self.v_raw_bypass.get()),
+            "harmochrono_bed": bool(self.v_harmochrono_bed.get()),
             "music_passthrough": bool(self.v_music_passthrough.get()),
             "music_ramp_enabled": (bool(self._music_ramp_pref) if hasattr(self, "_music_ramp_pref")
                                    else bool(self.v_music_ramp.get())),
@@ -6195,6 +6350,14 @@ class OpenDubApp(_TkStub):
         self.sp_music_ramp_seconds.bind("<FocusOut>", self._on_music_ramp_seconds_change)
         self.sp_music_ramp_seconds.bind("<Return>", self._on_music_ramp_seconds_change)
         self._update_music_ramp_ui()
+        hrow = ttk.Frame(e)
+        hrow.pack(anchor="w", fill="x", pady=(2, 0))
+        self.v_harmochrono_bed = tk.BooleanVar(value=bool(self.cfg.get("harmochrono_bed", False)))
+        self.chk_harmochrono_bed = ttk.Checkbutton(
+            hrow, text=_t("HarmoChrono splitter"), variable=self.v_harmochrono_bed,
+            command=self._on_harmochrono_bed_toggle)
+        self.chk_harmochrono_bed.pack(side="left")
+        self._info_btn(hrow, *INFO_TIPS["harmochrono"]).pack(side="left", padx=(1, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left", padx=(16, 0))
@@ -6548,7 +6711,7 @@ class OpenDubApp(_TkStub):
         """Diagnostic lines that are always stored/logged but shown in the UI only in Verbose mode."""
         s = str(stamped)
         return ("auto language candidate:" in s or "music gate window:" in s
-                or "music gate duck:" in s)
+                or "music gate duck:" in s or "harmochrono window:" in s)
 
     def _show_log_line(self, stamped) -> bool:
         return bool(self.cfg.get("verbose_log", False)) or not self._is_verbose_log_line(stamped)
@@ -9751,6 +9914,23 @@ class OpenDubApp(_TkStub):
                     w.state(sub_state)
         except Exception:
             pass
+
+    def _on_harmochrono_bed_toggle(self, *_):
+        """Experimental App-mode HarmoChrono accompaniment bed toggle (live)."""
+        want = bool(self.v_harmochrono_bed.get())
+        self.cfg["harmochrono_bed"] = want
+        if self.engine is not None:
+            try:
+                self.engine.cfg["harmochrono_bed"] = want
+                self.engine.set_harmochrono_bed(want)
+            except Exception as e:
+                self._log_swallowed("harmochrono toggle", e)
+        if want:
+            self._ui_log("harmochrono: ON (App mode test) — sep_base_48k accompaniment bed at Bg, "
+                         "ducked 25% while dub speaks; original music layer under Pass through music; Demucs paused")
+        else:
+            self._ui_log("harmochrono: off — Demucs background behavior restored")
+        self._save_cfg()
 
     def _on_music_passthrough_toggle(self, *_):
         """Live opt-in FireRedVAD pre-gate: pass original audio during clear non-vocal music."""

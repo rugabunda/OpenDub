@@ -10,6 +10,9 @@ Live policy (opt-in; default off):
     once music drops below 50%, sustained speech (6 consecutive speech windows, ~1.5 s) exits to
     dubbing, so brief false speech dips cannot drop/re-add the layer. There is no timeout exit on
     silence/music gaps. "normal" and "dub" both mean normal dubbing (no bypass).
+  - With `early_speech_exit` (used when HarmoChrono supplies a continuous accompaniment bed),
+    bypass also exits after 6 consecutive speech windows (~1.5 s) even while music keeps playing,
+    so the original vocal layer hands back to the accompaniment bed under dubbing.
 
 This module is pure CPU inference (tiny 2.3 MB ONNX model) and does not touch audio routing;
 DubEngine owns the passthrough event, TTS skip, and playback gating.
@@ -363,6 +366,7 @@ class MusicGateDecision:
         hold_music_frac: float = MUSIC_HOLD_FRAC,
         enter_windows: int = BYPASS_ENTER_WINDOWS,
         speech_exit_windows: int = BYPASS_SPEECH_EXIT_WINDOWS,
+        early_speech_exit: bool = False,
     ):
         self.speech_window_frac = float(speech_window_frac)
         self.music_window_frac = float(music_window_frac)
@@ -370,6 +374,7 @@ class MusicGateDecision:
         self.hold_music_frac = float(hold_music_frac)
         self.enter_windows = int(enter_windows)
         self.speech_exit_windows = int(speech_exit_windows)
+        self.early_speech_exit = bool(early_speech_exit)
         self.reset()
 
     def reset(self):
@@ -383,7 +388,14 @@ class MusicGateDecision:
         is_speech = speech_frac >= self.speech_window_frac
         is_music = music_frac >= self.music_window_frac and speech_frac <= self.max_speech_frac
         if self.state == "bypass":
-            if music_frac >= self.hold_music_frac:
+            if self.early_speech_exit and is_speech:
+                # HarmoChrono mode has a continuous accompaniment bed: sustained speech hands
+                # back from the original layer even if music stays loud underneath.
+                self._speech_streak += 1
+                if self._speech_streak >= self.speech_exit_windows:
+                    self.state = "dub"
+                    self._speech_streak = 0
+            elif music_frac >= self.hold_music_frac:
                 # Music remains active: stay bypassed through vocals/singing and isolated
                 # speech-head spikes inside music (FireRed fires on some music windows).
                 self._speech_streak = 0

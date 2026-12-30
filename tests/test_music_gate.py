@@ -26,6 +26,38 @@ class _FakeGate:
         return {"state": self.state, "prev_state": self.state, "changed": False}
 
 
+class HarmoChronoGateTests(unittest.TestCase):
+    def test_early_speech_exit_default_holds_through_music(self):
+        d = MusicGateDecision()
+        for _ in range(5):
+            r = d.update(0.0, 0.0, 0.9)
+        self.assertEqual(r["state"], "bypass")
+        for _ in range(8):
+            r = d.update(0.8, 0.0, 0.9)   # loud music + speech: Demucs policy holds layer
+        self.assertEqual(r["state"], "bypass")
+
+    def test_early_speech_exit_harmochrono_mode_hands_back_to_bed(self):
+        d = MusicGateDecision(early_speech_exit=True)
+        for _ in range(5):
+            r = d.update(0.0, 0.0, 0.9)
+        self.assertEqual(r["state"], "bypass")
+        for _ in range(5):
+            r = d.update(0.8, 0.0, 0.9)
+            self.assertEqual(r["state"], "bypass")
+        r = d.update(0.8, 0.0, 0.9)
+        self.assertEqual(r["state"], "dub")
+
+    def test_early_speech_exit_ignores_singing(self):
+        d = MusicGateDecision(early_speech_exit=True)
+        for _ in range(5):
+            r = d.update(0.0, 0.9, 0.9)
+        self.assertEqual(r["state"], "bypass")
+        # singing alone (speech_frac below speech window threshold) keeps original layer
+        for _ in range(8):
+            r = d.update(0.0, 0.9, 0.9)
+        self.assertEqual(r["state"], "bypass")
+
+
 class MusicGateTests(unittest.TestCase):
     def test_music_hysteresis_and_sustained_speech_exit(self):
         d = MusicGateDecision()

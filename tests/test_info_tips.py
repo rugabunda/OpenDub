@@ -80,6 +80,21 @@ class InfoTipsTests(unittest.TestCase):
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn('*INFO_TIPS["aftermusic"]', src)
 
+    def test_harmochrono_info_tip_translated(self):
+        self.assertIn("harmochrono", ui_i18n.INFO_TIPS)
+        title, body = ui_i18n.INFO_TIPS["harmochrono"]
+        self.assertIn("HarmoChrono", title)
+        self.assertIn("sep_base_48k", body)
+        self.assertIn("CC-BY-NC-SA-4.0", body)
+        self.assertIn("Applies live", body)
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            table = ui_i18n.UI_STRINGS.get(lang, {})
+            self.assertTrue(table.get(title), lang)
+            self.assertTrue(table.get(body), lang)
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn('*INFO_TIPS["harmochrono"]', src)
+        self.assertIn('_t("HarmoChrono splitter")', src)
+
     def test_music_ramp_info_tip_translated(self):
         self.assertIn("musicramp", ui_i18n.INFO_TIPS)
         title, body = ui_i18n.INFO_TIPS["musicramp"]
