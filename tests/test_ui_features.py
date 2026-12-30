@@ -166,6 +166,37 @@ class UIFeaturesTests(unittest.TestCase):
         eng._mt_bypass_ev.set()       # same-language bypass plays full original programme
         self.assertEqual(op_mod.DubEngine._passthrough_gain(eng), 1.0)
 
+    def test_music_gate_component_in_setup_inventory(self):
+        old_m, old_c = op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                op_mod.MUSIC_GATE_MODEL = root / "fireredvad_aed.onnx"
+                op_mod.MUSIC_GATE_CMVN = root / "firered_cmvn.ark"
+                self.assertFalse(op_mod.music_gate_models_ok())
+                st = op_mod.components_status("large-v3")
+                self.assertIn("music_gate", st)
+                self.assertFalse(st["music_gate"])
+                with open(op_mod.MUSIC_GATE_MODEL, "wb") as f:
+                    f.truncate(op_mod.MUSIC_GATE_MODEL_SIZE)
+                self.assertFalse(op_mod.music_gate_models_ok())
+                with open(op_mod.MUSIC_GATE_CMVN, "wb") as f:
+                    f.truncate(op_mod.MUSIC_GATE_CMVN_SIZE)
+                self.assertTrue(op_mod.music_gate_models_ok())
+                self.assertTrue(op_mod.components_status("large-v3")["music_gate"])
+                fake = SimpleNamespace(v_model=SimpleNamespace(get=lambda: "large-v3"))
+                targets = op_mod.OpenDubApp._component_delete_targets(fake, "music_gate")
+                self.assertEqual([Path(x) for x in targets],
+                                 [op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN])
+                logs = []
+                self.assertTrue(op_mod.download_component("music_gate", "large-v3", logs.append))
+                self.assertEqual(logs, [])
+        finally:
+            op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN = old_m, old_c
+        src = inspect.getsource(op_mod.OpenDubApp._refresh_mt_manager)
+        self.assertIn("FireRedVAD AED music/speech detector", src)
+        self.assertIn('"music_gate"', src)
+
     def test_music_passthrough_checkbox_updates_engine_and_var(self):
         calls = []
         d = SimpleNamespace(

@@ -118,8 +118,15 @@ DEFAULT_REF = MODELS_DIR / "zen-default-voice-ref.wav"
 DEFAULT_REF_ASSET = ASSETS_DIR / "zen-default-voice-ref.wav"     # bundled fallback copy (git-tracked)
 DEFAULT_REF_TEXT = ("The Minister of Interior said that the city is witnessing a rise in temperature levels "
                     "this week and advised residents to drink plenty of water and avoid going out in the open.")
+# Optional FireRedVAD AED music/speech detector (FireRedTeam/FireRedVAD, Apache-2.0, CPU ONNX):
 MUSIC_GATE_MODEL = MODELS_DIR / "fireredvad_aed.onnx"
 MUSIC_GATE_CMVN = MODELS_DIR / "firered_cmvn.ark"
+MUSIC_GATE_MODEL_SIZE = 2390544
+MUSIC_GATE_CMVN_SIZE = 1311
+MUSIC_GATE_MODEL_URL = ("https://raw.githubusercontent.com/FireRedTeam/FireRedVAD/main/"
+                        "pretrained_models/onnx_models/fireredvad_aed.onnx")
+MUSIC_GATE_CMVN_URL = ("https://raw.githubusercontent.com/FireRedTeam/FireRedVAD/main/"
+                       "pretrained_models/onnx_models/cmvn.ark")
 VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
@@ -1386,6 +1393,12 @@ def tts_mmproj_ok() -> bool:
     return _file_ok(TTS_MMPROJ, TTS_MMPROJ_SIZE)
 
 
+def music_gate_models_ok() -> bool:
+    """Both FireRedVAD AED ONNX and its Kaldi CMVN file are present at the expected sizes."""
+    return (_file_ok(MUSIC_GATE_MODEL, MUSIC_GATE_MODEL_SIZE)
+            and _file_ok(MUSIC_GATE_CMVN, MUSIC_GATE_CMVN_SIZE))
+
+
 def components_status(model: str, tts_quant=None) -> dict:
     tts_key = tts_quant_key(tts_quant)
     return {
@@ -1397,6 +1410,7 @@ def components_status(model: str, tts_quant=None) -> dict:
         "gender": _file_ok(GENDER_MODEL, GENDER_MODEL_SIZE),
         "diarize": diarize_models_ok(),
         "background": _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE),
+        "music_gate": music_gate_models_ok(),
     }
 
 
@@ -1409,6 +1423,7 @@ COMPONENT_NAMES = {
     "gender": "gender voice classifier (0.64 MB — voice gender matching)",
     "diarize": "speaker diarization models (polyvoice, ~8.5 MB — voice per speaker)",
     "background": "background voice remover (demucs vocals ONNX, ~158 MB — keep music/noise layer)",
+    "music_gate": "FireRedVAD music/speech detector (2.3 MB — pass-through detected music)",
 }
 
 
@@ -1562,6 +1577,38 @@ def download_tts_mmproj(log, cancel=None) -> bool:
     return ok
 
 
+def download_music_gate_models(log, cancel=None) -> bool:
+    """Download the FireRedVAD AED ONNX + Kaldi CMVN pair (~2.3 MB) for the music pre-gate."""
+    def cancelled():
+        return cancel is not None and cancel.is_set()
+
+    files = (
+        (MUSIC_GATE_MODEL, MUSIC_GATE_MODEL_URL, MUSIC_GATE_MODEL_SIZE, "FireRedVAD AED ONNX"),
+        (MUSIC_GATE_CMVN, MUSIC_GATE_CMVN_URL, MUSIC_GATE_CMVN_SIZE, "FireRedVAD CMVN"),
+    )
+    if all(_file_ok(p, sz) for p, _u, sz, _l in files):
+        return True
+    if cancelled():
+        return False
+    log("setup: downloading FireRedVAD music/speech detector (~2.3 MB)…")
+    for path, url, size, label in files:
+        if cancelled():
+            return False
+        if _file_ok(path, size):
+            continue
+        try:
+            _with_retries("FireRedVAD download",
+                          lambda u=url, d=path, lb=label: _download_file(u, d, log, lb, cancel),
+                          log, cancel=cancel)
+        except Exception as e:
+            if not cancelled():
+                log(f"setup: FireRedVAD download failed: {_short_err(e)}")
+            return False
+    ok = music_gate_models_ok()
+    log("setup: FireRedVAD music/speech detector ready ✓" if ok else "setup: FireRedVAD detector incomplete")
+    return ok
+
+
 def download_component(key: str, model: str, log, cancel=None, tts_quant=None) -> bool:
     """Download one missing Setup / Models component (per-row Download button)."""
     def cancelled():
@@ -1686,6 +1733,8 @@ def download_component(key: str, model: str, log, cancel=None, tts_quant=None) -
         ok = _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE)
         log("setup: background voice remover ready ✓" if ok else "setup: background voice remover incomplete")
         return ok
+    if key == "music_gate":
+        return download_music_gate_models(log, cancel=cancel)
     if key == "whisper":
         return download_whisper_model(model, log, cancel)
     return False
@@ -1813,6 +1862,8 @@ def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional
                 log(f"setup: background voice remover download failed: {_short_err(e)}")
         if _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
             log("setup: background voice remover ready ✓")
+    if include_optional and not music_gate_models_ok() and not _cancelled():
+        download_music_gate_models(log, cancel=cancel)
     st = components_status(model, tts_key)
     miss = [COMPONENT_NAMES.get(k, k) for k in CORE_COMPONENTS if not st.get(k)]
     opt = ([COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok and k not in CORE_COMPONENTS]
@@ -2694,7 +2745,7 @@ class DubEngine:
             pass
 
     def _music_gate_worker(self):
-        """CPU FireRedVAD window gate: sets _music_gate_ev while clear non-vocal music plays."""
+        """CPU FireRedVAD window gate: sets _music_gate_ev while music stays active."""
         gate = None
         stream = None
         model_logged = False
@@ -7786,7 +7837,7 @@ class OpenDubApp(_TkStub):
         mt_need = not mt_model_ok(mt_key)
         tts_need = not tts_model_ok(tts_key)
         core_missing = [k for k in CORE_COMPONENTS if not st.get(k)]
-        optional_missing = [k for k in ("gender", "diarize", "background") if not st.get(k)]
+        optional_missing = [k for k in ("gender", "diarize", "background", "music_gate") if not st.get(k)]
         lines = []
         for k, ok in st.items():
             label = (f"Qwen3-TTS {tts_key} backbone ({tts_spec['dl']})" if k == "tts_model"
@@ -7835,6 +7886,8 @@ class OpenDubApp(_TkStub):
                     parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
                 if not st.get("background"):
                     parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
+                if not st.get("music_gate"):
+                    parts.append("FireRedVAD music/speech detector (~2.3 MB)")
             if mt_need:
                 parts.append(f"translator model {mt_spec['label']} ({mt_spec['dl']})")
             ans = self._dialog(
@@ -8132,6 +8185,8 @@ class OpenDubApp(_TkStub):
             return [POLYVOICE_DIR]
         if key == "background":
             return [DEMUCS_MODEL]
+        if key == "music_gate":
+            return [MUSIC_GATE_MODEL, MUSIC_GATE_CMVN]
         if key == "whisper":
             try:
                 from huggingface_hub import try_to_load_from_cache
@@ -8161,6 +8216,7 @@ class OpenDubApp(_TkStub):
             "gender": "gender voice classifier",
             "diarize": "speaker diarization models",
             "background": "background voice remover",
+            "music_gate": "FireRedVAD music/speech detector",
         }
         label = labels.get(key, key)
         extra = "\n".join(f"  {t}" for t in targets[:2])
@@ -8301,6 +8357,7 @@ class OpenDubApp(_TkStub):
                 "gender": "Gender voice classifier (0.64 MB)",
                 "diarize": "Speaker diarization models (polyvoice, ~8.5 MB)",
                 "background": "Background voice remover (Demucs, ~158 MB)",
+                "music_gate": "FireRedVAD music/speech detector (~2.3 MB)",
             }
             if st.get("llama"):
                 try:
@@ -8402,6 +8459,19 @@ class OpenDubApp(_TkStub):
                                "'Remove GPU runtime' on this row to uninstall the overlay. If background "
                                "separation is already running on CPU, restart OpenDub first.\n\n"
                                "Deleting disables the bed until Download."),
+                "music_gate": ("FireRedVAD AED music/speech detector (~2.3 MB)",
+                               "Small CPU-only audio event detector (FireRedVAD AED ONNX, Apache-2.0) used by "
+                               "the optional 'Pass through detected music' checkbox in App mode. Every 0.25 s "
+                               "it scores the last 1.5 s of captured audio for speech, singing, and music, and "
+                               "adds the selected app's original audio as a layer under the continuous dub "
+                               "while music is active.\n\n"
+                               "It stays engaged through singing/vocals, brief music gaps, and isolated false "
+                               "speech spikes, and removes the original-music layer after music drops below 50% "
+                               "and sustained speech (~1.5 s) returns. The dub never stops or mutes; Bg controls "
+                               "the music layer's volume; layer transitions use a 0.5 s exponential gain ramp. "
+                               "Runs on CPU with the existing onnxruntime (no GPU/VRAM use; ~75-80x realtime). "
+                               "Deleting it removes the detector files; 'Pass through detected music' becomes "
+                               "unavailable until Download restores them."),
             }
 
             def add_download_button(inner, cmd, disabled=False):
@@ -8415,7 +8485,7 @@ class OpenDubApp(_TkStub):
                           padx=7, pady=1, font=(UI_FAMILY, 8)).pack(padx=1, pady=1)
 
             order = ["llama", "__tts__", "tts_mmproj", "voice_ref", "__whisper__",
-                     "__translator__", "gender", "diarize", "background"]
+                     "__translator__", "gender", "diarize", "background", "music_gate"]
             disp_to_key = {}
             key_to_disp = {}
             for key in MT_MODELS:
