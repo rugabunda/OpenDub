@@ -151,6 +151,21 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertFalse(op_mod.DubEngine.audio_bypass_active(eng))
         self.assertTrue(op_mod.DubEngine._bed_active(eng))
 
+    def test_passthrough_gain_uses_bg_volume_only_for_music_layer(self):
+        import threading
+        eng = object.__new__(op_mod.DubEngine)
+        eng._mt_bypass_ev = threading.Event()
+        eng._music_gate_ev = threading.Event()
+        eng.bed_volume = 0.35
+        self.assertEqual(op_mod.DubEngine._passthrough_gain(eng), 1.0)
+        eng._music_gate_ev.set()
+        self.assertAlmostEqual(op_mod.DubEngine._passthrough_gain(eng), 0.35)
+        eng.bed_volume = 0.0
+        self.assertEqual(op_mod.DubEngine._passthrough_gain(eng), 0.0)
+        eng.bed_volume = 0.8
+        eng._mt_bypass_ev.set()       # same-language bypass plays full original programme
+        self.assertEqual(op_mod.DubEngine._passthrough_gain(eng), 1.0)
+
     def test_music_passthrough_checkbox_updates_engine_and_var(self):
         calls = []
         d = SimpleNamespace(

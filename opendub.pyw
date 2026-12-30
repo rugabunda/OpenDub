@@ -2819,6 +2819,19 @@ class DubEngine:
         if join and t is not None and t is not threading.current_thread():
             t.join(timeout=timeout)
 
+    def _passthrough_gain(self) -> float:
+        """Background-volume gain for the layered original-music passthrough layer.
+
+        Applies live while the FireRed music gate is active; same-language bypass (full original
+        programme with no TTS) and other bypass uses stay at unity gain.
+        """
+        try:
+            if self.music_gate_active() and not self.mt_bypass_active():
+                return max(0.0, min(1.0, float(getattr(self, "bed_volume", 1.0))))
+        except Exception:
+            pass
+        return 1.0
+
     def _bypass_passthrough_worker(self, pid, ev):
         if not IS_WIN:
             return
@@ -2863,6 +2876,9 @@ class DubEngine:
                     a = a.mean(axis=1, keepdims=True)
                 elif ch >= 2:
                     a = a[:, :2]
+                gain = self._passthrough_gain()
+                if gain < 0.999:
+                    a = (a * gain).astype(np.float32)
                 out.write(a.tobytes())
         except Exception as e:
             if not ev.is_set() and not self.stop_ev.is_set():
