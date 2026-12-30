@@ -340,17 +340,21 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
      - Save exact ground-truth transcripts, mix parameters, and WAVs under untracked `recordings/`.
      - Limitation: TTS prosody and clean phonation differ from real field speech and cannot simulate real
        singing → use as a **controlled stress/regression gate**, never sole proof of real-world recall.
-3. **Efficient vocal-stem caching (CPU only; run only when live OpenDub is stopped)** `[ ]`
+3. **Efficient vocal-stem caching (CPU only; run only when live OpenDub is stopped)** `[~]`
    - **Done (offline streaming helper):** `StemStreamer` in `scripts/background_sep.py` returns aligned
      `(bed_seg, vocal_seg)` pairs per 5.85 s hop from one `sep.separate(window)` ONNX call, using the same
      OLA window weights and sample alignment as `BedStreamer` (`[i*HOP_16K, (i+1)*HOP_16K)`). Unit-tested
      with a fake separator (call count == hops, exact 1:3 stem linearity after OLA, lengths, `reset`).
      Online sharing inside `_bed_worker` (feeding a timestamped vocal ring buffer without changing bed
      playback) is still `[ ]` and only prototyped if Arms C–E win offline.
-   - Run `enforce_benchmark_allowed(needs_gpu=False, cpu_threads=8)` before streaming separation. Process
-     full capture WAVs sequentially so hop alignment is fixed (5.85 s hop, ~13–15 min CPU per hour audio if
-     clean RTF ~0.20; measure first 10 min clean before extrapolating). Save vocal-stem WAVs + index JSON with
-     `(capture_sha256, model_sha256, start_sample, end_sample)` under untracked `recordings/vocal-stems-cache/`.
+   - **Done (2026-12-29 cache runner + first full capture):** new `scripts/cache_vocal_stems.py` runs
+     `enforce_benchmark_allowed(needs_gpu=False, cpu_threads=8)`, streams a capture through `StemStreamer`,
+     zero-flushes/trims to exact capture sample count, and writes vocal WAV + index JSON with raw-PCM
+     capture SHA-256, model SHA-256, hop/segment ranges, and RTF. Smoke: live3 10 min = 149.8 s, RTF .2497.
+     Full **live3 30 min** cached to `recordings/vocal-stems-cache/live3_vocals.wav` + `live3_index.json`
+     (1,799.72 s = 28,795,520 samples, 308 segments, 430.1 s wall, **RTF .239**, CPU 8 threads).
+   - **Remaining:** cache the other captures as needed (live1/live2/live4/live5/live6; each ~15 min CPU per
+     hour at observed RTF) and implement the offline Arms A–E evaluation.
 4. **Offline candidate arms (exact chunks, `large-v3` primary + `medium`/`small` cross-check)** `[ ]`
    - **Arm A (control):** frozen B7 on mix (`min_speech_s=1.0`, current profiles).
    - **Arm B (diagnostic negative control, not for promotion):** mix B7 with `min_speech_s=0.5` / `0.0` on dev

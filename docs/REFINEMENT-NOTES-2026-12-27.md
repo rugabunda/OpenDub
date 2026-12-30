@@ -163,6 +163,13 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **B7 large-v3 run** (`B7_large-v3_manifest_transcribe.json`): 8/8 non-speech clips clean (**0 false dubs**), **1/125 speech empty**, self-reference speech F1 .992 (holdout 52/52 non-empty, F1 1.0; dev 72/73 non-empty); mean elapsed .527 s/clip. Reports coverage/guard behavior, not cross-model accuracy.
 - Note: `run_manifest` applies collapse but not sequence-level `TextGuardState` context; B8 label-guard validation is covered by the live sequences.
 
+### P. Phase C vocal-stem cache runner + full live3 cache (CPU-only, 2026-12-29)
+
+- **New script:** `scripts/cache_vocal_stems.py` — CPU-only `StemStreamer` cache builder. Calls `enforce_benchmark_allowed(needs_gpu=False, cpu_threads=8)` before loading Demucs ONNX; streams capture WAVs via `iter_capture_blocks`; zero-flushes tail windows and trims exactly to the capture sample count; writes `<name>_vocals.wav` and `<name>_index.json` with raw-PCM capture SHA-256 + samples, model SHA-256, hop/segment alignment ranges (5.85 s hop, 7.8 s window, 1.95 s overlap), cache WAV SHA-256, and inference RTF. Model path is required via `--model` (no workstation path in repo).
+- **Smoke (live3 first 10 min):** `recordings/window-b-20261229/vocal-stem-smoke/live3-10min_*` — 600.0 s (9,600,000 samples, 103 segments) in 149.8 s CPU 8 threads, **RTF .2497**; 30 s recheck `.3153` (includes startup).
+- **Full live3 cache:** `recordings/vocal-stems-cache/live3_vocals.wav` + `live3_index.json` — 1,799.72 s (28,795,520 samples, 308 segments) in **430.1 s**, **RTF .239**, same capture SHA `30e89452…c66edd2`, model SHA recorded. No GPU usage; OpenDub stopped throughout.
+- **Next:** cache additional captures as needed and implement offline Arms A–E on exact chunks (mix B7 control, vocal-VAD gate, gated vocal-stem fallback, cross-view) with separate singing bucket and untouched holdout.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:
