@@ -1,5 +1,25 @@
 # Whisper refinement notes — 2026-12-27
 
+## Current status and deferred backlog — 2026-12-30
+
+**Current defaults/build:** Whisper **B8**, Hy-MT3-1.8B **Q8_0** default translator, `english_via_mt=true`, MT `temperature=0.7` (`top_p=0.6`, `top_k=20`), optional 30B MoE auto cache 640 MiB on 12 GB. Dev/installed build **`9002702`** (docs/backlog commit follows), tests **180/180 pass**. Same-language bypass checkbox (`Bypass MT on same language`) skips Hy-MT3/TTS, mutes Demucs, keeps the silent sink, plays only the selected app's 48 kHz stereo passthrough, logs `bypass transcript | …`, turns off source Lock while enabled, and resumes dubbing when the new language is detected. Sync/relaunch uses `scripts/graceful_close_opendub.py` (`WM_CLOSE` + silent-sink restore fallback).
+
+**Deferred — cannot control now / waiting on external evidence (do not treat as active work):**
+
+- **Human Arabic ear review** — no Arabic listener available; 150-item audit bundle stays model-proxy/consensus only until a human reviewer is available.
+- **16 / 24 / 32 GB+ 30B cache verification** — no hardware/reports yet; formula projections stay marked unverified. Trigger: user/community field reports via GitHub issues or access to such a GPU.
+- **External / different-stream holdout and noisy code-switch AUTO test** — needs suitable future live/third-party audio; clean English↔Arabic switches were tested live, noisy code-switch remains open. Trigger: a fresh stream/capture.
+- **Uncaptured live misses `18:00:41` / `18:36:20`** — audio was never captured; cannot be re-probed. Trigger: future occurrence with rolling capture.
+- **Overnight 8 h capture / longer live bypass soak** — needs a long live feed/session; optional until then.
+- **Longer 30B 640-vs-384 cache benchmark / 384 re-soak** — 640 kept; optional future idle-GPU run only.
+- **Glossary mining / entity-term corpus work** — deferred long-term/community idea; `models/mt_glossary.txt` absent. Trigger: community glossary contributions or future dedicated corpus effort.
+- **VAD singing/poem-only policy & vocal-stem arms** — arms A–E showed no promotion; revisit only with labeled Tier-1 pools/untouched captures. Default remains background music; lyric-dubbing stays a future opt-in idea.
+- **GPU Demucs “Use GPU” visual UI click test** — backend install/remove/inference verified and overlay installed; optional UI check remains (config stays CPU because ~8.4 GB peak does not fit with 30B + large-v3 on 12 GB).
+- **0.6 / 0.8 MT temperature sweep** — deferred by user choice; default stays 0.7 (only 0.0, 0.3, 0.7 tested).
+- **Release/tag/`main`/release-notes work** — requires explicit user go; `VERSION` remains `0.1.28`, `main` and tags untouched, draft notes outdated.
+
+**Active backlog:** none beyond this deferred list; new work starts from a specific user request or one of the triggers above.
+
 ## Post-blueprint correction, live-interference incident, vocal-stem pilot & guard-parity code — 2026-12-29 (later same day)
 
 Full next-phase plan with pass/fail gates and batched execution windows: **`docs/REFINEMENT-PLAN-2026-12-29.md`**.
