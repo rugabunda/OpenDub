@@ -261,6 +261,22 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn('byrow.grid(row=1, column=0', src)
         self.assertIn('recrow.grid(row=2, column=0', src)
 
+    def test_source_label_speech_veto_retry(self):
+        import time as _time
+        eng = op_mod.DubEngine.__new__(op_mod.DubEngine)
+        eng._gate_last_speech_frac = 1.0
+        eng._gate_last_t = _time.monotonic()
+        self.assertTrue(op_mod.DubEngine._recent_gate_speech(eng))
+        eng._gate_last_speech_frac = 0.10
+        self.assertFalse(op_mod.DubEngine._recent_gate_speech(eng))
+        eng._gate_last_speech_frac = 1.0
+        eng._gate_last_t = _time.monotonic() - 5.0
+        self.assertFalse(op_mod.DubEngine._recent_gate_speech(eng))
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("source_label_kind(text) and self._recent_gate_speech()", src)
+        self.assertIn("no-VAD retry recovered speech", src)
+        self.assertIn("_gate_last_speech_frac = float(res.get", src)
+
     def test_music_handoff_hold_timeout_and_layer_gain(self):
         eng = op_mod.DubEngine.__new__(op_mod.DubEngine)
         eng.cfg = {"music_passthrough": True, "keep_background": True}

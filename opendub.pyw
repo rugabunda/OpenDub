@@ -166,7 +166,7 @@ from tts_models import (  # noqa: E402
     tts_quant_key, tts_model_meta, is_blackwell,
 )
 from model_recommend import recommend_models, describe_recommendation, default_lang_lock  # noqa: E402
-from text_guard import TextGuardState  # noqa: E402
+from text_guard import TextGuardState, source_label_kind  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from language_state import LanguageState  # noqa: E402
 from music_gate import (  # noqa: E402
@@ -2529,6 +2529,8 @@ class DubEngine:
         self._music_gate_lock = threading.Lock()
         self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
         self._gate_state = "off"
+        self._gate_last_speech_frac = 0.0
+        self._gate_last_t = 0.0
         self._hear_mode_ev = threading.Event()   # What you Hear: capture selected playback device loopback
         self._win_hear_rec = None                # active PortAudio loopback stream for What you Hear
         self._bypass_pass_lock = threading.Lock()
@@ -2822,6 +2824,14 @@ class DubEngine:
             else:
                 self.log("music gate: music ended — resuming normal dubbing")
 
+    def _recent_gate_speech(self) -> bool:
+        """True when FireRedVAD recently reported significant speech (label skips need a veto)."""
+        try:
+            return (time.monotonic() - float(getattr(self, "_gate_last_t", 0.0)) <= 2.0
+                    and float(getattr(self, "_gate_last_speech_frac", 0.0)) >= 0.30)
+        except Exception:
+            return False
+
     def _music_gate_feed(self, x16):
         """Capture tap for the FireRedVAD pre-gate (bounded ~4 s buffer; no-op unless enabled)."""
         try:
@@ -2886,6 +2896,8 @@ class DubEngine:
                 self.stop_ev.wait(0.3)
                 continue
             for res in results:
+                self._gate_last_speech_frac = float(res.get("speech_frac", 0.0) or 0.0)
+                self._gate_last_t = time.monotonic()
                 self.log(
                     f"music gate window: speech {res.get('speech_frac', 0) * 100:.0f}% / "
                     f"singing {res.get('singing_frac', 0) * 100:.0f}% / "
@@ -3719,6 +3731,28 @@ class DubEngine:
                                  f"target {target_code.upper()} ({target_name}) — original muted")
                     else:
                         self.log("translator bypass ended: direct Whisper translate route")
+            # A credit/music/CTA label during detected speech can be a Whisper hallucination over a
+            # speech+music chunk (e.g. credit while gate speech ~100%). Veto the whole-chunk label
+            # skip by retrying without VAD in case the speech was clipped out by VAD filtering.
+            if text and source_label_kind(text) and self._recent_gate_speech():
+                try:
+                    from dataclasses import replace as _dc_replace
+                    alt_policy = _dc_replace(whisper_policy, vad_filter=False, retry_vad_filter=False,
+                                             min_speech_s=0.0, source_label_guard=False,
+                                             retry_enabled=False, emit_guard_logs=False)
+                    alt = transcribe_with_policy(
+                        wm, audio, task=whisper_task, language=use_language,
+                        model_name=cfg.get("model"), policy=alt_policy, log=None,
+                        on_first_info=None, base_audio=base_audio)
+                    alt_text = (alt.text or "").strip()
+                    if alt_text and not source_label_kind(alt_text):
+                        self.log("source label during detected speech — no-VAD retry recovered speech | "
+                                 f"{alt_text[:80]}")
+                        text = alt_text
+                    else:
+                        self.log("source label during detected speech — no-VAD retry gave no alternative speech")
+                except Exception as e:
+                    self.log(f"source-label speech retry failed: {_short_err(e)}")
             # Shared TextGuardState (same code path as offline sequence replay). Guards run on
             # source text (Arabic when transcribe -> Hy-MT3 is active). Only max-cut chunks that
             # survive guards seed overlap; emitted history updates after TTS output is queued.
