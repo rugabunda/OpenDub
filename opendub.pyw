@@ -169,7 +169,7 @@ from model_recommend import recommend_models, describe_recommendation, default_l
 from text_guard import TextGuardState  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from language_state import LanguageState  # noqa: E402
-from music_gate import WindowMusicGate, MusicGateStream, ExponentialGainRamp  # noqa: E402
+from music_gate import WindowMusicGate, MusicGateStream, ExponentialGainRamp, RampedLayerGain  # noqa: E402
 from music_gate import DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -1163,6 +1163,9 @@ DEFAULTS = {
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
+    "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
+    "music_ramp_start_percent": 15, # absolute output % for the hold stage (0-100)
+    "music_ramp_hold_seconds": 8.0, # hold time before the ~1 s ramp to live Bg
     "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
     "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
     "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
@@ -2903,9 +2906,7 @@ class DubEngine:
                          output_device_index=dev["index"], frames_per_buffer=1024)
             self._win_pass_out = out
             self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
-            fade = ExponentialGainRamp(0.5)
-            active_prev = False
-            layer_gain_prev = 0.0
+            layer_gain = RampedLayerGain(0.5, 0.08, 1.0)
             while not ev.is_set() and not self.stop_ev.is_set():
                 keepalive = bool(self.cfg.get("music_passthrough")) and (self._target or {}).get("mode") == "app"
                 if not keepalive and not self.audio_bypass_active():
@@ -2914,23 +2915,24 @@ class DubEngine:
                 if tgt.get("mode") != "app" or int(tgt.get("pid") or 0) != pid:
                     break
                 # Drain continuously: when idle this keeps the loopback stream live (no device
-                # startup pause). Transitions use a 0.5 s exponential gain ramp from the start;
-                # live Bg volume changes apply immediately while the layer is active.
+                # startup pause). Layer transitions use a 0.5 s exponential fade; with Ramp up
+                # music enabled on the music layer: 80 ms exponential fade-in -> hold at start %
+                # -> 1 s exponential curved ramp to live Bg, then track Bg live.
                 a = cap.read()
                 if len(a) == 0:
                     time.sleep(0.005)
                     continue
                 active = self.audio_bypass_active()
-                gain_target = self._passthrough_gain() if active else 0.0
-                if active != active_prev:
-                    fade.ramp_to(gain_target, sr)
-                    active_prev = active
-                    layer_gain_prev = gain_target if active else 0.0
-                elif active and abs(gain_target - layer_gain_prev) > 1e-6:
-                    fade.set_immediate(gain_target)
-                    layer_gain_prev = gain_target
-                if not active and fade.remain <= 0:
+                if not active and layer_gain.stage == "idle":
                     continue
+                try:
+                    ramp_enabled = (bool(self.cfg.get("music_ramp_enabled"))
+                                    and self.music_gate_active() and not self.mt_bypass_active())
+                    start_gain = max(0.0, min(1.0, float(self.cfg.get("music_ramp_start_percent", 15)) / 100.0))
+                    hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 8.0))))
+                except Exception:
+                    ramp_enabled, start_gain, hold_s = False, 0.15, 8.0
+                gain_target = self._passthrough_gain() if active else 0.0
                 a = np.asarray(a, dtype=np.float32)
                 if a.ndim == 1:
                     a = np.repeat(a[:, None], 2, axis=1)
@@ -2940,7 +2942,7 @@ class DubEngine:
                     a = a.mean(axis=1, keepdims=True)
                 elif ch >= 2:
                     a = a[:, :2]
-                chunk_out = fade.apply(a)
+                chunk_out = layer_gain.process(a, sr, active, gain_target, ramp_enabled, start_gain, hold_s)
                 if chunk_out is not None:
                     out.write(chunk_out.astype(np.float32).tobytes())
         except Exception as e:
@@ -5386,6 +5388,9 @@ class OpenDubApp(_TkStub):
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "music_passthrough": bool(self.v_music_passthrough.get()),
+            "music_ramp_enabled": bool(self.v_music_ramp.get()),
+            "music_ramp_start_percent": int(round(max(0.0, min(100.0, fnum(self.v_music_ramp_start, 15.0))))),
+            "music_ramp_hold_seconds": round(max(0.0, min(120.0, fnum(self.v_music_ramp_hold, 8.0))), 2),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
             "mt_30b_full_gpu": bool(self.cfg.get("mt_30b_full_gpu", False)),
@@ -5766,6 +5771,30 @@ class OpenDubApp(_TkStub):
             command=self._on_music_passthrough_toggle)
         self.chk_music_passthrough.pack(side="left")
         self._info_btn(mgrow, *INFO_TIPS["musicpass"]).pack(side="left", padx=(1, 0))
+        self.v_music_ramp = tk.BooleanVar(value=bool(self.cfg.get("music_ramp_enabled", False)))
+        self.chk_music_ramp = ttk.Checkbutton(
+            mgrow, text=_t("Ramp up music"), variable=self.v_music_ramp,
+            command=self._on_music_ramp_toggle)
+        self.chk_music_ramp.pack(side="left", padx=(14, 0))
+        ttk.Label(mgrow, text=_t("Start %:")).pack(side="left", padx=(8, 0))
+        start_pct = int(round(float(self.cfg.get("music_ramp_start_percent", 15))))
+        self.v_music_ramp_start = tk.DoubleVar(value=float(start_pct))
+        self.sc_music_ramp_start = ttk.Scale(
+            mgrow, from_=0, to=100, variable=self.v_music_ramp_start, length=90,
+            command=self._on_music_ramp_start_change)
+        self.sc_music_ramp_start.pack(side="left", padx=(2, 0))
+        self.sc_music_ramp_start.bind("<ButtonRelease-1>", lambda *_: self._save_cfg())
+        self.lbl_music_ramp_start = ttk.Label(mgrow, text=f"{start_pct}%", width=4)
+        self.lbl_music_ramp_start.pack(side="left")
+        ttk.Label(mgrow, text=_t("Hold (s):")).pack(side="left", padx=(8, 0))
+        hold_s = float(self.cfg.get("music_ramp_hold_seconds", 8.0))
+        self.v_music_ramp_hold = tk.StringVar(value=f"{hold_s:g}")
+        self.sp_music_ramp_hold = ttk.Spinbox(
+            mgrow, from_=0, to=120, increment=0.5, textvariable=self.v_music_ramp_hold,
+            width=4, command=self._on_music_ramp_hold_change)
+        self.sp_music_ramp_hold.pack(side="left")
+        self.sp_music_ramp_hold.bind("<FocusOut>", self._on_music_ramp_hold_change)
+        self.sp_music_ramp_hold.bind("<Return>", self._on_music_ramp_hold_change)
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left", padx=(16, 0))
@@ -9200,6 +9229,57 @@ class OpenDubApp(_TkStub):
                          "music is active (Demucs bed muted); it stays engaged through vocals until music really drops")
         else:
             self._ui_log("music passthrough: off — normal dubbing resumed")
+        self._save_cfg()
+
+    def _on_music_ramp_toggle(self, *_):
+        want = bool(self.v_music_ramp.get())
+        self.cfg["music_ramp_enabled"] = want
+        if self.engine is not None:
+            try:
+                self.engine.cfg["music_ramp_enabled"] = want
+            except Exception:
+                pass
+        if want:
+            pct = int(round(float(self.cfg.get("music_ramp_start_percent", 15))))
+            hold = float(self.cfg.get("music_ramp_hold_seconds", 8.0))
+            self._ui_log(f"music ramp-up: on — each music entry fades in briefly to {pct}% (absolute), "
+                         f"holds {hold:g} s, then ramps over 1 s to 100% of current Bg "
+                         "(applies on next music entry)")
+        else:
+            self._ui_log("music ramp-up: off — music layer uses the normal 0.5 s fade to current Bg")
+        self._save_cfg()
+
+    def _on_music_ramp_start_change(self, *_):
+        try:
+            pct = int(round(max(0.0, min(100.0, float(self.v_music_ramp_start.get())))))
+        except Exception:
+            return
+        try:
+            self.lbl_music_ramp_start.config(text=f"{pct}%")
+        except Exception:
+            pass
+        self.cfg["music_ramp_start_percent"] = pct
+        if self.engine is not None:
+            try:
+                self.engine.cfg["music_ramp_start_percent"] = pct
+            except Exception:
+                pass
+
+    def _on_music_ramp_hold_change(self, *_):
+        try:
+            hold = max(0.0, min(120.0, round(float(str(self.v_music_ramp_hold.get()).strip().replace(",", ".")), 2)))
+        except Exception:
+            hold = float(self.cfg.get("music_ramp_hold_seconds", 8.0))
+        try:
+            self.v_music_ramp_hold.set(f"{hold:g}")
+        except Exception:
+            pass
+        self.cfg["music_ramp_hold_seconds"] = hold
+        if self.engine is not None:
+            try:
+                self.engine.cfg["music_ramp_hold_seconds"] = hold
+            except Exception:
+                pass
         self._save_cfg()
 
     def _apply_english_mt_live(self, want, why=None):

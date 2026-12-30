@@ -1980,6 +1980,23 @@ _MUSIC_GATE_T = {
 for _lang, (_lbl, _body) in _MUSIC_GATE_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({_MUSIC_GATE_LABEL: _lbl, _MUSIC_GATE_INFO_EN: _body})
 
+_MUSIC_RAMP_LABELS_T = {
+    "es": ("Subir música", "Inicio %:", "Espera (s):"),
+    "fr": ("Montée musique", "Début % :", "Maintien (s) :"),
+    "de": ("Musik hochfahren", "Start %:", "Halten (s):"),
+    "it": ("Salita musica", "Inizio %:", "Attesa (s):"),
+    "pt": ("Subir música", "Início %:", "Espera (s):"),
+    "ru": ("Нарастание музыки", "Старт %:", "Удержание (с):"),
+    "ja": ("音楽をランプアップ", "開始 %:", "保持 (秒):"),
+    "ko": ("음악 램프 업", "시작 %:", "유지 (초):"),
+    "zh": ("音乐渐强", "起始 %:", "保持 (秒):"),
+    "ar": ("تصعيد الموسيقى", "البداية %:", "الثبات (ث):"),
+}
+for _lang, (_ramp, _start, _hold) in _MUSIC_RAMP_LABELS_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({
+        "Ramp up music": _ramp, "Start %:": _start, "Hold (s):": _hold,
+    })
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {

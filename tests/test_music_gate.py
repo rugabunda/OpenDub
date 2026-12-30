@@ -7,7 +7,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from music_gate import (  # noqa: E402
-    ExponentialGainRamp, MusicGateDecision, MusicGateStream, kaldi_fbank_int16,
+    ExponentialGainRamp, RampedLayerGain, MusicGateDecision, MusicGateStream, kaldi_fbank_int16,
     DEFAULT_WINDOW_S, DEFAULT_HOP_S,
 )
 
@@ -108,6 +108,42 @@ class MusicGateTests(unittest.TestCase):
         ramp.set_immediate(0.35)
         y5 = ramp.apply(np.ones((3, 1), dtype=np.float32))
         np.testing.assert_allclose(y5, 0.35, atol=1e-5)
+
+    def test_ramped_layer_gain_fadein_hold_ramp_and_fadeout(self):
+        env = RampedLayerGain(fade_out_s=0.5, fade_in_s=0.08, ramp_up_s=1.0)
+        sr = 100  # 10 ms per sample: 8 fade-in, 100 hold (1 s), 100 ramp (1 s), 50 fade-out
+        ones = lambda n: np.ones((n, 1), dtype=np.float32)
+        # brief exponential fade-in to absolute start 15%
+        y = env.process(ones(8), sr, True, 0.50, True, 0.15, 1.0)
+        self.assertEqual(env.stage, "hold")
+        self.assertAlmostEqual(float(y[-1, 0]), 0.15, places=4)
+        g = y[:, 0].astype(np.float64)
+        np.testing.assert_allclose(g[1:] / g[:-1], (g[1] / g[0]), rtol=1e-3)
+        # hold at 15% for 1 s
+        y = env.process(ones(100), sr, True, 0.50, True, 0.15, 1.0)
+        np.testing.assert_allclose(y, 0.15, atol=1e-5)
+        self.assertEqual(env.stage, "rampup")
+        # 1 s exponential curved ramp to 100% of Bg (0.50)
+        y = env.process(ones(100), sr, True, 0.50, True, 0.15, 1.0)
+        g = y[:, 0].astype(np.float64)
+        self.assertAlmostEqual(float(g[-1]), 0.50, places=4)
+        self.assertEqual(env.stage, "steady")
+        np.testing.assert_allclose(g[1:] / g[:-1], (g[1] / g[0]), rtol=1e-3)
+        # live Bg change after ramp applies immediately
+        y = env.process(ones(10), sr, True, 0.35, True, 0.15, 1.0)
+        np.testing.assert_allclose(y, 0.35, atol=1e-5)
+        # exit: 0.5 s exponential fade-out, then silent
+        y = env.process(ones(50), sr, False, 0.0, True, 0.15, 1.0)
+        self.assertAlmostEqual(float(y[-1, 0]), env.ramp.floor, places=6)
+        self.assertIsNone(env.process(ones(5), sr, False, 0.0, True, 0.15, 1.0))
+
+    def test_ramped_layer_gain_default_hold_and_disabled_behavior(self):
+        env = RampedLayerGain()
+        sr = 100
+        # ramp disabled: normal 0.5 s (50-sample) exponential fade-in to target
+        y = env.process(np.ones((50, 1), dtype=np.float32), sr, True, 0.50, False, 0.15, 8.0)
+        self.assertAlmostEqual(float(y[-1, 0]), 0.50, places=4)
+        self.assertEqual(env.stage, "steady")
 
     def test_fbank_shape_and_determinism(self):
         audio = (np.sin(np.arange(8000) * 0.05) * 16000).astype(np.int16)

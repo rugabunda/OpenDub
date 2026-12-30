@@ -136,10 +136,11 @@ class ExponentialGainRamp:
         self._start = self.floor
         self._rate = 1.0
 
-    def ramp_to(self, target_gain: float, sample_rate: int):
+    def ramp_to(self, target_gain: float, sample_rate: int, duration_s: float | None = None):
         """Start a fresh exponential ramp from the current gain to target_gain."""
         self.target = max(0.0, float(target_gain))
-        self.remain = max(1, int(round(int(sample_rate) * self.duration_s)))
+        dur = self.duration_s if duration_s is None else max(0.01, float(duration_s))
+        self.remain = max(1, int(round(int(sample_rate) * dur)))
         self._start = max(self.current, self.floor)
         end = max(self.target, self.floor)
         self._rate = (end / self._start) ** (1.0 / self.remain)
@@ -178,6 +179,139 @@ class ExponentialGainRamp:
         if gains.ndim == 1:
             gains = gains[:, None]
         return (x * gains.astype(np.float32)).astype(np.float32)
+
+
+class RampedLayerGain:
+    """Gain envelope for the layered original-music passthrough.
+
+    Normal transitions: 0.5 s exponential fade-in/out to/from the live target gain.
+    With ramp_enabled (music layer only):
+      activation -> very brief exponential fade-in (fade_in_s) to start_gain (capped at target),
+                    hold at start_gain for hold_s,
+                    exponential curved ramp over ramp_up_s to the current target gain (100% of Bg),
+                    then track live target changes immediately.
+    Live Bg changes during hold update the hold level immediately (capped); changes during the
+    ramp recompute the ramp target over the remaining ramp time; leaving the layer always uses
+    a 0.5 s exponential fade-out from the current gain.
+    """
+
+    def __init__(self, fade_out_s: float = 0.5, fade_in_s: float = 0.08, ramp_up_s: float = 1.0,
+                 floor: float = 1e-4):
+        self.fade_out_s = max(0.01, float(fade_out_s))
+        self.fade_in_s = max(0.01, float(fade_in_s))
+        self.ramp_up_s = max(0.01, float(ramp_up_s))
+        self.ramp = ExponentialGainRamp(self.fade_out_s, floor=floor)
+        self.reset()
+
+    def reset(self):
+        self.ramp.reset()
+        self.active_prev = False
+        self.stage = "idle"
+        self.hold_remaining = 0
+        self._ramp_target = 0.0
+
+    def _start_ramp(self, target: float, sr: int, duration_s: float):
+        self._ramp_target = max(0.0, float(target))
+        self.ramp.ramp_to(self._ramp_target, sr, duration_s=duration_s)
+
+    @staticmethod
+    def _cat(parts):
+        if not parts:
+            return None
+        if len(parts) == 1:
+            return parts[0]
+        return np.concatenate(parts, axis=0)
+
+    def process(self, samples, sr: int, active: bool, target_gain: float, ramp_enabled: bool,
+                start_gain: float = 0.0, hold_s: float = 0.0):
+        """Apply the envelope to samples [n, channels]; return scaled samples or None when idle."""
+        x = np.asarray(samples, dtype=np.float32)
+        n = len(x)
+        if n == 0:
+            return None
+        target = max(0.0, float(target_gain))
+        start = min(max(0.0, float(start_gain)), target)
+        if active != self.active_prev:
+            if active:
+                if ramp_enabled:
+                    self.stage = "fadein"
+                    self._start_ramp(start, sr, self.fade_in_s)
+                    self.hold_remaining = max(0, int(round(max(0.0, float(hold_s)) * sr)))
+                else:
+                    self.stage = "steady"
+                    self._start_ramp(target, sr, self.fade_out_s)
+            elif self.stage != "idle":
+                self.stage = "fadeout"
+                self._start_ramp(0.0, sr, self.fade_out_s)
+            self.active_prev = bool(active)
+
+        if self.stage == "idle":
+            return None
+        parts = []
+        pos = 0
+        while pos < n:
+            st = self.stage
+            remaining = n - pos
+            if st == "idle":
+                break
+            if st == "fadein":
+                if self.ramp.remain <= 0:
+                    self.stage = "hold"
+                    self.ramp.set_immediate(start)
+                    continue
+                m = min(remaining, self.ramp.remain)
+                parts.append(self.ramp.apply(x[pos:pos + m]))
+                pos += m
+                if self.ramp.remain <= 0:
+                    self.stage = "hold"
+                    self.ramp.set_immediate(start)
+            elif st == "hold":
+                if self.hold_remaining <= 0:
+                    self.stage = "rampup"
+                    self._start_ramp(target, sr, self.ramp_up_s)
+                    continue
+                if abs(self.ramp.current - start) > 1e-7 or self.ramp.remain > 0:
+                    self.ramp.set_immediate(start)
+                m = min(remaining, self.hold_remaining)
+                parts.append(self.ramp.apply(x[pos:pos + m]))
+                pos += m
+                self.hold_remaining -= m
+                if self.hold_remaining <= 0:
+                    self.stage = "rampup"
+                    self._start_ramp(target, sr, self.ramp_up_s)
+            elif st == "rampup":
+                if self.ramp.remain <= 0:
+                    self.stage = "steady"
+                    self.ramp.set_immediate(target)
+                    continue
+                if abs(target - self._ramp_target) > 1e-7:
+                    remaining_s = max(1, self.ramp.remain) / float(sr)
+                    self._start_ramp(target, sr, remaining_s)
+                m = min(remaining, self.ramp.remain)
+                parts.append(self.ramp.apply(x[pos:pos + m]))
+                pos += m
+                if self.ramp.remain <= 0:
+                    self.stage = "steady"
+                    self.ramp.set_immediate(target)
+            elif st == "steady":
+                if abs(target - self.ramp.target) > 1e-7 or abs(self.ramp.current - target) > 1e-7:
+                    self.ramp.set_immediate(target)
+                parts.append(self.ramp.apply(x[pos:pos + remaining]))
+                pos = n
+            elif st == "fadeout":
+                if self.ramp.remain <= 0:
+                    self.stage = "idle"
+                    break
+                m = min(remaining, self.ramp.remain)
+                parts.append(self.ramp.apply(x[pos:pos + m]))
+                pos += m
+                if self.ramp.remain <= 0:
+                    self.stage = "idle"
+                    self.ramp.reset()
+                    break
+            else:
+                break
+        return self._cat(parts)
 
 
 class MusicGateDecision:

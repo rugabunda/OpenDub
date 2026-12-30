@@ -203,6 +203,45 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("FireRedVAD AED music/speech detector", src)
         self.assertIn('"music_gate"', src)
 
+    def test_music_ramp_handlers_update_cfg_and_engine(self):
+        d = SimpleNamespace(
+            cfg={"music_ramp_enabled": False, "music_ramp_start_percent": 15,
+                 "music_ramp_hold_seconds": 8.0},
+            engine=SimpleNamespace(cfg={}), logs=[], saved=0,
+            lbl_music_ramp_start=SimpleNamespace(config=lambda **kw: setattr(d, "lbl", kw.get("text"))),
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+        d.v_music_ramp = SimpleNamespace(get=lambda: True)
+        op_mod.OpenDubApp._on_music_ramp_toggle(d)
+        self.assertTrue(d.cfg["music_ramp_enabled"])
+        self.assertTrue(d.engine.cfg["music_ramp_enabled"])
+        self.assertIn("holds 8 s", d.logs[-1])
+        d.v_music_ramp_start = SimpleNamespace(get=lambda: 37.6)
+        op_mod.OpenDubApp._on_music_ramp_start_change(d)
+        self.assertEqual(d.cfg["music_ramp_start_percent"], 38)
+        self.assertEqual(d.engine.cfg["music_ramp_start_percent"], 38)
+        self.assertEqual(d.lbl, "38%")
+
+        class _SV:
+            def __init__(self, s):
+                self.s = s
+
+            def get(self):
+                return self.s
+
+            def set(self, s):
+                self.s = s
+
+        d.v_music_ramp_hold = _SV("2.5")
+        op_mod.OpenDubApp._on_music_ramp_hold_change(d)
+        self.assertEqual(d.cfg["music_ramp_hold_seconds"], 2.5)
+        self.assertEqual(d.engine.cfg["music_ramp_hold_seconds"], 2.5)
+        d.v_music_ramp_hold = _SV("999")
+        op_mod.OpenDubApp._on_music_ramp_hold_change(d)
+        self.assertEqual(d.cfg["music_ramp_hold_seconds"], 120.0)
+        self.assertEqual(d.v_music_ramp_hold.get(), "120")
+
     def test_music_passthrough_checkbox_updates_engine_and_var(self):
         calls = []
         d = SimpleNamespace(
