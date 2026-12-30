@@ -1,8 +1,10 @@
+import inspect
 import json
 import queue
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -188,6 +190,71 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertEqual(op_mod.normalize_background_device("cpu"), "cpu")
         self.assertEqual(op_mod.normalize_background_device(None), "cpu")
         self.assertEqual(op_mod.normalize_background_device("bogus"), "cpu")
+
+    def test_bg_ort_probe_async_cached_and_invalidated(self):
+        d = _DummyApp()
+        d._bg_ort_probe_info = None
+        d._bg_ort_probe_started = False
+        d._bg_ort_probe_gen = 0
+        calls = []
+        old_probe = op_mod._probe_ort_details
+
+        def fake_probe(py, timeout=25.0):
+            calls.append(py)
+            return {"providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+                    "cuda_dlls_ok": True, "missing_dlls": []}
+
+        op_mod._probe_ort_details = fake_probe
+        try:
+            t0 = time.perf_counter()
+            op_mod.OpenDubApp._ensure_bg_ort_probe(d)
+            self.assertLess(time.perf_counter() - t0, 0.25)  # does not block UI for probe
+            kind, gen = d.ui_q.get(timeout=2.0)
+            self.assertEqual(kind, "bg_ort_probe_done")
+            self.assertEqual(gen, 0)
+            self.assertTrue(d._bg_ort_probe_info["cuda_dlls_ok"])
+            self.assertEqual(len(calls), 1)
+            # Cached result: second call neither spawns nor waits.
+            op_mod.OpenDubApp._ensure_bg_ort_probe(d)
+            self.assertEqual(len(calls), 1)
+            # Invalidate (install/remove) bumps generation and refreshes off-thread.
+            d._ensure_bg_ort_probe = lambda force=False: op_mod.OpenDubApp._ensure_bg_ort_probe(d, force=force)
+            op_mod.OpenDubApp._invalidate_bg_ort_probe(d)
+            kind2, gen2 = d.ui_q.get(timeout=2.0)
+            self.assertEqual(kind2, "bg_ort_probe_done")
+            self.assertEqual(gen2, 1)
+            self.assertEqual(len(calls), 2)
+        finally:
+            op_mod._probe_ort_details = old_probe
+
+    def test_bg_ort_probe_done_refreshes_only_matching_generation(self):
+        d = _DummyApp()
+        d._bg_ort_probe_gen = 2
+        d._bg_ort_probe_info = {"providers": ["CPUExecutionProvider"]}
+        op_mod.OpenDubApp._pump_one(d, "bg_ort_probe_done", 1)
+        self.assertEqual(d.refreshed, 0)
+        op_mod.OpenDubApp._pump_one(d, "bg_ort_probe_done", 2)
+        self.assertEqual(d.refreshed, 1)
+
+    def test_background_device_toggle_uses_cached_probe(self):
+        d = _DummyApp()
+        d.engine = SimpleNamespace(cfg={})
+        d._bg_ort_probe_info = {"providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+                                "cuda_dlls_ok": True}
+        old_avail = op_mod.background_cuda_available
+        op_mod.background_cuda_available = lambda: (_ for _ in ()).throw(
+            AssertionError("slow probe must not run when cached probe is ready"))
+        try:
+            op_mod.OpenDubApp._on_background_device_toggle(d, True)
+            self.assertEqual(d.cfg["keep_background_device"], "cuda")
+            self.assertEqual(d.saved, 1)
+        finally:
+            op_mod.background_cuda_available = old_avail
+
+    def test_setup_refresh_no_sync_ort_probe(self):
+        src = inspect.getsource(op_mod.OpenDubApp._refresh_mt_manager)
+        self.assertNotIn("_probe_ort_details(", src)
+        self.assertIn("_ensure_bg_ort_probe", src)
 
     def _mock_flow(self, td: Path, *, download_ok=True, install_ok=True, cuda_after=True,
                    already_overlay=False, already_cuda=False, need_cudnn=False, need_cuda=False,

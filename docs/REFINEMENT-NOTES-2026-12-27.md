@@ -229,6 +229,11 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **Recorded audio verification:** resampled recorded WAV to 16 kHz and ran the real Whisper large-v3 model on it; transcript matched the expected sentence exactly: “The Minister of Interior said that the city is experiencing a rise in temperature levels this week and advised residents to drink plenty of water and avoid going out in the open.”
 - **Cleanup/artifacts:** servers stopped and tmp script removed; GPU back to ~1.0–1.2 GiB idle. Artifacts: `recordings/synthetic-real-pipeline-20261229/` (WAV/JSON/SRT/VTT, `tts_server.log`, `mt_server.log`, `results.json`). Full real-model synthetic end-to-end path (Whisper → MT → TTS → real playback → recorded WAV + sidecars) verified.
 
+### X. Setup / Models opening latency fix (2026-12-30)
+
+- **Cause (profiled on installed app):** opening Setup/Models called `_refresh_mt_manager()`, which synchronously ran `_probe_ort_details(_app_python_exe())` (fresh Python subprocess importing `onnxruntime` + checking CUDA/cuDNN DLLs) for the background row. Measured **8.894 s**; every other refresh step was fast (`components_status` 0.086 s, llama dir scan 0.003 s, `whisper_cached`/`mt_model_ok`/`tts_model_ok`/component checks ≤0.001 s each) → ~9–10 s dialog stall.
+- **Fix:** `OpenDubApp` now prewarms the ORT probe once on startup in a daemon thread (`_ensure_bg_ort_probe`), caches the result on the app, and `_refresh_mt_manager()` never calls `_probe_ort_details()` synchronously. If the probe is not ready yet, the dialog paints instantly with “checking CUDA runtime…” + overlay-only Remove button guess and refreshes when the background probe posts `bg_ort_probe_done` (generation-checked against stale probes). Install/remove invalidate/refresh the cache off-thread; the Use GPU toggle uses the cached probe (`_cuda_ready(info)`) instead of spawning a subprocess. Tests: **169/169 pass** (CUDA hidden), including async non-blocking/cache/invalidation, generation-checked refresh, cached toggle, and a guard that `_refresh_mt_manager` contains no direct probe call.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:

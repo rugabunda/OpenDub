@@ -411,6 +411,20 @@ def _gpu_overlay_dir(purelib):
     return Path(purelib) / ORT_GPU_DIR_NAME
 
 
+def _local_gpu_overlay_present() -> bool:
+    """Cheap filesystem check for the overlay (no subprocess/ORT import) for instant UI paint."""
+    try:
+        import sysconfig
+        try:
+            from ort_dll_paths import ORT_GPU_DIR_NAME
+        except Exception:
+            ORT_GPU_DIR_NAME = "opendub_ort_gpu"
+        p = Path(sysconfig.get_paths().get("purelib", "")) / ORT_GPU_DIR_NAME
+        return (p / "onnxruntime").is_dir()
+    except Exception:
+        return False
+
+
 def _local_gpu_overlay_info(info):
     """Return `(proper_local_install, overlay_path)` for an overlay-only onnxruntime-gpu install."""
     try:
@@ -4186,6 +4200,9 @@ class OpenDubApp(_TkStub):
         self._setup_thread = None
         self._setup_cancel = None
         self._bg_gpu_install_state = "idle"
+        self._bg_ort_probe_info = None
+        self._bg_ort_probe_started = False
+        self._bg_ort_probe_gen = 0
         self.ui_q = queue.Queue()
         self._tts_setup_downloading = None
         self._output_recorder = OutputRecorder(RECORDINGS_DIR, preroll_seconds=15.0, log=self._ui_log)
@@ -4242,6 +4259,7 @@ class OpenDubApp(_TkStub):
         self.after(900, self._autostart_server)
         threading.Thread(target=self._server_poll, daemon=True).start()
         threading.Thread(target=self._tts_watchdog, daemon=True).start()
+        self._ensure_bg_ort_probe()      # prewarm ONNX Runtime probe off the UI thread
 
     # ---------- theme ----------
     def _theme_toggled(self):
@@ -5904,6 +5922,10 @@ class OpenDubApp(_TkStub):
         elif kind == "bg_gpu_install_done":
             ok, msg = val
             self._bg_gpu_install_state = "idle"
+            try:
+                self._invalidate_bg_ort_probe()
+            except Exception:
+                pass
             if ok:
                 self._ui_log(msg or "onnxruntime-gpu installed — GPU background separator ready")
                 self._ui_log("background voice remover device: GPU (CUDA) — needs ~8 GB free VRAM")
@@ -5922,6 +5944,12 @@ class OpenDubApp(_TkStub):
                 self._refresh_mt_manager()
             except Exception:
                 pass
+        elif kind == "bg_ort_probe_done":
+            if val == getattr(self, "_bg_ort_probe_gen", 0) and getattr(self, "_bg_ort_probe_info", None) is not None:
+                try:
+                    self._refresh_mt_manager()
+                except Exception:
+                    pass
         elif kind == "whisper_manager_done":
             self._whisper_setup_downloading = None
             key, ok = val
@@ -6517,6 +6545,11 @@ class OpenDubApp(_TkStub):
             return
         ok, msg = remove_onnxruntime_gpu(log=self._ui_log)
         self._ui_log(msg)
+        if ok:
+            try:
+                self._invalidate_bg_ort_probe()
+            except Exception:
+                pass
         if ok and normalize_background_device(self.cfg.get("keep_background_device")) == "cuda":
             self.cfg["keep_background_device"] = "cpu"
             if self.engine is not None:
@@ -6543,7 +6576,9 @@ class OpenDubApp(_TkStub):
                 self.engine.cfg["keep_background_device"] = dev
             except Exception:
                 pass
-        if dev == "cuda" and not background_cuda_available():
+        probe = getattr(self, "_bg_ort_probe_info", None)
+        cuda_ok = _cuda_ready(probe) if isinstance(probe, dict) else background_cuda_available()
+        if dev == "cuda" and not cuda_ok:
             if "onnxruntime" in sys.modules:
                 # A running CPU background separator already loaded onnxruntime DLLs; Windows cannot
                 # replace loaded DLLs in place. Revert and ask for one restart before auto-install.
@@ -7649,6 +7684,39 @@ class OpenDubApp(_TkStub):
         except Exception:
             pass
 
+    def _ensure_bg_ort_probe(self, force=False):
+        """Run the slow ONNX Runtime probe off the UI thread; result cached on the app."""
+        if force:
+            self._bg_ort_probe_gen = getattr(self, "_bg_ort_probe_gen", 0) + 1
+            self._bg_ort_probe_info = None
+            self._bg_ort_probe_started = False
+        if getattr(self, "_bg_ort_probe_info", None) is not None:
+            return
+        if getattr(self, "_bg_ort_probe_started", False):
+            return
+        if not hasattr(self, "_bg_ort_probe_gen"):
+            self._bg_ort_probe_gen = 0
+        self._bg_ort_probe_started = True
+        gen = self._bg_ort_probe_gen
+
+        def work():
+            try:
+                info = _probe_ort_details(_app_python_exe(), timeout=25.0)
+            except Exception as e:
+                info = {"providers": [], "error": _short_err(e), "cuda_dlls_ok": False, "missing_dlls": []}
+            if getattr(self, "_bg_ort_probe_gen", 0) == gen:
+                self._bg_ort_probe_info = info
+                self._bg_ort_probe_started = False
+                try:
+                    self.ui_q.put(("bg_ort_probe_done", gen))
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, daemon=True, name="opendub-ort-probe").start()
+
+    def _invalidate_bg_ort_probe(self):
+        self._ensure_bg_ort_probe(force=True)
+
     def _refresh_mt_manager(self):
         top = getattr(self, "_mt_mgr", None)
         if top is None:
@@ -7908,11 +7976,23 @@ class OpenDubApp(_TkStub):
                 bg_local_gpu = False
                 bg_install = getattr(self, "_bg_gpu_install_state", "idle")
                 bg_overlay_present = False
+                bg_probe_ready = False
                 if key == "background":
-                    bg_probe = _probe_ort_details(_app_python_exe(), timeout=25.0)
-                    bg_cuda_ok = "CUDAExecutionProvider" in set(bg_probe.get("providers") or [])
-                    bg_local_gpu, _bg_overlay = _local_gpu_overlay_info(bg_probe)
-                    bg_overlay_present = bool(_bg_overlay and _bg_overlay.is_dir())
+                    # Never block the UI on the ~9 s fresh-subprocess ORT probe; use cached result
+                    # or paint a checking state and refresh when the background probe finishes.
+                    bg_probe = getattr(self, "_bg_ort_probe_info", None)
+                    if bg_probe is None:
+                        try:
+                            self._ensure_bg_ort_probe()
+                        except Exception:
+                            pass
+                        bg_overlay_present = _local_gpu_overlay_present()
+                        bg_cuda_ok = False
+                    else:
+                        bg_probe_ready = True
+                        bg_cuda_ok = "CUDAExecutionProvider" in set(bg_probe.get("providers") or [])
+                        bg_local_gpu, _bg_overlay = _local_gpu_overlay_info(bg_probe)
+                        bg_overlay_present = bool(_bg_overlay and _bg_overlay.is_dir())
                     bg_gpu_var = tk.BooleanVar(
                         value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"))
                     self.v_setup_bg_gpu = bg_gpu_var
@@ -7923,6 +8003,9 @@ class OpenDubApp(_TkStub):
                     if bg_install == "installing":
                         tk.Label(inner, text="installing onnxruntime-gpu… (see log)",
                                  bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                    elif not bg_probe_ready:
+                        tk.Label(inner, text="checking CUDA runtime…",
+                                 bg=P["field"], fg=P["dim"], font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
                     elif not bg_cuda_ok and bg_overlay_present:
                         tk.Label(inner, text="onnxruntime-gpu installed — CUDA 13/cuDNN 9 unavailable, CPU fallback",
                                  bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
@@ -7942,7 +8025,7 @@ class OpenDubApp(_TkStub):
                     add_download_button(inner,
                                         lambda k=key: self._component_manager_download(k),
                                         disabled=any_downloading or setup_busy)
-                if key == "background" and bg_local_gpu and bg_install != "installing":
+                if key == "background" and (bg_local_gpu if bg_probe_ready else bg_overlay_present) and bg_install != "installing":
                     ttk.Button(inner, text="Remove GPU runtime",
                                command=self._remove_onnxruntime_gpu,
                                state=("disabled" if any_downloading or setup_busy else "normal")
