@@ -138,6 +138,11 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **Takeaway:** B0 baseline is noisy on live-mode Arabic source (many label/outro hallucination dubs and duplicates); B1/B2 remove most but still leak labels; B3–B7 are stable/identical on large-v3 and differ only on 1–2 medium music/chant chunks; B8 removes the remaining exact pure labels. Note: some medium wall timings were collected while the user's separate CPU/GPU build was active, so treat those timings as confounded; emitted/guard counts are deterministic from saved rows.
 - **Transcribe-mode manifest built:** `recordings/window-b-20261229/manifest-transcribe/manifest.json` — **140 clips**, `task="transcribe"`, `language="ar"`, split 86 dev / 54 holdout, same clip IDs/ranges/SHA-256 as frozen `refinement-bench-20261227/manifest.json` (frozen manifest untouched). Labels/references are empty and need separate transcribe-mode labeling/run before accuracy scoring.
 
+### M. Glossary matcher hardening (CPU-only, 2026-12-29)
+
+- **`scripts/mt_glossary.py`:** matching now sorts entries longest-source-first with span de-duplication (overlapping shorter terms suppressed when a longer term matches that span; non-overlapping entries still all match) and uses Arabic clitic-aware boundaries: optional 1–2 leading proclitics from `و/ف/ب/ل/ك` plus optional `ال` (`بمسيرات`, `والمسيرات`, `بالمسيرات`, `للمسيرات` match `مسيرات`; `خمسيرات`, `مسيراته`, `المسيراتية`, `مسيراتنا` do not). Existing diacritic/tatweel/case normalization, 12-entry/400-char caps, and byte-identical unmatched prompt are preserved. Unit tests extended in `tests/test_mt_glossary.py`; full suite **157/157 pass** (CUDA hidden).
+- **Not yet done:** proper-noun mining (`scripts/mine_glossary.py`), corpus false-hit check, and GPU MT validation on holdout.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:

@@ -38,6 +38,37 @@ class MtGlossaryTests(unittest.TestCase):
             self.assertEqual(load_glossary(p), [("مسيرات", "drones")])
             self.assertEqual(load_glossary(Path(td) / "missing.txt"), [])
 
+    def test_clitic_boundaries_and_false_stem_controls(self):
+        entries = [("مسيرات", "drones"), ("العنوين", "headlines")]
+        for src in ("بمسيرات", "والمسيرات", "بالمسيرات", "وبمسيرات", "للمسيرات",
+                    "فالمسيرات", "مسيرات،"):
+            self.assertEqual(matching_glossary(src, entries), [("مسيرات", "drones")], src)
+        for src in ("خمسيرات", "مسيراته", "المسيراتية", "مسيراتنا", "سرمسيرات"):
+            self.assertEqual(matching_glossary(src, entries), [], src)
+        # A term that carries its own definite article still matches exactly.
+        self.assertEqual(matching_glossary("بالعناوين", entries), [])
+        self.assertEqual(matching_glossary("العنوين", entries), [("العنوين", "headlines")])
+        self.assertEqual(matching_glossary("بالعنوين", entries), [("العنوين", "headlines")])
+
+    def test_longest_source_first_and_overlap_suppression(self):
+        entries = [
+            ("مسيرات", "drones"),
+            ("مسيرات هجومية", "attack drones"),
+            ("هجوم", "attack"),
+        ]
+        src = "تعرضت سفينة لهجوم بمسيرات هجومية قرب الميناء"
+        self.assertEqual(matching_glossary(src, entries), [
+            ("مسيرات هجومية", "attack drones"),
+            ("هجوم", "attack"),
+        ])
+        # Non-overlapping shorter terms still match alongside the longer one.
+        src2 = "مسيرات هجومية في سماء المنطقة ومسيرات أخرى تشن هجوم واسع"
+        self.assertEqual(matching_glossary(src2, entries), [
+            ("مسيرات هجومية", "attack drones"),
+            ("مسيرات", "drones"),
+            ("هجوم", "attack"),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

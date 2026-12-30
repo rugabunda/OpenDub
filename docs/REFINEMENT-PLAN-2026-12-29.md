@@ -422,15 +422,18 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
      `collapse_repeats` and overlap strip inside `TextGuardState`, optional policy/config flag, distinct log
      line (`non-speech music label skipped`) and counter. Unit tests must prove sentences merely mentioning
      music (`الموسيقى هادئة`, “the music stopped”, sung lines with words) are **never** dropped.
-2. **Entity/terminology refinement (evidence-first, no global prompt bloat)** `[ ]`
+2. **Entity/terminology refinement (evidence-first, no global prompt bloat)** `[~]`
    - Keep global prompt unchanged (faithful/context prompts already rejected: Q8 F1 .5970→.5937). Keep default
      Q8_0 unchanged.
    - Improve `mt_glossary.py` matching **only** for measured failure modes:
-     - longest-source-first ordering so overlapping entries do not inject conflicting hints;
-     - check false substring hits for short terms inside unrelated Arabic words; if observed, add Arabic
-       clitic-aware boundaries (allow leading `و/ب/ل/ك/ف` + `ال` prefixes without matching inside stems)
-       behind tests with `بمسيرات`, `والمسيرات`, and false-match controls. Keep diacritics/tatweel/case
-       normalization and 12-entry/400-char caps; keep unmatched prompt byte-identical.
+     - **Done (2026-12-29):** longest-source-first ordering with non-overlap span suppression (a longer entry
+       like `مسيرات هجومية` suppresses shorter `مسيرات` on that span; non-overlapping shorter terms still
+       match); Arabic clitic-aware boundaries allowing leading `و/ف/ب/ل/ك` + optional `ال` (`بمسيرات`,
+       `والمسيرات`, `بالمسيرات`, `للمسيرات`) while rejecting stem/suffix matches (`خمسيرات`, `مسيراته`,
+       `المسيراتية`, `مسيراتنا`). Diacritics/tatweel/case normalization, 12-entry/400-char caps, and
+       unmatched prompt byte-identity preserved. Unit tests **157/157 pass** (CUDA hidden). Remaining:
+       proper-noun mining (`mine_glossary.py`) + corpus/GPU validation.
+     - **Remaining:** check false substring hits on corpus; proper-noun mining + holdout validation.
    - **Proper-noun mining without Arabic speakers** (`scripts/mine_glossary.py`, new dev script):
      - Input: exact-chunk Arabic sources from Phase A with high 7B-vs-30B MT disagreement (`token F1 < .6`,
        12+ items in 150-run even on wide windows — recompute on exact chunks) or recurring capitalized entity
