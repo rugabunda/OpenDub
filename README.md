@@ -584,6 +584,7 @@ python opendub.pyw --selftest
 | `scripts/replay_pipeline.py` | Offline refinement pipeline: exact chunker/merge replay from capture, VAD + cross-model auto-labeling, and versioned `WhisperPolicy` evaluation with metrics |
 | `scripts/cache_vocal_stems.py` | CPU-only aligned vocal-stem cache builder (`StemStreamer`) + hash/range provenance index |
 | `scripts/evaluate_vocal_arms.py` | Phase C Arms A–E vocal-gate/fallback/cross-view evaluator on cached stems (dry-run, model-call cache, resume, pairwise/bootstrap metrics; see `docs/VOCAL-ARMS-EVALUATOR.md`) |
+| `scripts/passive_live_soak.py` | Passive live-dubbing soak monitor (nvidia-smi/psutil/log tail only; waits for dubbing start, samples VRAM/processes/timings/flags, writes summary + 10-min bins) |
 | `scripts/sync_installed.py` | Safe checkout → installed-folder file sync and `.opendub-build.json` marker writer (excludes `runtime/`) |
 | `scripts/updater.py` | Git checkout updater (incremental `git fetch/pull --ff-only` + sync) and portable release-manifest updater (SHA-256 verified patch-only/assets-only/runtime-only payloads, versioned runtime install) |
 | `scripts/release_manifest.py` | Builds `latest.json` (schema 1) for a release from the patch-only and optional assets-only/runtime-only payloads |

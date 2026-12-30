@@ -254,7 +254,8 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
 
 ### Phase B — 30B MoE live resilience, VRAM headroom, and MT temperature (mixed passive-live / idle-GPU)
 
-1. **Passive 60-minute live soak on current user config** `[ ]` *(safe during live dubbing)*
+1. **Passive 60-minute live soak on current user config** `[x]` *(completed 2026-12-29 20:08:59–21:08:59; operational gates pass, VRAM gate failed)*
+   - **Result (full evidence notes section S):** 720 samples, 275 timing lines (bins 50/50/50/49/34/41), 0 MT timeouts, 0 stale drops, 0 translator/TTS errors, MT p95 **3.6 s** (p50 2.5, p99 4.004, max 11.1), TTS p95 3.0 s, text p95 2.1 s; B8 live guard skipped 1 music + 1 CTA label (`موسيقى`, `اشتركوا في القناة`); 18 overlap-removed. **VRAM gate failed:** used min 11,120 / max 11,883 MiB = **90.5%–96.7%** (p95 95.89%, 68/720 samples >95%, min free 405 MiB), while Window A concurrent startup peak was 91.33% (desktop baseline ~1,088 MiB vs ~679 MiB). No config/default changed. Follow-up option: lower soaks' 12 GB target/cache 640→384 MiB (94→92% target) and re-soak; not yet implemented.
    - User runs their normal dubbing (30B-A3B, cache 640 auto). Agent **only** reads the session log and
      samples `nvidia-smi --query-gpu=memory.used,utilization.gpu` + process working set / private commit
      every 5 s in a lightweight monitor process (no CUDA context, no ONNX sessions, no extra model loads).
