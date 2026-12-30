@@ -45,11 +45,11 @@ class ModelRecommendTests(unittest.TestCase):
         rec = recommend_models(vram_mb=24 * 1024, ram_mb=65536, compute_cap="8.6")
         self.assertEqual(rec["mt_model"], "Q8_0")
 
-    def test_default_lang_lock_off_everywhere(self):
+    def test_default_lang_lock_gpu_off_cpu_on(self):
         self.assertFalse(default_lang_lock(12288))
         self.assertFalse(default_lang_lock(8192))
-        self.assertFalse(default_lang_lock(None))
-        self.assertFalse(default_lang_lock(0))
+        self.assertTrue(default_lang_lock(None))
+        self.assertTrue(default_lang_lock(0))
 
 
 if __name__ == "__main__":

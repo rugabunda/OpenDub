@@ -1158,7 +1158,7 @@ DEFAULTS = {
     "output": "",              # output device name ("" = first Speakers)
     "model": "large-v3",
     "lang": "auto",
-    "lang_lock": False,        # source Auto lock: off by default (re-detect every chunk)
+    "lang_lock": True,         # source Auto lock; default is False on NVIDIA GPU, True on CPU (see _load_cfg/reset)
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
