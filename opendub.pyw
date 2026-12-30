@@ -8375,7 +8375,7 @@ class OpenDubApp(_TkStub):
                 row.pack(fill="x", pady=1)
                 inner = tk.Frame(row, bg=P["field"])
                 inner.pack(fill="x", padx=8, pady=4)
-                return inner
+                return inner, row
 
             def add_check(inner, ok):
                 tk.Label(inner, text="✓" if ok else "✗", bg=P["field"],
@@ -8506,7 +8506,8 @@ class OpenDubApp(_TkStub):
                 tts_disp_to_key[disp] = key
                 tts_key_to_disp[key] = disp
             for key in order:
-                inner = make_row()
+                inner, row_frame = make_row()
+                bg_note, bg_note_fg = "", P["dim"]
                 if key == "__tts__":
                     add_check(inner, tts_ok)
                     tk.Label(inner, text="Qwen3-TTS:", bg=P["field"], fg=P["fg"],
@@ -8630,22 +8631,20 @@ class OpenDubApp(_TkStub):
                                     state=("disabled" if (bg_install == "installing" or not bg_stack_ok) else "normal")
                                     ).pack(side="left", padx=(10, 0))
                     if bg_install == "installing":
-                        tk.Label(inner, text="installing onnxruntime-gpu… (see log)",
-                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                        bg_note, bg_note_fg = "installing onnxruntime-gpu… (see log)", "#d9a441"
                     elif not bg_stack_ok:
-                        tk.Label(inner, text="GPU Demucs needs ~8.4 GB free VRAM — not available "
-                                             "with the current translator stack (CPU fallback)",
-                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                        bg_note = ("GPU Demucs needs ~8.4 GB free VRAM — not available with the current "
+                                   "translator stack (CPU fallback)")
+                        bg_note_fg = "#d9a441"
                     elif not bg_probe_ready:
-                        tk.Label(inner, text="checking CUDA runtime…",
-                                 bg=P["field"], fg=P["dim"], font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                        bg_note, bg_note_fg = "checking CUDA runtime…", P["dim"]
                     elif not bg_cuda_ok and bg_overlay_present:
-                        tk.Label(inner, text="onnxruntime-gpu installed — CUDA 13/cuDNN 9 unavailable, CPU fallback",
-                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                        bg_note = "onnxruntime-gpu installed — CUDA 13/cuDNN 9 unavailable, CPU fallback"
+                        bg_note_fg = "#d9a441"
                     elif not bg_cuda_ok:
-                        tk.Label(inner, text="CUDA provider missing (needs onnxruntime-gpu) — "
-                                             "auto-installs on selection / CPU fallback",
-                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                        bg_note = ("CUDA provider missing (needs onnxruntime-gpu) — "
+                                   "auto-installs on selection / CPU fallback")
+                        bg_note_fg = "#d9a441"
                 targets = self._component_delete_targets(key)
                 if ok and any(Path(t).exists() for t in targets):
                     ttk.Button(inner, text="Delete", width=7,
@@ -8663,6 +8662,11 @@ class OpenDubApp(_TkStub):
                                command=self._remove_onnxruntime_gpu,
                                state=("disabled" if any_downloading or setup_busy else "normal")
                                ).pack(side="right", padx=(4, 0))
+                if key == "background" and bg_note:
+                    # Below the controls and wrapped: long status text must not widen the window.
+                    tk.Label(row_frame, text=bg_note, bg=P["field"], fg=bg_note_fg,
+                             font=(UI_FAMILY, 8), justify="left", anchor="w",
+                             wraplength=600).pack(fill="x", padx=(30, 8), pady=(0, 5))
             foot = tk.Frame(outer, bg=P["bg"])
             foot.pack(fill="x", pady=(8, 0))
             if downloading:

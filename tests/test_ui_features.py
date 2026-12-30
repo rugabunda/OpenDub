@@ -166,6 +166,12 @@ class UIFeaturesTests(unittest.TestCase):
         eng._mt_bypass_ev.set()       # same-language bypass plays full original programme
         self.assertEqual(op_mod.DubEngine._passthrough_gain(eng), 1.0)
 
+    def test_setup_background_note_below_row_and_wrapped(self):
+        src = inspect.getsource(op_mod.OpenDubApp._refresh_mt_manager)
+        self.assertIn("tk.Label(row_frame, text=bg_note", src)
+        self.assertIn("wraplength=600", src)
+        self.assertNotIn('Label(inner, text="GPU Demucs needs ~8.4 GB free VRAM', src)
+
     def test_music_gate_component_in_setup_inventory(self):
         old_m, old_c = op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN
         try:
