@@ -353,9 +353,19 @@ under identical chunk feeds and clocks; no GPU model loads executed while live.
      capture SHA-256, model SHA-256, hop/segment ranges, and RTF. Smoke: live3 10 min = 149.8 s, RTF .2497.
      Full **live3 30 min** cached to `recordings/vocal-stems-cache/live3_vocals.wav` + `live3_index.json`
      (1,799.72 s = 28,795,520 samples, 308 segments, 430.1 s wall, **RTF .239**, CPU 8 threads).
-   - **Remaining:** cache the other captures as needed (live1/live2/live4/live5/live6; each ~15 min CPU per
-     hour at observed RTF) and implement the offline Arms A–E evaluation.
-4. **Offline candidate arms (exact chunks, `large-v3` primary + `medium`/`small` cross-check)** `[ ]`
+   - **Remaining:** cache the other captures as needed (untouched holdout live2 command is in the handoff
+     RUNME; ~14 min CPU per 60 min at observed RTF). The offline Arms A–E evaluator is now built (item 4).
+4. **Offline candidate arms (exact chunks, `large-v3` primary + `medium`/`small` cross-check)** `[~]` *(evaluator built; GPU runs pending)*
+   - **Built 2026-12-29:** `scripts/evaluate_vocal_arms.py` + tests + `docs/VOCAL-ARMS-EVALUATOR.md`.
+     Implements Arms A (mix control), B (dev-only negative control), C (vocal-VAD gate on mix ASR),
+     D (gated vocal-stem fallback with `v_min`/`r_min`/floor sweeps), E (cross-view mix-open token-F1 gate).
+     Uses shared `TextGuardState` + `LanguageState`, deep-copied policy variants (frozen policies untouched),
+     model-call caching (raw Whisper outputs only; policy/language/guard logic run fresh per arm),
+     `--dry-run` (0 GPU/model loads), `--resume`, multi-model `--models`, label pools (`labels_path` with
+     `tier`/`label`/`reference`), pairwise recovery/false-dub deltas + bootstrap 95% CI, Markdown + JSON reports.
+     Unit tests **165/165 pass** (CUDA hidden); real live3 dry-run passed (203 chunks, 50 arm specs, 0 GPU loaded).
+     Untracked handoff for another AI: `recordings/vocal-arms-handoff-20261229/` (`config-dev-live3.json`,
+     `config-holdout-live2.json`, `labels-template.json`, `RUNME.md`).
    - **Arm A (control):** frozen B7 on mix (`min_speech_s=1.0`, current profiles).
    - **Arm B (diagnostic negative control, not for promotion):** mix B7 with `min_speech_s=0.5` / `0.0` on dev
      only to quantify false-dub cost of raw threshold lowering across the whole negative pool.
