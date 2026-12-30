@@ -150,7 +150,18 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
   - **live2** (267 chunks): B7 **267 emitted, 26 overlap-removed, 0 empty/dup/labels**; Whisper mean .653 s / p95 1.028. B8 changes **0**.
   - **live3** (203 chunks): B7 **186 emitted, 15 empty, 15 overlap-removed, 2 duplicate-skipped, 1 retry**; B8 drops **2 CTA labels** (1002.10 s, 1433.94 s) → **184 emitted**, all other decisions unchanged.
   - **live6** (393 chunks): B7 **359 emitted, 33 empty, 50 overlap-removed, 1 duplicate-skipped, 1 repetition-collapsed**; B8 drops **8 label chunks** (7 emitted: CTA 1257.34/1450.06/3159.44/3355.58 s + credit 1293.34/1329.34/3514.34 s; plus 1 duplicate-status CTA at 1477.06 s) → **352 emitted**, all other decisions unchanged.
-- **Interpretation:** B8's label guard generalizes to untouched captures: **10 additional exact label chunks removed across live3/live6, zero normal text changed**. live2 had no pure labels. Remaining validation gap: a **different external stream family**, plus live1/overnight and medium untouched-capture checks.
+- **Interpretation:** B8's label guard generalizes to untouched captures: **10 additional exact label chunks removed across live3/live6, zero normal text changed**. live2 had no pure labels.
+- **Expanded pass (same day, after live1 + medium):**
+  - `live1` 60 min, **large-v3**: 400 chunks, B7 **363 emitted / 37 empty / 28 overlap-removed / 2 retry**; B8 drops **3 CTA labels** (365.64/928.14/1175.06 s) → **360 emitted**.
+  - **medium** for all untouched captures: live1 400 chunks B7 **361 emitted** (2 CTA dropped → 359); live2 267 B7 **267 emitted** (0 labels); live3 203 B7 **187 emitted** (1 CTA at 1433.94 s dropped → 186); live6 393 B7 **359 emitted** (1 CTA at 1477.06 s dropped → 358). No normal-text changes in any run.
+  - Consolidated artifact: `recordings/window-b-20261229/untouched/untouched_summary.json`. Remaining validation gap: a **different external stream family**; overnight 8h capture not yet run (mostly silence after ~5h).
+
+### O. Transcribe-mode manifest: labeling + B7 baseline (2026-12-29)
+
+- Built 140 clips from `debug-20261227-0026` (`recordings/window-b-20261229/manifest-transcribe/`), identical clip IDs/ranges/SHA to the frozen translate manifest, task `transcribe`, language `ar`.
+- **Auto-labeling** (`replay_pipeline.py label --models large-v3,medium,small`, transcribe task): **125 speech, 8 non-speech, 7 disputed**. References are large-v3 transcribe outputs (self-reference, not independent human truth).
+- **B7 large-v3 run** (`B7_large-v3_manifest_transcribe.json`): 8/8 non-speech clips clean (**0 false dubs**), **1/125 speech empty**, self-reference speech F1 .992 (holdout 52/52 non-empty, F1 1.0; dev 72/73 non-empty); mean elapsed .527 s/clip. Reports coverage/guard behavior, not cross-model accuracy.
+- Note: `run_manifest` applies collapse but not sequence-level `TextGuardState` context; B8 label-guard validation is covered by the live sequences.
 
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
