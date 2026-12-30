@@ -7,9 +7,9 @@ Live policy (opt-in; default off):
   - Enter bypass after 3 consecutive music windows.
   - While bypassed, stay while music stays >= 50% of the window (even with singing/vocals or
     false speech spikes inside music). Short music drops/silence keep the layer active too;
-    once music drops below 50%, sustained speech (2 consecutive speech windows) exits to dubbing.
-    There is no timeout exit on silence/music gaps, so the original-audio layer does not flap.
-    "normal" and "dub" both mean normal dubbing (no bypass).
+    once music drops below 50%, sustained speech (6 consecutive speech windows, ~1.5 s) exits to
+    dubbing, so brief false speech dips cannot drop/re-add the layer. There is no timeout exit on
+    silence/music gaps. "normal" and "dub" both mean normal dubbing (no bypass).
 
 This module is pure CPU inference (tiny 2.3 MB ONNX model) and does not touch audio routing;
 DubEngine owns the passthrough event, TTS skip, and playback gating.
@@ -39,7 +39,7 @@ MUSIC_WINDOW_FRAC = 0.60
 MUSIC_MAX_SPEECH_FRAC = 0.10
 MUSIC_HOLD_FRAC = 0.50
 BYPASS_ENTER_WINDOWS = 3
-BYPASS_SPEECH_EXIT_WINDOWS = 2
+BYPASS_SPEECH_EXIT_WINDOWS = 6
 
 
 def _mel_scale(freq: float) -> float:

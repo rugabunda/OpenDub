@@ -37,8 +37,9 @@ class MusicGateTests(unittest.TestCase):
         # isolated speech-head spikes inside active music do NOT exit bypass
         self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "bypass")
         self.assertEqual(d.update(0.30, 0.0, 0.95)["state"], "bypass")
-        # once music drops below 0.50, sustained speech exits after 2 windows
-        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
+        # once music drops below 0.50, sustained speech exits after 6 windows (~1.5 s)
+        for _ in range(5):
+            self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
         self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "dub")
         # re-entry requires 3 consecutive music windows
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
@@ -48,10 +49,12 @@ class MusicGateTests(unittest.TestCase):
         for _ in range(10):
             self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "bypass")
             self.assertEqual(d.update(0.0, 0.0, 0.0)["state"], "bypass")
-        # a single speech window is not enough; two consecutive speech windows (music <0.5) exit
+        # a brief speech streak is not enough; a neutral/music window resets it
+        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
         self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
         self.assertEqual(d.update(0.0, 0.0, 0.0)["state"], "bypass")  # resets streak
-        self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
+        for _ in range(5):
+            self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "bypass")
         self.assertEqual(d.update(0.30, 0.0, 0.30)["state"], "dub")
 
     def test_mixed_speech_windows_do_not_enter_bypass(self):
