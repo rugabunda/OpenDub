@@ -1846,6 +1846,62 @@ _VERBOSE_T = {
 for _lang, _txt in _VERBOSE_T.items():
     UI_STRINGS.setdefault(_lang, {})["Verbose"] = _txt
 
+# ---------- Same-language MT bypass option + info card ----------
+_SAME_BYPASS_LABEL = "Bypass MT on same language"
+_SAME_BYPASS_EN = (
+    "Off (default): translation routes always use Hy-MT3, even when the source language matches "
+    "the target. On: when the detected (or fixed) source language equals the target language — for "
+    "example English → English — OpenDub keeps the Whisper transcript, skips the Hy-MT3 request "
+    "for that chunk, and mutes the Demucs background bed while bypass is active. Routing stays "
+    "unchanged until the language detector switches to a new source language, then re-evaluates "
+    "automatically and resumes Hy-MT3 if the source differs again. The translator server still "
+    "starts as usual with the route."
+)
+_SAME_BYPASS_T = {
+    "es": (
+        "Omitir MT si coincide el idioma",
+        "Desactivado (predeterminado): las rutas de traducción siempre usan Hy-MT3, incluso si el idioma de origen coincide con el destino. Activado: cuando el idioma de origen detectado (o fijo) coincide con el destino —por ejemplo inglés → inglés—, OpenDub conserva la transcripción de Whisper, omite la solicitud a Hy-MT3 para ese fragmento y silencia la capa de fondo de Demucs mientras la ruta esté omitida. El enrutado no cambia hasta que el detector cambia a un nuevo idioma de origen; entonces se reevalúa automáticamente y Hy-MT3 se reanuda si el origen vuelve a ser distinto. El servidor traductor sigue iniciándose como siempre.",
+    ),
+    "fr": (
+        "Ignorer MT si même langue",
+        "Désactivé (par défaut) : les routes de traduction utilisent toujours Hy-MT3, même lorsque la langue source correspond à la cible. Activé : lorsque la langue source détectée (ou fixe) correspond à la langue cible — par exemple anglais → anglais —, OpenDub garde la transcription Whisper, ignore la requête Hy-MT3 pour ce segment, tout en coupant la couche de fond Demucs tant que le contournement est actif. Le routage reste inchangé jusqu'à ce que le détecteur passe à une nouvelle langue source ; il est alors réévalué automatiquement et Hy-MT3 reprend si la source redevient différente. Le serveur traducteur démarre toujours comme d'habitude.",
+    ),
+    "de": (
+        "MT bei gleicher Sprache umgehen",
+        "Aus (Standard): Übersetzungsrouten verwenden immer Hy-MT3, auch wenn Quell- und Zielsprache übereinstimmen. An: Entspricht die erkannte (oder feste) Quellsprache der Zielsprache – zum Beispiel Englisch → Englisch –, behält OpenDub das Whisper-Transkript, überspringt die Hy-MT3-Anfrage für diesen Abschnitt und schaltet die Demucs-Hintergrundspur stumm, solange die Umgehung aktiv ist. Das Routing bleibt unverändert, bis die Spracherkennung zu einer neuen Quellsprache wechselt; dann wird automatisch neu bewertet und Hy-MT3 wieder verwendet, wenn die Quelle wieder abweicht. Der Übersetzerserver startet weiterhin wie gewohnt.",
+    ),
+    "it": (
+        "Salta MT se la lingua coincide",
+        "Spento (predefinito): le rotte di traduzione usano sempre Hy-MT3, anche quando la lingua di origine coincide con la destinazione. Acceso: quando la lingua di origine rilevata (o fissa) coincide con la destinazione — per esempio inglese → inglese —, OpenDub mantiene la trascrizione di Whisper, salta la richiesta a Hy-MT3 per quel segmento e silenzia il sottofondo Demucs finché il bypass è attivo. Il routing resta invariato finché il rilevatore non passa a una nuova lingua di origine; allora viene rivalutato automaticamente e Hy-MT3 riprende se l'origine torna diversa. Il server traduttore si avvia comunque come al solito.",
+    ),
+    "pt": (
+        "Ignorar MT se o idioma coincidir",
+        "Desligado (padrão): as rotas de tradução sempre usam Hy-MT3, mesmo quando o idioma de origem coincide com o destino. Ligado: quando o idioma de origem detectado (ou fixo) coincide com o destino — por exemplo inglês → inglês —, o OpenDub mantém a transcrição do Whisper, ignora a chamada ao Hy-MT3 para esse trecho e silencia a camada de fundo do Demucs enquanto o bypass estiver ativo. O roteamento permanece igual até o detector mudar para um novo idioma de origem; então é reavaliado automaticamente e o Hy-MT3 volta se a origem mudar de novo. O servidor tradutor continua iniciando normalmente.",
+    ),
+    "ru": (
+        "Обходить MT при совпадении языка",
+        "Выкл. (по умолчанию): маршруты перевода всегда используют Hy-MT3, даже если исходный язык совпадает с целевым. Вкл.: если определённый (или фиксированный) исходный язык совпадает с целевым — например, английский → английский —, OpenDub сохраняет расшифровку Whisper, пропускает запрос к Hy-MT3 для этого фрагмента и приглушает фоновую дорожку Demucs, пока обход активен. Маршрутизация не меняется, пока детектор не переключится на новый исходный язык; затем она пересчитывается автоматически, и Hy-MT3 снова используется, если язык отличается. Сервер переводчика по-прежнему запускается как обычно.",
+    ),
+    "ja": (
+        "同じ言語なら MT を省略",
+        "オフ（既定）：翻訳ルートは、元言語と対象言語が一致しても常に Hy-MT3 を使用します。オン：検出された（または固定の）元言語が対象言語と一致すると—例：英語 → 英語—OpenDub は Whisper の文字起こしをそのまま使い、そのチャンクの Hy-MT3 リクエストを省略し、バイパス中は Demucs の背景レイヤーをミュートします。ルーティングは言語検出が新しい元言語に切り替わるまで維持され、切り替わると自動的に再評価され、元言語が異なれば Hy-MT3 が再開します。翻訳サーバーは通常どおり起動します。",
+    ),
+    "ko": (
+        "같은 언어면 MT 건너뛰기",
+        "꺼짐(기본): 원본 언어와 대상 언어가 같아도 번역 경로는 항상 Hy-MT3를 사용합니다. 켜짐: 감지된(또는 고정된) 원본 언어가 대상 언어와 같으면—예: 영어 → 영어—OpenDub은 Whisper 전사문을 그대로 사용하고 해당 청크의 Hy-MT3 요청을 건너뛰며, 우회 중에는 Demucs 배경 레이어를 음소거합니다. 라우팅은 언어 감지기가 새 원본 언어로 전환할 때까지 유지되며, 전환되면 자동으로 다시 평가하고 원본 언어가 달라지면 Hy-MT3를 재개합니다. 번역 서버는 평소처럼 계속 시작됩니다.",
+    ),
+    "zh": (
+        "同语言时跳过 MT",
+        "关闭（默认）：即使源语言与目标语言相同，翻译路由也始终使用 Hy-MT3。开启：当检测到（或固定）的源语言与目标语言一致时——例如英语 → 英语——OpenDub 保留 Whisper 转写文本，跳过该片段的 Hy-MT3 请求，并在绕过期间将 Demucs 背景层静音。路由保持不变，直到检测器切换到新的源语言；随后会自动重新判断，若源语言再次不同则恢复使用 Hy-MT3。翻译服务器仍照常启动。",
+    ),
+    "ar": (
+        "تجاوز MT عند تطابق اللغة",
+        "إيقاف (افتراضي): تستخدم مسارات الترجمة Hy-MT3 دائمًا حتى عند تطابق لغة المصدر مع الهدف. تشغيل: عندما تطابق لغة المصدر المكتشفة (أو الثابتة) اللغة الهدف — مثل الإنجليزية → الإنجليزية — يحتفظ OpenDub بتفريغ Whisper ويتخطى طلب Hy-MT3 لذلك المقطع ويكتم طبقة خلفية Demucs أثناء تفعيل التجاوز. يبقى التوجيه كما هو حتى ينتقل كاشف اللغة إلى لغة مصدر جديدة، فيُعاد التقييم تلقائيًا ويُستأنف Hy-MT3 إذا اختلف المصدر مرة أخرى. يظل خادم المترجم يبدأ كالمعتاد.",
+    ),
+}
+for _lang, (_lbl, _body) in _SAME_BYPASS_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({_SAME_BYPASS_LABEL: _lbl, _SAME_BYPASS_EN: _body})
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
@@ -1859,6 +1915,7 @@ INFO_TIPS = {
     "silence": ("Silence gap (s):", _INFO_EN[8]),
     "target": ("Target language:", _INFO_EN[9]),
     "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
+    "samebypass": (_SAME_BYPASS_LABEL, _SAME_BYPASS_EN),
     "warmup": ("Warm up Whisper", _WARMUP_EN),
     "collapse": ("Collapse repeated text (Whisper loop guard)", _INFO_EN[10]),
     "capture": ("Capture mode:", _INFO_EN[41]),

@@ -35,6 +35,20 @@ def target_uses_mt(target_code: str, cfg=None) -> bool:
     return bool((cfg or {}).get("english_via_mt", True))
 
 
+def should_bypass_mt(source_lang, target_code, cfg=None) -> bool:
+    """True when `mt_same_lang_bypass` is enabled and the active source matches the target.
+
+    The caller only consults this on translation routes; the optimized route is evaluated per
+    chunk from the current detected/fixed language, so it switches only when a new source
+    language is detected and reverts automatically if the source changes back.
+    """
+    if not bool((cfg or {}).get("mt_same_lang_bypass", False)):
+        return False
+    src = str(source_lang or "").strip().lower()
+    target = str(target_code or "").strip().lower()
+    return bool(src and target and src == target)
+
+
 def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     """Merge saved JSON over defaults, migrate old defaults, and coerce invalid values safely."""
     cfg = dict(defaults)
@@ -56,6 +70,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
     cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))
     cfg["english_via_mt"] = bool(cfg.get("english_via_mt", True))
+    cfg["mt_same_lang_bypass"] = bool(cfg.get("mt_same_lang_bypass", False))
     cfg["mt_model"] = str(cfg.get("mt_model") or "Q8_0").strip()
     cfg["tts_quant"] = tts_quant_key(cfg.get("tts_quant"))
     cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()

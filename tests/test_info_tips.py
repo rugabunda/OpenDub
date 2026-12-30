@@ -30,6 +30,16 @@ class InfoTipsTests(unittest.TestCase):
             self.assertTrue(table.get(ui_i18n.TARGET_HINT_EN), lang)
         self.assertIn("englishmt", ui_i18n.INFO_TIPS)
 
+    def test_same_language_bypass_label_and_tip_translated(self):
+        self.assertIn("samebypass", ui_i18n.INFO_TIPS)
+        label, body = ui_i18n.INFO_TIPS["samebypass"]
+        self.assertEqual(label, "Bypass MT on same language")
+        self.assertIn("Demucs", body)
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            table = ui_i18n.UI_STRINGS.get(lang, {})
+            self.assertTrue(table.get("Bypass MT on same language"), lang)
+            self.assertTrue(table.get(body), lang)
+
     def test_clear_button_and_demucs_toggle_strings(self):
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             self.assertTrue(ui_i18n.UI_STRINGS.get(lang, {}).get("Clear"), lang)

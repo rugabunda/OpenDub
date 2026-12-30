@@ -90,6 +90,44 @@ def _layout(td: Path):
 
 
 class UIFeaturesTests(unittest.TestCase):
+    def test_mt_same_lang_bypass_toggle_updates_engine_and_clears_on_off(self):
+        cleared = []
+        d = SimpleNamespace(
+            cfg={"mt_same_lang_bypass": False},
+            v_mt_same_lang_bypass=SimpleNamespace(get=lambda: False),
+            engine=SimpleNamespace(cfg={"mt_same_lang_bypass": True}, clear_mt_bypass=lambda: cleared.append(1)),
+            logs=[], saved=0,
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+        op_mod.OpenDubApp._on_mt_same_lang_bypass_toggle(d)
+        self.assertFalse(d.cfg["mt_same_lang_bypass"])
+        self.assertFalse(d.engine.cfg["mt_same_lang_bypass"])
+        self.assertEqual(cleared, [1])
+        self.assertEqual(d.saved, 1)
+        self.assertTrue(any("Demucs" in s for s in d.logs))
+        # Toggling ON updates cfg/engine without clearing the bypass state.
+        d.v_mt_same_lang_bypass = SimpleNamespace(get=lambda: True)
+        cleared.clear()
+        op_mod.OpenDubApp._on_mt_same_lang_bypass_toggle(d)
+        self.assertTrue(d.cfg["mt_same_lang_bypass"])
+        self.assertTrue(d.engine.cfg["mt_same_lang_bypass"])
+        self.assertEqual(cleared, [])
+        self.assertTrue(any("mute Demucs" in s for s in d.logs))
+        self.assertIn("mt_same_lang_bypass", (ROOT / "opendub.pyw").read_text(encoding="utf-8"))
+
+    def test_mt_bypass_mutes_background_bed_player(self):
+        import threading
+        eng = object.__new__(op_mod.DubEngine)
+        eng.cfg = {"keep_background": True}
+        eng._target = {"mode": "app"}
+        eng._mt_bypass_ev = threading.Event()
+        self.assertTrue(op_mod.DubEngine._bed_active(eng))
+        eng._mt_bypass_ev.set()
+        self.assertFalse(op_mod.DubEngine._bed_active(eng))
+        eng._mt_bypass_ev.clear()
+        self.assertTrue(op_mod.DubEngine._bed_active(eng))
+
     def test_clear_log_button_handler(self):
         d = _DummyApp()
         op_mod.OpenDubApp._on_clear_log(d)
