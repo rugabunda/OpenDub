@@ -118,6 +118,8 @@ DEFAULT_REF = MODELS_DIR / "zen-default-voice-ref.wav"
 DEFAULT_REF_ASSET = ASSETS_DIR / "zen-default-voice-ref.wav"     # bundled fallback copy (git-tracked)
 DEFAULT_REF_TEXT = ("The Minister of Interior said that the city is witnessing a rise in temperature levels "
                     "this week and advised residents to drink plenty of water and avoid going out in the open.")
+MUSIC_GATE_MODEL = MODELS_DIR / "fireredvad_aed.onnx"
+MUSIC_GATE_CMVN = MODELS_DIR / "firered_cmvn.ark"
 VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
@@ -160,6 +162,8 @@ from model_recommend import recommend_models, describe_recommendation, default_l
 from text_guard import TextGuardState  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from language_state import LanguageState  # noqa: E402
+from music_gate import WindowMusicGate, MusicGateStream  # noqa: E402
+from music_gate import DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
     split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
@@ -1151,6 +1155,7 @@ DEFAULTS = {
     "target_lang": "auto",     # output language: auto = this PC's default language; all targets default transcribe -> Hy-MT3 -> TTS
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
+    "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "mt_model": "Q8_0",        # Hy-MT3 key (Q8_0 default | Q4_K_M | 7B_Q4_K_M | 30B_A3B_Q4_K_M); selectable in Setup / Models
     "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
     "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
@@ -2452,6 +2457,10 @@ class DubEngine:
         self._english_via_mt = bool(cfg.get("english_via_mt", True))
         self._mt_ready = threading.Event()
         self._mt_bypass_ev = threading.Event()   # same-language MT bypass active -> mute Demucs bed
+        self._music_gate_ev = threading.Event()  # FireRedVAD clear-music passthrough active
+        self._music_gate_lock = threading.Lock()
+        self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
+        self._gate_state = "off"
         self._bypass_pass_lock = threading.Lock()
         self._bypass_pass_stop = None
         self._bypass_pass_thread = None
@@ -2610,7 +2619,129 @@ class DubEngine:
         ev = getattr(self, "_mt_bypass_ev", None)
         if ev is not None and ev.is_set():
             ev.clear()
-            self._apply_bypass_audio_route(False)
+            self._apply_bypass_audio_route(self.audio_bypass_active())
+
+    def music_gate_active(self) -> bool:
+        """True while the FireRedVAD pre-gate is passing clear non-vocal music through."""
+        ev = getattr(self, "_music_gate_ev", None)
+        return bool(ev is not None and ev.is_set())
+
+    def audio_bypass_active(self) -> bool:
+        """True when original audio should replace TTS (same-language bypass or music passthrough)."""
+        return self.mt_bypass_active() or self.music_gate_active()
+
+    def set_music_passthrough(self, enabled: bool):
+        """Live-enable/disable the opt-in music pre-gate; disabling clears passthrough immediately."""
+        self.cfg["music_passthrough"] = bool(enabled)
+        with self._music_gate_lock:
+            self._gate_in = np.zeros(0, dtype=np.float32)
+        if not enabled:
+            self._set_music_gate_state("off", quiet=True)
+        elif getattr(self, "_gate_state", "off") == "off":
+            self._gate_state = "normal"
+
+    def _set_music_gate_state(self, new_state: str, detail=None, quiet: bool = False):
+        old = getattr(self, "_gate_state", "off")
+        if new_state == old:
+            return
+        self._gate_state = new_state
+        ev = getattr(self, "_music_gate_ev", None)
+        was_bypass = old == "bypass"
+        now_bypass = new_state == "bypass"
+        if ev is not None:
+            if now_bypass:
+                ev.set()
+            else:
+                ev.clear()
+        if was_bypass != now_bypass:
+            try:
+                self._apply_bypass_audio_route(self.audio_bypass_active())
+            except Exception as e:
+                self.log(f"music gate routing error: {_short_err(e)}")
+        if quiet:
+            return
+        if now_bypass:
+            d = detail or {}
+            self.log(
+                f"music gate: clear music detected (speech {d.get('speech_frac', 0) * 100:.0f}% / "
+                f"singing {d.get('singing_frac', 0) * 100:.0f}% / music {d.get('music_frac', 0) * 100:.0f}%) — "
+                "passing original app audio; TTS and Demucs muted")
+        elif was_bypass:
+            if new_state == "dub":
+                self.log("music gate: speech detected — resuming dubbing")
+            else:
+                self.log("music gate: music ended — resuming normal dubbing")
+
+    def _music_gate_feed(self, x16):
+        """Capture tap for the FireRedVAD pre-gate (bounded ~4 s buffer; no-op unless enabled)."""
+        try:
+            if not self.cfg.get("music_passthrough"):
+                return
+            if (self._target or {}).get("mode") not in ("app", "loopback"):
+                return
+            x = np.asarray(x16, dtype=np.float32)
+            with self._music_gate_lock:
+                self._gate_in = np.concatenate([self._gate_in, x]) if len(self._gate_in) else x.copy()
+                cap = 4 * 16000
+                if len(self._gate_in) > cap:
+                    self._gate_in = self._gate_in[-cap:]
+        except Exception:
+            pass
+
+    def _music_gate_worker(self):
+        """CPU FireRedVAD window gate: sets _music_gate_ev while clear non-vocal music plays."""
+        gate = None
+        stream = None
+        model_logged = False
+        warn_logged = False
+        while not self.stop_ev.is_set():
+            mode = (self._target or {}).get("mode")
+            enabled = bool(self.cfg.get("music_passthrough")) and mode in ("app", "loopback")
+            if not enabled:
+                with self._music_gate_lock:
+                    self._gate_in = np.zeros(0, dtype=np.float32)
+                if stream is not None:
+                    stream.reset()
+                if getattr(self, "_gate_state", "off") != "off" or self.music_gate_active():
+                    self._set_music_gate_state("off", quiet=True)
+                self.stop_ev.wait(0.08)
+                continue
+            if gate is None:
+                try:
+                    gate = WindowMusicGate(MUSIC_GATE_MODEL, MUSIC_GATE_CMVN, threads=1)
+                    stream = MusicGateStream(gate, window_s=MUSIC_GATE_WINDOW_S, hop_s=MUSIC_GATE_HOP_S)
+                    if not model_logged:
+                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s window, 0.25 s hop; conservative clear-music policy)")
+                        model_logged = True
+                except Exception as e:
+                    if not warn_logged:
+                        self.log(f"music gate unavailable: {_short_err(e)}")
+                        warn_logged = True
+                    self.stop_ev.wait(0.8)
+                    continue
+            with self._music_gate_lock:
+                chunk = self._gate_in
+                self._gate_in = np.zeros(0, dtype=np.float32)
+            if len(chunk) == 0:
+                self.stop_ev.wait(0.02)
+                continue
+            try:
+                results = stream.feed(chunk)
+            except Exception as e:
+                self.log(f"music gate error: {_short_err(e)}")
+                stream.reset()
+                self._set_music_gate_state("off", quiet=True)
+                self.stop_ev.wait(0.3)
+                continue
+            for res in results:
+                new = res.get("state")
+                old = getattr(self, "_gate_state", "off")
+                if new == old:
+                    continue
+                if new == "bypass" or old == "bypass":
+                    self._set_music_gate_state(new, detail=res, quiet=False)
+                else:
+                    self._set_music_gate_state(new, detail=res, quiet=True)
 
     def _apply_bypass_audio_route(self, active: bool):
         """Bypass active on Windows: keep the silent sink (all other audio muted) and play the
@@ -2701,8 +2832,8 @@ class DubEngine:
             out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
                          output_device_index=dev["index"], frames_per_buffer=1024)
             self._win_pass_out = out
-            self.log(f"same-language bypass: selected-app passthrough started (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
-            while (not ev.is_set() and not self.stop_ev.is_set() and self.mt_bypass_active()):
+            self.log(f"audio bypass: selected-app passthrough started (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
+            while (not ev.is_set() and not self.stop_ev.is_set() and self.audio_bypass_active()):
                 tgt = self._target or {}
                 if tgt.get("mode") != "app" or int(tgt.get("pid") or 0) != pid:
                     break
@@ -2722,7 +2853,7 @@ class DubEngine:
                 out.write(a.tobytes())
         except Exception as e:
             if not ev.is_set() and not self.stop_ev.is_set():
-                self.log(f"same-language bypass: passthrough unavailable: {_short_err(e)}")
+                self.log(f"audio bypass: passthrough unavailable: {_short_err(e)}")
         finally:
             if cap is not None:
                 try:
@@ -2759,7 +2890,8 @@ class DubEngine:
         elif self._target.get("mode") == "app":
             self._linux_prepare_app_sink(self._target.get("pid"))
         self._threads = []
-        for fn in (self._worker, self._player, self._capture, self._bed_worker, self._bed_player):
+        for fn in (self._worker, self._player, self._capture, self._bed_worker, self._bed_player,
+                   self._music_gate_worker):
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self._threads.append(t)
@@ -2771,6 +2903,7 @@ class DubEngine:
             except Exception:
                 pass
         pass_thread = getattr(self, "_bypass_pass_thread", None)
+        self._music_gate_ev.clear()
         self._stop_bypass_passthrough(join=False)
         self.stop_ev.set()
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
@@ -2861,14 +2994,17 @@ class DubEngine:
             self.cfg["capture"] = new["capture"]
         elif new["mode"] == "mic":
             self.cfg["mic_device"] = new["mic"]
+        with self._music_gate_lock:
+            self._gate_in = np.zeros(0, dtype=np.float32)
+        self._set_music_gate_state("off", quiet=True)
         self._retarget_ev.set()
         if new["mode"] == "app":
-            if self.mt_bypass_active():
+            if self.audio_bypass_active():
                 if IS_WIN:
                     if not getattr(self, "_sink_switched", False):
                         self._switch_default_to_sink()
                     self._start_bypass_passthrough()
-                self.log(f"capture: switching live to app mode (pid {new['pid']}) — same-language passthrough "
+                self.log(f"capture: switching live to app mode (pid {new['pid']}) — original-audio passthrough "
                          "active (only this PID audible)")
             else:
                 self.log(f"capture: switching live to app mode (pid {new['pid']}) — muting original audio, "
@@ -3246,13 +3382,13 @@ class DubEngine:
                 text_guards.clear_gap()          # stale overlap from the other language is not reused
                 if bypass_now:
                     self._mt_bypass_ev.set()
-                    self._apply_bypass_audio_route(True)
+                    self._apply_bypass_audio_route(self.audio_bypass_active())
                     self.log(f"same-language bypass: source {str(lang_state.lang_arg or '').upper()} "
                              f"matches target {target_code.upper()} — streaming selected app audio only; "
                              "TTS and Demucs muted")
                 else:
                     self._mt_bypass_ev.clear()
-                    self._apply_bypass_audio_route(False)
+                    self._apply_bypass_audio_route(self.audio_bypass_active())
                     if use_mt:
                         self.log(f"translator active: source {str(lang_state.lang_arg or '').upper()} → "
                                  f"target {target_code.upper()} ({target_name}) — original muted")
@@ -3274,6 +3410,9 @@ class DubEngine:
                 # Whisper already transcribes for language detection; show it while bypassed
                 # (no TTS/voice clone, no MT).
                 self.log(f"bypass transcript | {text}")
+                continue
+            if self.music_gate_active():
+                self.log(f"music gate: skipping dubbing for {dur:.1f}s chunk — original audio passthrough active")
                 continue
             spoken = text
             mt_t = 0.0
@@ -3455,10 +3594,10 @@ class DubEngine:
     # ---- background layer: keep the music/noise bed (voices removed) under the dub (App mode) ----
     def _bed_active(self) -> bool:
         """Background bed playback is on only with the checkbox on, App (mute) mode, and no
-        same-language translator bypass. Demucs keeps processing during bypass so it can resume
-        immediately; the bed player mutes/ignores segments while bypass is active."""
+        same-language translator bypass or music-gate passthrough. Demucs keeps processing during
+        bypass so it can resume immediately; the bed player mutes/ignores segments while bypass is active."""
         try:
-            if self.mt_bypass_active():
+            if self.audio_bypass_active():
                 return False
             return bool(self.cfg.get("keep_background")) and (self._target or {}).get("mode") == "app"
         except Exception:
@@ -3782,8 +3921,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.mt_bypass_active():
-                    continue                      # same-language passthrough: drop queued TTS
+                if self.audio_bypass_active():
+                    continue                      # original-audio passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -3800,7 +3939,7 @@ class DubEngine:
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
-                    while pos < len(st) and not self.stop_ev.is_set() and not self.mt_bypass_active():
+                    while pos < len(st) and not self.stop_ev.is_set() and not self.audio_bypass_active():
                         blk = st[pos:pos + 2048]
                         vol = self.volume
                         if vol < 0.999:
@@ -3869,8 +4008,8 @@ class DubEngine:
                     continue
                 if item is None:
                     break
-                if self.mt_bypass_active():
-                    continue                      # same-language passthrough: drop queued TTS
+                if self.audio_bypass_active():
+                    continue                      # original-audio passthrough: drop queued TTS
                 if isinstance(item, tuple) and len(item) == 2:
                     au, text = item
                 else:
@@ -3951,7 +4090,7 @@ class DubEngine:
                         self._restore_default_device()
                 else:
                     if mode == "app":
-                        if self.mt_bypass_active():
+                        if self.audio_bypass_active():
                             if getattr(self, "_app_sink_state", None):
                                 self._linux_restore_app_sink()
                         else:
@@ -4039,6 +4178,7 @@ class DubEngine:
                     chunker.reset()      # don't capture our own dub (system-loopback mode)
                     continue
                 self._bg_feed(x16)
+                self._music_gate_feed(x16)
                 self._sync_chunker_cfg(chunker)
                 chunker.push(x16)
         except Exception as e:
@@ -4151,6 +4291,7 @@ class DubEngine:
                 for i in range(0, n, 320):
                     self._sync_chunker_cfg(chunker)
                     self._bg_feed(blocks[i:i + 320])
+                    self._music_gate_feed(blocks[i:i + 320])
                     chunker.push(blocks[i:i + 320])
             cap.stop()
         except Exception as e:
@@ -4191,6 +4332,7 @@ class DubEngine:
                         continue
                     self._sync_chunker_cfg(chunker)
                     self._bg_feed(x[i:i + 320])
+                    self._music_gate_feed(x[i:i + 320])
                     chunker.push(x[i:i + 320])
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -5150,6 +5292,7 @@ class OpenDubApp(_TkStub):
             "target_lang": target_ui_code(self.v_target.get()),
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
+            "music_passthrough": bool(self.v_music_passthrough.get()),
             "mt_model": mt_model_key(self.cfg.get("mt_model")),
             "mt_moe_cache_mib": self.cfg.get("mt_moe_cache_mib"),
             "mt_30b_full_gpu": bool(self.cfg.get("mt_30b_full_gpu", False)),
@@ -5522,6 +5665,13 @@ class OpenDubApp(_TkStub):
             command=self._on_mt_same_lang_bypass_toggle)
         self.chk_mt_same_lang_bypass.pack(side="left", padx=(16, 0))
         self._info_btn(colf, *INFO_TIPS["samebypass"]).pack(side="left", padx=(1, 0))
+        mgrow = ttk.Frame(e)
+        mgrow.pack(anchor="w", fill="x", pady=(2, 0))
+        self.v_music_passthrough = tk.BooleanVar(value=bool(self.cfg.get("music_passthrough", False)))
+        self.chk_music_passthrough = ttk.Checkbutton(
+            mgrow, text=_t("Pass through detected music"), variable=self.v_music_passthrough,
+            command=self._on_music_passthrough_toggle)
+        self.chk_music_passthrough.pack(side="left")
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left", padx=(16, 0))
@@ -8915,6 +9065,24 @@ class OpenDubApp(_TkStub):
         else:
             self._ui_log("same-language bypass: on — skip Hy-MT3/TTS, pass through only the selected app (Demucs muted), "
                          "log transcript; source Lock disabled (Auto follows language changes)")
+        self._save_cfg()
+
+    def _on_music_passthrough_toggle(self, *_):
+        """Live opt-in FireRedVAD pre-gate: pass original audio during clear non-vocal music."""
+        want = bool(self.v_music_passthrough.get())
+        self.cfg["music_passthrough"] = want
+        if self.engine is not None:
+            try:
+                self.engine.cfg["music_passthrough"] = want
+                self.engine.set_music_passthrough(want)
+            except Exception as e:
+                self._log_swallowed("music passthrough toggle", e)
+        if want:
+            self._ui_log("music passthrough: on — FireRedVAD runs on CPU (1.5 s window / 0.25 s hop); "
+                         "clear non-vocal music passes original audio through with TTS/Demucs muted; "
+                         "speech and vocals keep normal dubbing (App/loopback modes)")
+        else:
+            self._ui_log("music passthrough: off — normal dubbing resumed")
         self._save_cfg()
 
     def _apply_english_mt_live(self, want, why=None):

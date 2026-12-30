@@ -1,0 +1,273 @@
+"""FireRedVAD AED music/speech pre-gate for live same-stream passthrough.
+
+Conservative first live policy (opt-in; default off):
+  - Run the official FireRedVAD AED ONNX on rolling 1.5 s windows every 0.25 s of 16 kHz mono audio.
+  - Window speech: >= 30% of frames have speech >= 0.40.
+  - Window music: >= 60% of frames have music >= 0.50, speech <= 10%, and singing <= 25%
+    (clear non-vocal music only for the first live test; vocal/sung/overlap windows stay normal).
+  - Hysteresis: enter bypass after 3 consecutive music windows; speech interrupts immediately;
+    leave bypass after 2 neutral windows. "normal" and "dub" both mean normal dubbing (no bypass).
+
+This module is pure CPU inference (tiny 2.3 MB ONNX model) and does not touch audio routing;
+DubEngine owns the passthrough event, TTS skip, and playback gating.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+
+SAMPLE_RATE = 16000
+FRAME_LEN = 400          # 25 ms
+FRAME_SHIFT = 160        # 10 ms
+FFT_SIZE = 512
+NUM_BINS = 80
+PREEMPH = 0.97
+EPS = float(np.finfo(np.float32).eps)
+
+DEFAULT_WINDOW_S = 1.5
+DEFAULT_HOP_S = 0.25
+SPEECH_FRAME_THR = 0.40
+SINGING_FRAME_THR = 0.45
+MUSIC_FRAME_THR = 0.50
+SPEECH_WINDOW_FRAC = 0.30
+MUSIC_WINDOW_FRAC = 0.60
+MUSIC_MAX_SPEECH_FRAC = 0.10
+MUSIC_MAX_SINGING_FRAC = 0.25
+BYPASS_ENTER_WINDOWS = 3
+BYPASS_EXIT_WINDOWS = 2
+
+
+def _mel_scale(freq: float) -> float:
+    return 1127.0 * math.log(1.0 + freq / 700.0)
+
+
+def _build_mel_matrix() -> np.ndarray:
+    """Kaldi fbank triangular mel weights [80, 256] (same as kaldi-native-fbank defaults)."""
+    num_fft_bins = FFT_SIZE // 2
+    fft_bin_width = SAMPLE_RATE / FFT_SIZE
+    mel_low = _mel_scale(20.0)
+    mel_high = _mel_scale(SAMPLE_RATE / 2.0)
+    delta = (mel_high - mel_low) / (NUM_BINS + 1)
+    mat = np.zeros((NUM_BINS, num_fft_bins), dtype=np.float32)
+    for b in range(NUM_BINS):
+        left = mel_low + b * delta
+        center = mel_low + (b + 1) * delta
+        right = mel_low + (b + 2) * delta
+        for i in range(num_fft_bins):
+            freq = fft_bin_width * i
+            mel = _mel_scale(freq)
+            if left < mel < right:
+                if mel <= center:
+                    w = (mel - left) / (center - left)
+                else:
+                    w = (right - mel) / (right - center)
+                mat[b, i] = w
+    return mat
+
+
+_MEL = _build_mel_matrix()
+_I = np.arange(FRAME_LEN, dtype=np.float64)
+_WINDOW = np.power(0.5 - 0.5 * np.cos(2.0 * np.pi * _I / (FRAME_LEN - 1)), 0.85).astype(np.float32)
+
+
+def load_cmvn_ark(path) -> tuple[np.ndarray, np.ndarray]:
+    """Load a Kaldi binary double-matrix CMVN file (2 x (dim+1)) -> (means, istd)."""
+    b = Path(path).read_bytes()
+    rows = int(np.frombuffer(b, dtype="<i4", count=1, offset=6)[0])
+    cols = int(np.frombuffer(b, dtype="<i4", count=1, offset=11)[0])
+    stats = np.frombuffer(b, dtype="<f8", count=rows * cols, offset=15).reshape(rows, cols)
+    dim = cols - 1
+    count = float(stats[0, dim])
+    if count < 1.0:
+        raise ValueError("cmvn count must be >= 1")
+    means = stats[0, :dim] / count
+    var = stats[1, :dim] / count - means * means
+    istd = 1.0 / np.sqrt(np.maximum(var, 1e-20))
+    return means.astype(np.float32), istd.astype(np.float32)
+
+
+def kaldi_fbank_int16(audio_int16: np.ndarray, means: np.ndarray, istd: np.ndarray) -> np.ndarray:
+    """Vectorized Kaldi-compatible 80-bin log-fbank + CMVN from int16-scaled samples.
+
+    Matches kaldi-native-fbank defaults with dither=0, snip_edges=true, Povey window,
+    pre-emphasis 0.97, DC removal, power spectrum, log(max(e, eps)).
+    """
+    x = np.asarray(audio_int16, dtype=np.float32).reshape(-1)
+    n = len(x)
+    if n < FRAME_LEN:
+        return np.zeros((0, NUM_BINS), dtype=np.float32)
+    nframes = 1 + (n - FRAME_LEN) // FRAME_SHIFT
+    v = np.lib.stride_tricks.sliding_window_view(x, FRAME_LEN)[::FRAME_SHIFT].copy()
+    v -= v.mean(axis=1, keepdims=True)
+    orig = v.copy()
+    v[:, 0] = orig[:, 0] - np.float32(PREEMPH) * orig[:, 0]
+    v[:, 1:] = orig[:, 1:] - np.float32(PREEMPH) * orig[:, :-1]
+    v *= _WINDOW
+    spec = np.fft.rfft(v, n=FFT_SIZE, axis=1)
+    power = (spec.real.astype(np.float32) ** 2 + spec.imag.astype(np.float32) ** 2)[:, :FFT_SIZE // 2]
+    mel = power @ _MEL.T
+    np.maximum(mel, EPS, out=mel)
+    feat = np.log(mel, out=mel)
+    feat = (feat - means) * istd
+    return feat.astype(np.float32)
+
+
+class MusicGateDecision:
+    """Window-level hysteresis state machine (pure Python, easy to test)."""
+
+    def __init__(
+        self,
+        speech_window_frac: float = SPEECH_WINDOW_FRAC,
+        music_window_frac: float = MUSIC_WINDOW_FRAC,
+        max_speech_frac: float = MUSIC_MAX_SPEECH_FRAC,
+        max_singing_frac: float = MUSIC_MAX_SINGING_FRAC,
+        enter_windows: int = BYPASS_ENTER_WINDOWS,
+        exit_windows: int = BYPASS_EXIT_WINDOWS,
+    ):
+        self.speech_window_frac = float(speech_window_frac)
+        self.music_window_frac = float(music_window_frac)
+        self.max_speech_frac = float(max_speech_frac)
+        self.max_singing_frac = float(max_singing_frac)
+        self.enter_windows = int(enter_windows)
+        self.exit_windows = int(exit_windows)
+        self.reset()
+
+    def reset(self):
+        self.state = "normal"
+        self._music_streak = 0
+        self._neutral_streak = 0
+
+    def update(self, speech_frac: float, singing_frac: float, music_frac: float) -> dict:
+        """Consume one window's frame fractions; return new state + metrics."""
+        prev = self.state
+        is_speech = speech_frac >= self.speech_window_frac
+        is_music = (
+            music_frac >= self.music_window_frac
+            and speech_frac <= self.max_speech_frac
+            and singing_frac <= self.max_singing_frac
+        )
+        if is_speech:
+            self._music_streak = 0
+            self._neutral_streak = 0
+            self.state = "dub"
+        elif is_music:
+            self._neutral_streak = 0
+            if self.state != "bypass":
+                self._music_streak += 1
+                if self._music_streak >= self.enter_windows:
+                    self.state = "bypass"
+                    self._music_streak = 0
+            else:
+                self._music_streak = 0
+        else:
+            self._music_streak = 0
+            if self.state == "bypass":
+                self._neutral_streak += 1
+                if self._neutral_streak >= self.exit_windows:
+                    self.state = "normal"
+                    self._neutral_streak = 0
+            else:
+                self._neutral_streak = 0
+                self.state = "normal"
+        return {
+            "state": self.state,
+            "prev_state": prev,
+            "changed": self.state != prev,
+            "speech_frac": round(float(speech_frac), 4),
+            "singing_frac": round(float(singing_frac), 4),
+            "music_frac": round(float(music_frac), 4),
+            "is_speech": bool(is_speech),
+            "is_music": bool(is_music),
+        }
+
+
+class WindowMusicGate:
+    """FireRedVAD AED analyzer for a single 1.5 s window (16 kHz normalized mono float input)."""
+
+    def __init__(self, model_path, cmvn_path, threads: int = 1, decision: MusicGateDecision | None = None):
+        import onnxruntime as ort
+        model_path = Path(model_path)
+        cmvn_path = Path(cmvn_path)
+        if not model_path.is_file():
+            raise FileNotFoundError(f"FireRedVAD model missing: {model_path}")
+        if not cmvn_path.is_file():
+            raise FileNotFoundError(f"FireRedVAD CMVN missing: {cmvn_path}")
+        self.means, self.istd = load_cmvn_ark(cmvn_path)
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = max(1, int(threads))
+        so.inter_op_num_threads = 1
+        self._sess = ort.InferenceSession(str(model_path), sess_options=so, providers=["CPUExecutionProvider"])
+        self._input = self._sess.get_inputs()[0].name
+        self.decision = decision or MusicGateDecision()
+
+    @property
+    def state(self) -> str:
+        return self.decision.state
+
+    def reset(self):
+        self.decision.reset()
+
+    def evaluate_window(self, samples) -> dict:
+        """Analyze one window of 16 kHz mono audio (normalized float [-1,1] or int16) and advance state."""
+        x = np.asarray(samples).reshape(-1)
+        if x.dtype == np.int16:
+            ii = x
+        else:
+            ii = np.clip(np.round(x.astype(np.float32) * 32768.0), -32768, 32767).astype(np.int16)
+        feat = kaldi_fbank_int16(ii, self.means, self.istd)
+        if feat.shape[0] < 5:
+            d = self.decision
+            return {
+                "state": d.state, "prev_state": d.state, "changed": False,
+                "speech_frac": 0.0, "singing_frac": 0.0, "music_frac": 0.0,
+                "is_speech": False, "is_music": False,
+            }
+        probs = self._sess.run(None, {self._input: feat[None].astype(np.float32)})[0][0]
+        speech_frac = float((probs[:, 0] >= SPEECH_FRAME_THR).mean())
+        singing_frac = float((probs[:, 1] >= SINGING_FRAME_THR).mean())
+        music_frac = float((probs[:, 2] >= MUSIC_FRAME_THR).mean())
+        return self.decision.update(speech_frac, singing_frac, music_frac)
+
+
+class MusicGateStream:
+    """Feeds arbitrary blocked 16 kHz mono samples and emits one decision every hop after W seconds."""
+
+    def __init__(self, gate: WindowMusicGate, window_s: float = DEFAULT_WINDOW_S, hop_s: float = DEFAULT_HOP_S):
+        self.gate = gate
+        self.win_n = int(round(window_s * SAMPLE_RATE))
+        self.hop_n = int(round(hop_s * SAMPLE_RATE))
+        self.reset()
+
+    def reset(self):
+        self.gate.reset()
+        self._hist = np.zeros(0, dtype=np.float32)
+        self._hist_base = 0
+        self._recv = 0
+        self._next_eval_at = self.win_n
+
+    def feed(self, samples) -> list[dict]:
+        x = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if len(x) == 0:
+            return []
+        self._recv += len(x)
+        self._hist = np.concatenate([self._hist, x]) if len(self._hist) else x.copy()
+        results = []
+        while self._recv >= self._next_eval_at:
+            end = self._next_eval_at
+            start = end - self.win_n
+            i0 = start - self._hist_base
+            i1 = end - self._hist_base
+            if i0 < 0 or i1 > len(self._hist):
+                break
+            win = self._hist[i0:i1]
+            results.append(self.gate.evaluate_window(win))
+            self._next_eval_at += self.hop_n
+        keep_from = max(0, self._next_eval_at - self.win_n)
+        if keep_from > self._hist_base:
+            drop = keep_from - self._hist_base
+            if drop > 0:
+                self._hist = self._hist[drop:]
+                self._hist_base = keep_from
+        return results

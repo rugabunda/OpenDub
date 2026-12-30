@@ -94,6 +94,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["english_via_mt"] = bool(cfg.get("english_via_mt", True))
     cfg["mt_same_lang_bypass"] = same_lang_bypass_mode(cfg.get("mt_same_lang_bypass", "off"))
     cfg["mt_30b_full_gpu"] = bool(cfg.get("mt_30b_full_gpu", False))
+    cfg["music_passthrough"] = bool(cfg.get("music_passthrough", False))
     cfg["mt_model"] = str(cfg.get("mt_model") or "Q8_0").strip()
     cfg["tts_quant"] = tts_quant_key(cfg.get("tts_quant"))
     cfg["update_repo"] = str(cfg.get("update_repo") or "").strip()

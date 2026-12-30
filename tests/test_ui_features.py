@@ -133,6 +133,52 @@ class UIFeaturesTests(unittest.TestCase):
         eng._mt_bypass_ev.clear()
         self.assertTrue(op_mod.DubEngine._bed_active(eng))
 
+    def test_music_gate_also_mutes_bed_and_keeps_combined_bypass(self):
+        import threading
+        eng = object.__new__(op_mod.DubEngine)
+        eng.cfg = {"keep_background": True}
+        eng._target = {"mode": "app"}
+        eng._mt_bypass_ev = threading.Event()
+        eng._music_gate_ev = threading.Event()
+        self.assertTrue(op_mod.DubEngine._bed_active(eng))
+        eng._music_gate_ev.set()
+        self.assertFalse(op_mod.DubEngine._bed_active(eng))
+        self.assertTrue(op_mod.DubEngine.audio_bypass_active(eng))
+        eng._mt_bypass_ev.set()
+        eng._music_gate_ev.clear()
+        self.assertTrue(op_mod.DubEngine.audio_bypass_active(eng))  # same-language bypass still active
+        eng._mt_bypass_ev.clear()
+        self.assertFalse(op_mod.DubEngine.audio_bypass_active(eng))
+        self.assertTrue(op_mod.DubEngine._bed_active(eng))
+
+    def test_music_passthrough_checkbox_updates_engine_and_var(self):
+        calls = []
+        d = SimpleNamespace(
+            cfg={"music_passthrough": False},
+            engine=SimpleNamespace(cfg={"music_passthrough": False},
+                                   set_music_passthrough=lambda on: calls.append(bool(on))),
+            logs=[], saved=0,
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+
+        def choose(on):
+            d.v_music_passthrough = SimpleNamespace(get=lambda: on)
+            op_mod.OpenDubApp._on_music_passthrough_toggle(d)
+
+        choose(True)
+        self.assertTrue(d.cfg["music_passthrough"])
+        self.assertTrue(d.engine.cfg["music_passthrough"])
+        self.assertEqual(calls, [True])
+        choose(False)
+        self.assertFalse(d.cfg["music_passthrough"])
+        self.assertFalse(d.engine.cfg["music_passthrough"])
+        self.assertEqual(calls, [True, False])
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("chk_music_passthrough", src)
+        self.assertIn("music gate: skipping dubbing for", src)
+        self.assertIn("def _music_gate_worker", src)
+
     def test_bypass_keeps_silent_sink_and_uses_selected_pid_passthrough(self):
         calls = []
         eng = SimpleNamespace(

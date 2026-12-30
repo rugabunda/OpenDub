@@ -1926,6 +1926,23 @@ _SAME_TRANSCRIPT_T = {
 for _lang, _txt in _SAME_TRANSCRIPT_T.items():
     UI_STRINGS.setdefault(_lang, {})[_SAME_TRANSCRIPT_LABEL] = _txt
 
+# ---------- live music/speech pre-gate checkbox ----------
+_MUSIC_GATE_LABEL = "Pass through detected music"
+_MUSIC_GATE_T = {
+    "es": "Pasar música detectada",
+    "fr": "Laisser passer la musique détectée",
+    "de": "Erkannte Musik durchlassen",
+    "it": "Lascia passare la musica rilevata",
+    "pt": "Reproduzir música detectada",
+    "ru": "Пропускать обнаруженную музыку",
+    "ja": "検出した音楽をそのまま再生",
+    "ko": "감지된 음악 그대로 재생",
+    "zh": "直接播放检测到的音乐",
+    "ar": "تمرير الموسيقى المكتشفة",
+}
+for _lang, _txt in _MUSIC_GATE_T.items():
+    UI_STRINGS.setdefault(_lang, {})[_MUSIC_GATE_LABEL] = _txt
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
