@@ -50,11 +50,8 @@ def recommend_models(vram_mb=None, ram_mb=None, compute_cap=None) -> dict:
 
 
 def default_lang_lock(vram_mb=None) -> bool:
-    """Default for Auto source-language Lock: off on GPU, on for CPU-only."""
-    try:
-        return not (vram_mb is not None and float(vram_mb) > 0)
-    except Exception:
-        return True
+    """Default for Auto source-language Lock: off everywhere (re-detect every chunk)."""
+    return False
 
 
 def describe_recommendation(rec: dict) -> str:
