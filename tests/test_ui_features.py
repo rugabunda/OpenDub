@@ -444,11 +444,18 @@ class UIFeaturesTests(unittest.TestCase):
         finally:
             op_mod.HARMOCRONO_CACHE_DIR, op_mod.harmochrono_package_ok = old_cache, old_pkg
         src = inspect.getsource(op_mod.OpenDubApp._refresh_mt_manager)
-        self.assertIn("HarmoChrono splitter (sep_base_48k FP16+INT8, ~46 MB + package)", src)
-        self.assertIn('"harmochrono"', src)
-        self.assertIn('"Install" if key == "harmochrono" else "Download"', src)
+        self.assertIn("Background voice remover:", src)
+        self.assertIn("HarmoChrono (default)", src)
+        self.assertIn("Demucs", src)
+        self.assertIn('component_key = ("harmochrono" if bg_backend_harmo else "background")', src)
+        self.assertIn('"Install" if component_key == "harmochrono" else "Download"', src)
         self.assertIn("CC-BY-NC-SA-4.0", src)
-        self.assertIn("def _ensure_optional_model", (ROOT / "opendub.pyw").read_text(encoding="utf-8"))
+        whole = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("def _ensure_optional_model", whole)
+        self.assertIn("def _on_bg_backend_select", whole)
+        self.assertIn("def _update_bg_backend_ui", whole)
+        self.assertNotIn("v_harmochrono_bed", whole)
+        self.assertNotIn("def _on_harmochrono_bed_toggle", whole)
 
     def test_after_music_toggle_tied_to_ramp_up(self):
         class _W:

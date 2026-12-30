@@ -134,6 +134,8 @@ HARMOCRONO_REPO_ID = "VoVanPhuc/HarmoChrono"
 HARMOCRONO_PACKAGE_SPEC = "harmochrono>=1.2.0"
 HARMOCRONO_MODEL_FILES = ("config.json", "sep_base_48k/model_fp16.onnx", "sep_base_48k/model_int8.onnx")
 HARMOCRONO_DL_LABEL = "~46 MB weights + package"
+BG_DEMUCS_LABEL = "Keep background music/noise (Demucs removes voices — App mode)"
+BG_HARMOCRONO_LABEL = "Keep background music/noise (HarmoChrono removes voices — App mode)"
 VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
@@ -1173,7 +1175,7 @@ DEFAULTS = {
     "english_via_mt": True,    # English default: whisper transcribe -> Hy-MT3; False = direct whisper translate fallback
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
-    "harmochrono_bed": False,      # App mode (test): HarmoChrono sep_base_48k accompaniment bed replaces Demucs
+    "harmochrono_bed": True,       # background backend: True = HarmoChrono (default) | False = Demucs
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -6054,7 +6056,7 @@ class OpenDubApp(_TkStub):
             "english_via_mt": bool(self.v_english_mt.get()),
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "raw_bypass": bool(self.v_raw_bypass.get()),
-            "harmochrono_bed": bool(self.v_harmochrono_bed.get()),
+            "harmochrono_bed": bool(self.cfg.get("harmochrono_bed", True)),
             "music_passthrough": bool(self.v_music_passthrough.get()),
             "music_ramp_enabled": (bool(self._music_ramp_pref) if hasattr(self, "_music_ramp_pref")
                                    else bool(self.v_music_ramp.get())),
@@ -6308,9 +6310,12 @@ class OpenDubApp(_TkStub):
         self.v_bg = tk.BooleanVar(value=bool(self.cfg.get("keep_background", False)))
         self.bgf = ttk.Frame(a)
         self.bgf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        ttk.Checkbutton(self.bgf, text=_t("Keep background music/noise (Demucs removes voices — App mode)"), variable=self.v_bg,
-                        command=self._on_background_change).pack(side="left")
-        self._info_btn(self.bgf, *INFO_TIPS["bg"]).pack(side="left", padx=(2, 0))
+        self.chk_bg = ttk.Checkbutton(self.bgf, text=_t(BG_DEMUCS_LABEL), variable=self.v_bg,
+                                      command=self._on_background_change)
+        self.chk_bg.pack(side="left")
+        self.info_bg = self._info_btn(self.bgf, *INFO_TIPS["bg"])
+        self.info_bg.pack(side="left", padx=(2, 0))
+        self._update_bg_backend_ui()
 
         self.v_mic_guard = tk.BooleanVar(value=bool(self.cfg.get("mic_bleed_guard", False)))
         self.micf = ttk.Frame(a)
@@ -6484,6 +6489,7 @@ class OpenDubApp(_TkStub):
         self.sp_music_ramp_hold.bind("<FocusOut>", self._on_music_ramp_hold_change)
         self.sp_music_ramp_hold.bind("<Return>", self._on_music_ramp_hold_change)
         self.lbl_music_ramp_seconds_title = ttk.Label(mgrow, text=_t("Ramp (s):"))
+        # (Ramp (s) title sits before the spinbox below)
         self.lbl_music_ramp_seconds_title.pack(side="left", padx=(8, 0))
         ramp_seconds = float(self.cfg.get("music_ramp_seconds", 2.0))
         self.v_music_ramp_seconds = tk.StringVar(value=f"{ramp_seconds:g}")
@@ -6494,14 +6500,6 @@ class OpenDubApp(_TkStub):
         self.sp_music_ramp_seconds.bind("<FocusOut>", self._on_music_ramp_seconds_change)
         self.sp_music_ramp_seconds.bind("<Return>", self._on_music_ramp_seconds_change)
         self._update_music_ramp_ui()
-        hrow = ttk.Frame(e)
-        hrow.pack(anchor="w", fill="x", pady=(2, 0))
-        self.v_harmochrono_bed = tk.BooleanVar(value=bool(self.cfg.get("harmochrono_bed", False)))
-        self.chk_harmochrono_bed = ttk.Checkbutton(
-            hrow, text=_t("HarmoChrono splitter"), variable=self.v_harmochrono_bed,
-            command=self._on_harmochrono_bed_toggle)
-        self.chk_harmochrono_bed.pack(side="left")
-        self._info_btn(hrow, *INFO_TIPS["harmochrono"]).pack(side="left", padx=(1, 0))
         self.v_collapse = tk.BooleanVar(value=bool(self.cfg.get("collapse_repeats", True)))
         ttk.Checkbutton(colf, text=_t("Collapse repeated text (Whisper loop guard)"), variable=self.v_collapse,
                         command=self._on_collapse_change).pack(side="left", padx=(16, 0))
@@ -7440,7 +7438,8 @@ class OpenDubApp(_TkStub):
                     elif key == "diarize" and self.v_diar.get():
                         self.v_diar.set(False)
                         self._on_voice_mode_change()
-                    elif key == "background" and self.v_bg.get():
+                    elif key in ("background", "harmochrono") and self.v_bg.get() \
+                            and (key == "harmochrono") == self._bg_backend_is_harmo():
                         self.v_bg.set(False)
                         self._on_background_change()
                 except Exception:
@@ -7995,11 +7994,54 @@ class OpenDubApp(_TkStub):
                      "chunk ramp after music: off — Ramp up continues across music/no-speech gaps (live)")
         self._save_cfg()
 
+    def _bg_backend_is_harmo(self) -> bool:
+        try:
+            return bool(self.cfg.get("harmochrono_bed", True))
+        except Exception:
+            return True
+
+    def _update_bg_backend_ui(self, *_):
+        """Keep-background checkbox label/(i) follow the selected backend (HarmoChrono default / Demucs)."""
+        harmo = self._bg_backend_is_harmo()
+        try:
+            self.chk_bg.config(text=_t(BG_HARMOCRONO_LABEL if harmo else BG_DEMUCS_LABEL))
+        except Exception:
+            pass
+        try:
+            if getattr(self, "info_bg", None) is not None:
+                self._info_map[self.info_bg] = INFO_TIPS["bg_harmochrono"] if harmo else INFO_TIPS["bg"]
+                if getattr(self, "_info_anchor", None) is self.info_bg:
+                    self._info_hide()
+        except Exception:
+            pass
+
+    def _on_bg_backend_select(self, harmo):
+        """Setup / Models background backend dropdown: HarmoChrono (default) or Demucs; applies live."""
+        harmo = bool(harmo)
+        self.cfg["harmochrono_bed"] = harmo
+        if self.engine is not None:
+            try:
+                self.engine.cfg["harmochrono_bed"] = harmo
+                self.engine.set_harmochrono_bed(harmo)
+            except Exception as e:
+                self._log_swallowed("background backend change", e)
+        self._update_bg_backend_ui()
+        self._ui_log("background voice remover: " + ("HarmoChrono (default)" if harmo else "Demucs")
+                     + " selected — applies live")
+        self._save_cfg()
+        try:
+            self._refresh_mt_manager()
+        except Exception:
+            pass
+
     def _on_background_change(self, *_):
-        """Keep-background layer toggled: save and apply to a live engine (first bed segment after ~9 s)."""
-        if self.v_bg.get() and not self._ensure_optional_model(
-                "background", "Background voice remover model", "~158 MB"):
-            self.v_bg.set(False)
+        """Keep-background layer toggled: save and apply the selected backend to a live engine."""
+        if self.v_bg.get():
+            if self._bg_backend_is_harmo():
+                if not self._ensure_optional_model("harmochrono", "HarmoChrono splitter", HARMOCRONO_DL_LABEL):
+                    self.v_bg.set(False)
+            elif not self._ensure_optional_model("background", "Background voice remover model", "~158 MB"):
+                self.v_bg.set(False)
         self.cfg["keep_background"] = bool(self.v_bg.get())
         if self.engine is not None:
             try:
@@ -8007,7 +8049,10 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         if self.cfg["keep_background"]:
-            self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9–15 s)")
+            if self._bg_backend_is_harmo():
+                self._ui_log("background layer: on — HarmoChrono accompaniment bed under dub at Bg (App mode; near-real-time)")
+            else:
+                self._ui_log("background layer: on — voices removed, music/noise kept (App mode; bed starts after ~9–15 s)")
         else:
             self._ui_log("background layer: off")
         self._save_cfg()
@@ -9219,6 +9264,16 @@ class OpenDubApp(_TkStub):
                          f"Could not delete {label}:\n{_short_err(e)}\n\n"
                          "Stop servers or close any process using the files and try again.")
             return
+        if key in ("background", "harmochrono"):
+            try:
+                if self.v_bg.get() and (key == "harmochrono") == self._bg_backend_is_harmo():
+                    self.v_bg.set(False)
+                    self.cfg["keep_background"] = False
+                    if self.engine is not None:
+                        self.engine.cfg["keep_background"] = False
+                    self._save_cfg()
+            except Exception:
+                pass
         self._ui_log(f"component deleted: {label}")
         self._refresh_mt_manager()
 
@@ -9328,9 +9383,8 @@ class OpenDubApp(_TkStub):
                 "whisper": f"Whisper {model} (Hugging Face cache)",
                 "gender": "Gender voice classifier (0.64 MB)",
                 "diarize": "Speaker diarization models (polyvoice, ~8.5 MB)",
-                "background": "Background voice remover (Demucs, ~158 MB)",
+                "background": "Background voice remover",
                 "music_gate": "FireRedVAD music/speech detector (~2.3 MB)",
-                "harmochrono": "HarmoChrono splitter (sep_base_48k FP16+INT8, ~46 MB + package)",
             }
             if st.get("llama"):
                 try:
@@ -9413,25 +9467,25 @@ class OpenDubApp(_TkStub):
                             "Embedding/clustering models used by Different voice per speaker (diarization) "
                             "to track speakers across the session. Optional; needs polyvoice on Python 3.12. "
                             "Deleting disables diarization until Download."),
-                "background": ("Background voice remover (Demucs, ~158 MB)",
-                               "App mode only: Demucs (HT-Demucs vocals model) removes voices and plays the "
-                               "music/noise bed under the dub. First bed appears after ~9-15 s.\n"
+                "background": ("Background voice remover — HarmoChrono / Demucs",
+                               "Choose the App-mode background bed backend here (applies live; the Engine "
+                               "checkbox 'Keep background music/noise' turns the bed on/off).\n\n"
+                               "**HarmoChrono (default)** — tiny real-time 48 kHz stereo splitter (sep_base_48k, "
+                               "10 ms hops, ~53 ms algorithmic delay + buffering). Plays the accompaniment stem "
+                               "under the continuous dub at Bg (ducked 25% while TTS speaks); original app audio "
+                               "still handles Pass through music; Demucs is paused. Prefers GPU FP16 + CUDA Graph "
+                               "via the app-local onnxruntime overlay, falls back to CPU INT8. Install adds the "
+                               "harmochrono package (~0.06 MB) and downloads FP16+INT8 weights (~46 MB). "
+                               "Weights are CC-BY-NC-SA-4.0 (non-commercial).\n\n"
+                               "**Demucs** — HT-Demucs vocals ONNX (~158 MB). First bed appears after ~9–15 s. "
                                "Important: Demucs removes ALL vocals — including sung vocals/lyrics in songs — "
-                               "so it strips vocals from music and leaves only instrumental music/noise under "
-                               "the dub (sung lyrics are not preserved).\n\n"
-                               "- CPU (default): no extra VRAM, but uses ~5 GB of system RAM (measured ~4.9 GiB "
-                               "working set; private memory up to ~9.3 GiB). Low-RAM PCs (e.g. 8 GB) may not "
-                               "be able to run background separation — leave it off or use GPU mode.\n"
-                               "- GPU (optional): uses ~8.4 GB free VRAM instead of system RAM and needs "
-                               "onnxruntime-gpu; tick "
-                               "'Use GPU' on this row — OpenDub automatically downloads and installs "
-                               "onnxruntime-gpu (~250-300 MB download / ~230 MB installed) into an app-local "
-                               "overlay inside .venv (CPU onnxruntime untouched) and, if CUDA/cuDNN DLLs are "
-                               "missing, NVIDIA cuDNN 9 + CUDA 13 runtime wheel packages (~1-2 GB extra) into "
-                               "the same overlay. It falls back to CPU if CUDA is unavailable; use "
-                               "'Remove GPU runtime' on this row to uninstall the overlay. If background "
-                               "separation is already running on CPU, restart OpenDub first.\n\n"
-                               "Deleting disables the bed until Download."),
+                               "leaving instrumental music/noise under the dub. CPU (default) uses no extra VRAM "
+                               "but ~5 GB system RAM (working set ~4.9 GiB; private up to ~9.3 GiB); low-RAM PCs "
+                               "(e.g. 8 GB) may struggle. GPU (optional) uses ~8.4 GB free VRAM and needs "
+                               "onnxruntime-gpu ('Use GPU' / 'Remove GPU runtime' appear when Demucs is selected; "
+                               "auto-installs onnxruntime-gpu + CUDA/cuDNN wheels into an app-local overlay).\n\n"
+                               "Both backends remove voices; Delete removes the selected backend's model files "
+                               "(it becomes unavailable until Install/Download)."),
                 "music_gate": ("FireRedVAD AED music/speech detector (~2.3 MB)",
                                "Small CPU-only audio event detector (FireRedVAD AED ONNX, Apache-2.0) used by "
                                "the optional 'Pass through music' checkbox in App mode. Every 0.25 s "
@@ -9445,19 +9499,6 @@ class OpenDubApp(_TkStub):
                                "Runs on CPU with the existing onnxruntime (no GPU/VRAM use; ~75-80x realtime). "
                                "Deleting it removes the detector files; 'Pass through music' becomes "
                                "unavailable until Download restores them."),
-                "harmochrono": ("HarmoChrono splitter (~46 MB weights + package)",
-                                "Optional local music splitter for the experimental 'HarmoChrono splitter' "
-                                "checkbox in Engine options (App mode). Install computes/stores the "
-                                "harmochrono package (~0.06 MB) in the app environment and downloads the "
-                                "sep_base_48k FP16 (GPU) + INT8 (CPU fallback) ONNX weights (~46 MB) from "
-                                "Hugging Face.\n\n"
-                                "Streams 10 ms hops at 48 kHz stereo: plays the accompaniment stem under the "
-                                "continuous dub at Bg (ducked 25% while TTS speaks), while original app audio "
-                                "still handles 'Pass through music'; Demucs is paused while HarmoChrono is on. "
-                                "Prefers GPU FP16 + CUDA Graph via the app-local onnxruntime overlay, falls back "
-                                "to CPU INT8.\n\n"
-                                "Weights are CC-BY-NC-SA-4.0 (non-commercial). Deleting removes the cached "
-                                "weights; the feature stays unavailable until Install downloads them again."),
             }
 
             def add_download_button(inner, cmd, disabled=False, text="Download"):
@@ -9471,7 +9512,8 @@ class OpenDubApp(_TkStub):
                           padx=7, pady=1, font=(UI_FAMILY, 8)).pack(padx=1, pady=1)
 
             order = ["llama", "__tts__", "tts_mmproj", "voice_ref", "__whisper__",
-                     "__translator__", "gender", "diarize", "background", "music_gate", "harmochrono"]
+                     "__translator__", "gender", "diarize", "background", "music_gate"]
+            bg_backend_harmo = bool(self.cfg.get("harmochrono_bed", True))
             disp_to_key = {}
             key_to_disp = {}
             for key in MT_MODELS:
@@ -9580,70 +9622,90 @@ class OpenDubApp(_TkStub):
                                    command=lambda: self._delete_mt_model(self._mt_model_key()),
                                    state=("disabled" if any_downloading or setup_busy else "normal")).pack(side="right")
                     continue
-                ok = bool(st.get(key))
+                component_key = ("harmochrono" if bg_backend_harmo else "background") \
+                    if key == "background" else key
+                ok = bool(st.get(component_key))
                 add_check(inner, ok)
-                tk.Label(inner, text=labels.get(key, COMPONENT_NAMES.get(key, key)), bg=P["field"],
-                         fg=P["fg"], font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
-                if key in infos:
-                    self._info_btn(inner, *infos[key]).pack(side="left", padx=(1, 0))
+                if key == "background":
+                    tk.Label(inner, text="Background voice remover:", bg=P["field"], fg=P["fg"],
+                             font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    self._info_btn(inner, *infos["background"]).pack(side="left", padx=(1, 0))
+                    self.v_setup_bg_backend = tk.StringVar(
+                        value="HarmoChrono (default)" if bg_backend_harmo else "Demucs")
+                    cb_bg = ttk.Combobox(inner, textvariable=self.v_setup_bg_backend, state="readonly",
+                                         width=23, values=["HarmoChrono (default)", "Demucs"])
+                    cb_bg.pack(side="left", padx=(8, 0))
+                    cb_bg.bind("<<ComboboxSelected>>",
+                               lambda _e, c=cb_bg: self._on_bg_backend_select(
+                                   str(c.get()).startswith("HarmoChrono")))
+                else:
+                    tk.Label(inner, text=labels.get(key, COMPONENT_NAMES.get(key, key)), bg=P["field"],
+                             fg=P["fg"], font=(UI_FAMILY, 9), anchor="w").pack(side="left", padx=(4, 0))
+                    if key in infos:
+                        self._info_btn(inner, *infos[key]).pack(side="left", padx=(1, 0))
                 bg_local_gpu = False
                 bg_install = getattr(self, "_bg_gpu_install_state", "idle")
                 bg_overlay_present = False
                 bg_probe_ready = False
                 if key == "background":
-                    # Never block the UI on the ~9 s fresh-subprocess ORT probe; use cached result
-                    # or paint a checking state and refresh when the background probe finishes.
-                    bg_probe = getattr(self, "_bg_ort_probe_info", None)
-                    if bg_probe is None:
-                        try:
-                            self._ensure_bg_ort_probe()
-                        except Exception:
-                            pass
-                        bg_overlay_present = _local_gpu_overlay_present()
-                        bg_cuda_ok = False
+                    if bg_backend_harmo:
+                        bg_note = ("HarmoChrono selected (default) — Demucs paused; GPU FP16 + CUDA Graph "
+                                   "preferred, CPU INT8 fallback; weights CC-BY-NC-SA-4.0 (non-commercial)")
+                        bg_note_fg = P["dim"]
                     else:
-                        bg_probe_ready = True
-                        bg_cuda_ok = "CUDAExecutionProvider" in set(bg_probe.get("providers") or [])
-                        bg_local_gpu, _bg_overlay = _local_gpu_overlay_info(bg_probe)
-                        bg_overlay_present = bool(_bg_overlay and _bg_overlay.is_dir())
-                    bg_stack_ok = self._bg_gpu_compatible()
-                    bg_gpu_var = tk.BooleanVar(
-                        value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"
-                               and bg_stack_ok))
-                    self.v_setup_bg_gpu = bg_gpu_var
-                    ttk.Checkbutton(inner, text="Use GPU", variable=bg_gpu_var,
-                                    command=lambda v=bg_gpu_var: self._on_background_device_toggle(v.get()),
-                                    state=("disabled" if (bg_install == "installing" or not bg_stack_ok) else "normal")
-                                    ).pack(side="left", padx=(10, 0))
-                    if bg_install == "installing":
-                        bg_note, bg_note_fg = "installing onnxruntime-gpu… (see log)", "#d9a441"
-                    elif not bg_stack_ok:
-                        bg_note = ("GPU Demucs needs ~8.4 GB free VRAM — not available with the current "
-                                   "translator stack (CPU fallback)")
-                        bg_note_fg = "#d9a441"
-                    elif not bg_probe_ready:
-                        bg_note, bg_note_fg = "checking CUDA runtime…", P["dim"]
-                    elif not bg_cuda_ok and bg_overlay_present:
-                        bg_note = "onnxruntime-gpu installed — CUDA 13/cuDNN 9 unavailable, CPU fallback"
-                        bg_note_fg = "#d9a441"
-                    elif not bg_cuda_ok:
-                        bg_note = ("CUDA provider missing (needs onnxruntime-gpu) — "
-                                   "auto-installs on selection / CPU fallback")
-                        bg_note_fg = "#d9a441"
-                targets = self._component_delete_targets(key)
+                        # Never block the UI on the ~9 s fresh-subprocess ORT probe; use cached result
+                        # or paint a checking state and refresh when the background probe finishes.
+                        bg_probe = getattr(self, "_bg_ort_probe_info", None)
+                        if bg_probe is None:
+                            try:
+                                self._ensure_bg_ort_probe()
+                            except Exception:
+                                pass
+                            bg_overlay_present = _local_gpu_overlay_present()
+                            bg_cuda_ok = False
+                        else:
+                            bg_probe_ready = True
+                            bg_cuda_ok = "CUDAExecutionProvider" in set(bg_probe.get("providers") or [])
+                            bg_local_gpu, _bg_overlay = _local_gpu_overlay_info(bg_probe)
+                            bg_overlay_present = bool(_bg_overlay and _bg_overlay.is_dir())
+                        bg_stack_ok = self._bg_gpu_compatible()
+                        bg_gpu_var = tk.BooleanVar(
+                            value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"
+                                   and bg_stack_ok))
+                        self.v_setup_bg_gpu = bg_gpu_var
+                        ttk.Checkbutton(inner, text="Use GPU", variable=bg_gpu_var,
+                                        command=lambda v=bg_gpu_var: self._on_background_device_toggle(v.get()),
+                                        state=("disabled" if (bg_install == "installing" or not bg_stack_ok) else "normal")
+                                        ).pack(side="left", padx=(10, 0))
+                        if bg_install == "installing":
+                            bg_note, bg_note_fg = "installing onnxruntime-gpu… (see log)", "#d9a441"
+                        elif not bg_stack_ok:
+                            bg_note = ("GPU Demucs needs ~8.4 GB free VRAM — not available with the current "
+                                       "translator stack (CPU fallback)")
+                            bg_note_fg = "#d9a441"
+                        elif not bg_probe_ready:
+                            bg_note, bg_note_fg = "checking CUDA runtime…", P["dim"]
+                        elif not bg_cuda_ok and bg_overlay_present:
+                            bg_note = "onnxruntime-gpu installed — CUDA 13/cuDNN 9 unavailable, CPU fallback"
+                            bg_note_fg = "#d9a441"
+                        elif not bg_cuda_ok:
+                            bg_note = ("CUDA provider missing (needs onnxruntime-gpu) — "
+                                       "auto-installs on selection / CPU fallback")
+                            bg_note_fg = "#d9a441"
+                targets = self._component_delete_targets(component_key)
                 if ok and any(Path(t).exists() for t in targets):
                     ttk.Button(inner, text="Delete", width=7,
-                               command=lambda k=key: self._delete_component(k),
+                               command=lambda k=component_key: self._delete_component(k),
                                state=("disabled" if any_downloading or setup_busy else "normal")).pack(side="right")
                 elif not ok:
-                    if component_downloading == key:
+                    if component_downloading == component_key:
                         tk.Label(inner, text="downloading…", bg=P["field"], fg=P["dim"],
                                  font=(UI_FAMILY, 8)).pack(side="right", padx=(0, 6))
                     add_download_button(inner,
-                                        lambda k=key: self._component_manager_download(k),
+                                        lambda k=component_key: self._component_manager_download(k),
                                         disabled=any_downloading or setup_busy,
-                                        text=("Install" if key == "harmochrono" else "Download"))
-                if key == "background" and (bg_local_gpu if bg_probe_ready else bg_overlay_present) and bg_install != "installing":
+                                        text=("Install" if component_key == "harmochrono" else "Download"))
+                if key == "background" and not bg_backend_harmo and (bg_local_gpu if bg_probe_ready else bg_overlay_present) and bg_install != "installing":
                     ttk.Button(inner, text="Remove GPU runtime",
                                command=self._remove_onnxruntime_gpu,
                                state=("disabled" if any_downloading or setup_busy else "normal")
@@ -10188,38 +10250,6 @@ class OpenDubApp(_TkStub):
                     w.state(sub_state)
         except Exception:
             pass
-
-    def _on_harmochrono_bed_toggle(self, *_):
-        """Experimental App-mode HarmoChrono accompaniment bed toggle (live)."""
-        want = bool(self.v_harmochrono_bed.get())
-        if want and not self._ensure_optional_model(
-                "harmochrono", "HarmoChrono splitter", HARMOCRONO_DL_LABEL):
-            try:
-                self.v_harmochrono_bed.set(False)
-            except Exception:
-                pass
-            self.cfg["harmochrono_bed"] = False
-            if self.engine is not None:
-                try:
-                    self.engine.cfg["harmochrono_bed"] = False
-                    self.engine.set_harmochrono_bed(False)
-                except Exception:
-                    pass
-            self._save_cfg()
-            return
-        self.cfg["harmochrono_bed"] = want
-        if self.engine is not None:
-            try:
-                self.engine.cfg["harmochrono_bed"] = want
-                self.engine.set_harmochrono_bed(want)
-            except Exception as e:
-                self._log_swallowed("harmochrono toggle", e)
-        if want:
-            self._ui_log("harmochrono: ON (App mode test) — sep_base_48k accompaniment bed at Bg, "
-                         "ducked 25% while dub speaks; original music layer under Pass through music; Demucs paused")
-        else:
-            self._ui_log("harmochrono: off — Demucs background behavior restored")
-        self._save_cfg()
 
     def _on_music_passthrough_toggle(self, *_):
         """Live opt-in FireRedVAD pre-gate: pass original audio during clear non-vocal music."""

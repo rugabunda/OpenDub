@@ -2263,6 +2263,139 @@ _HARMOCRONO_T = {
 for _lang, (_lbl, _body) in _HARMOCRONO_T.items():
     UI_STRINGS.setdefault(_lang, {}).update({_HARMOCRONO_LABEL: _lbl, _HARMOCRONO_INFO_EN: _body})
 
+_BG_HARMOCRONO_LABEL = "Keep background music/noise (HarmoChrono removes voices — App mode)"
+_BG_BACKEND_INFO_EN = (
+    "App mode only. Choose the background bed backend in Setup / Models → Background voice remover "
+    "(default HarmoChrono) and turn it on/off with this Keep background music/noise checkbox.\n\n"
+    "HarmoChrono: near-real-time 48 kHz stereo splitter (10 ms hops, ~53 ms algorithmic delay + normal "
+    "buffering). Plays the accompaniment stem at Bg (ducked 25% while TTS speaks); original app audio "
+    "still handles Pass through music; Demucs is paused. Prefers GPU FP16 + CUDA Graph, CPU INT8 "
+    "fallback. Install downloads the package + ~46 MB weights; weights CC-BY-NC-SA-4.0 (non-commercial).\n\n"
+    "Demucs (HT-Demucs): first bed after ~9–15 s. CPU uses no VRAM but ~5 GB system RAM (private up to "
+    "~9.3 GiB; low-RAM 8 GB PCs may struggle); optional GPU uses ~8.4 GB free VRAM — tick Use GPU in "
+    "Setup / Models to auto-install onnxruntime-gpu (+ CUDA/cuDNN wheels if needed). Both backends: each "
+    "removes ALL vocals — including sung vocals/lyrics in songs — leaving instrumental music/noise under the dub."
+)
+_BG_BACKEND_INFO_T = {
+    "es": ("Mantener música/ruido de fondo (HarmoChrono quita las voces — modo App)",
+           "Solo modo App. Elige el motor del lecho en Configuración / Modelos → Eliminador de voz de fondo "
+           "(por defecto HarmoChrono) y actívalo/desactívalo con esta casilla.\n\n"
+           "HarmoChrono: separador estéreo 48 kHz casi en tiempo real (saltos de 10 ms, ~53 ms de retardo "
+           "algorítmico + búfer normal). Reproduce la pista de acompañamiento a Bg (atenuada al 25% mientras "
+           "habla TTS); el audio original sigue para Pass through music; Demucs queda pausado. Prefiere GPU "
+           "FP16 + CUDA Graph, con reserva CPU INT8. Instalar descarga el paquete + ~46 MB de pesos; pesos "
+           "CC-BY-NC-SA-4.0 (no comercial).\n\n"
+           "Demucs (HT-Demucs): primer lecho tras ~9–15 s. CPU no usa VRAM pero ~5 GB de RAM (privada hasta "
+           "~9.3 GiB; PCs low-RAM de 8 GB pueden sufrir); GPU opcional usa ~8.4 GB de VRAM libre — marca Use GPU "
+           "en Configuración / Modelos para instalar onnxruntime-gpu (+ ruedas CUDA/cuDNN si faltan). Ambos "
+           "quitan TODAS las voces, incluidas voces cantadas/letras, dejando música/noise instrumental bajo el doblaje."),
+    "fr": ("Garder musique/bruit de fond (HarmoChrono supprime les voix — mode App)",
+           "Mode App uniquement. Choisissez le moteur du lit dans Configuration / Modèles → Suppresseur de voix "
+           "de fond (HarmoChrono par défaut) et activez/désactivez avec cette case.\n\n"
+           "HarmoChrono : séparateur stéréo 48 kHz quasi temps réel (pas de 10 ms, ~53 ms de délai algorithmique "
+           "+ tampon normal). Joue la piste d'accompagnement à Bg (atténuée à 25 % quand le TTS parle) ; l'audio "
+           "d'origine reste pour Pass through music ; Demucs est en pause. Préfère GPU FP16 + CUDA Graph, repli "
+           "CPU INT8. Installer télécharge le paquet + ~46 MB de poids ; poids CC-BY-NC-SA-4.0 (non commercial).\n\n"
+           "Demucs (HT-Demucs) : premier lit après ~9–15 s. CPU n'utilise pas de VRAM mais ~5 GB de RAM (privée "
+           "jusqu'à ~9.3 GiB ; PC low-RAM 8 GB peuvent peiner) ; GPU optionnel utilise ~8.4 GB de VRAM libre — "
+           "cochez Use GPU dans Configuration / Modèles pour installer onnxruntime-gpu (+ roues CUDA/cuDNN si "
+           "nécessaire). Les deux suppriment TOUTES les voix, y compris chant/paroles, laissant la musique/noise "
+           "instrumentale sous le doublage."),
+    "de": ("Hintergrundmusik/-geräusche behalten (HarmoChrono entfernt Stimmen — App-Modus)",
+           "Nur App-Modus. Wähle die Bett-Engine in Einstellungen / Modelle → Hintergrund-Stimmenentferner "
+           "(Standard HarmoChrono) und schalte sie mit diesem Kästchen ein/aus.\n\n"
+           "HarmoChrono: nahezu echtzeitfähiger 48-kHz-Stereo-Splitter (10-ms-Schritte, ~53 ms algorithmische "
+           "Verzögerung + normale Pufferung). Spielt die Begleitungs-Spur mit Bg (auf 25 % gedämpft, während TTS "
+           "spricht); Original-App-Audio bleibt für Pass through music; Demucs pausiert. Bevorzugt GPU FP16 + "
+           "CUDA Graph, CPU-INT8-Fallback. Install lädt Paket + ~46 MB Gewichte; Gewichte CC-BY-NC-SA-4.0 "
+           "(nicht kommerziell).\n\n"
+           "Demucs (HT-Demucs): erstes Bett nach ~9–15 s. CPU nutzt keinen VRAM, aber ~5 GB RAM (privat bis "
+           "~9.3 GiB; Low-RAM-PCs mit 8 GB können kämpfen); optionale GPU nutzt ~8.4 GB freien VRAM — Use GPU in "
+           "Einstellungen / Modelle aktivieren, um onnxruntime-gpu (+ CUDA/cuDNN-Wheels bei Bedarf) zu installieren. "
+           "Beide entfernen ALLE Stimmen, inkl. Gesang/Lyrics, und lassen instrumentelle Musik/Noise unter dem Dub."),
+    "it": ("Mantieni musica/rumore di sottofondo (HarmoChrono rimuove le voci — modalità App)",
+           "Solo modalità App. Scegli il motore del letto in Impostazioni / Modelli → Rimozione voce di sfondo "
+           "(predefinito HarmoChrono) e attivalo/disattivalo con questa casella.\n\n"
+           "HarmoChrono: separatore stereo 48 kHz quasi in tempo reale (passi da 10 ms, ~53 ms di ritardo "
+           "algoritmico + buffer normale). Riproduce la traccia di accompagnamento a Bg (abbassata al 25% mentre "
+           "parla il TTS); l'audio originale resta per Pass through music; Demucs è in pausa. Preferisce GPU FP16 "
+           "+ CUDA Graph, fallback CPU INT8. Installa scarica pacchetto + ~46 MB pesi; pesi CC-BY-NC-SA-4.0 (non "
+           "commerciale).\n\n"
+           "Demucs (HT-Demucs): primo letto dopo ~9–15 s. CPU non usa VRAM ma ~5 GB RAM (privata fino a ~9.3 GiB; "
+           "PC low-RAM 8 GB possono soffrire); GPU opzionale usa ~8.4 GB VRAM liberi — spunta Use GPU in "
+           "Impostazioni / Modelli per installare onnxruntime-gpu (+ ruote CUDA/cuDNN se mancano). Entrambi "
+           "rimuovono TUTTE le voci, incluse voci cantate/testi, lasciando musica/noise strumentale sotto il doppiaggio."),
+    "pt": ("Manter música/ruído de fundo (HarmoChrono remove as vozes — modo App)",
+           "Somente modo App. Escolha o motor do leito em Configurações / Modelos → Removedor de voz de fundo "
+           "(padrão HarmoChrono) e ligue/desligue nesta caixa.\n\n"
+           "HarmoChrono: separador estéreo 48 kHz quase em tempo real (passos de 10 ms, ~53 ms de atraso "
+           "algorítmico + buffer normal). Toca a faixa de acompanhamento em Bg (abaixada para 25% enquanto o TTS "
+           "fala); o áudio original continua para Pass through music; Demucs fica pausado. Prefere GPU FP16 + "
+           "CUDA Graph, fallback CPU INT8. Instalar baixa pacote + ~46 MB de pesos; pesos CC-BY-NC-SA-4.0 (não "
+           "comercial).\n\n"
+           "Demucs (HT-Demucs): primeiro leito após ~9–15 s. CPU não usa VRAM mas ~5 GB de RAM (privada até "
+           "~9.3 GiB; PCs low-RAM de 8 GB podem sofrer); GPU opcional usa ~8.4 GB de VRAM livre — marque Use GPU "
+           "em Configurações / Modelos para instalar onnxruntime-gpu (+ pacotes CUDA/cuDNN se faltarem). Ambos "
+           "removem TODAS as vozes, incluindo vocais cantados/letras, deixando música/ruído instrumental sob a dublagem."),
+    "ru": ("Оставлять фоновую музыку/шум (HarmoChrono удаляет голоса — режим App)",
+           "Только режим App. Выберите движок подложки в Настройки / Модели → Удаление фонового голоса "
+           "(по умолчанию HarmoChrono) и включайте/выключайте этот флажок.\n\n"
+           "HarmoChrono: почти реального времени стерео-разделитель 48 кГц (шаг 10 мс, ~53 мс алгоритмической "
+           "задержки + обычная буферизация). Играет дорожку аккомпанемента на Bg (приглушается до 25%, пока "
+           "говорит TTS); исходное аудио остаётся для Pass through music; Demucs на паузе. Предпочитает GPU FP16 "
+           "+ CUDA Graph, запасной CPU INT8. Установка скачивает пакет + ~46 МБ весов; веса CC-BY-NC-SA-4.0 "
+           "(некоммерческие).\n\n"
+           "Demucs (HT-Demucs): первая подложка через ~9–15 с. CPU не использует VRAM, но ~5 ГБ RAM (private до "
+           "~9.3 ГиБ; на 8-ГБ low-RAM ПК может не хватить); опциональный GPU использует ~8.4 ГБ свободной VRAM — "
+           "включите Use GPU в Настройки / Модели, чтобы поставить onnxruntime-gpu (+ пакеты CUDA/cuDNN при "
+           "необходимости). Оба удаляют ВСЕ голоса, включая вокал/текст песен, оставляя инструментал/шум под дубляжем."),
+    "ja": ("背景音楽/ノイズを残す (HarmoChrono が声を除去 — App モード)",
+           "App モード限定。Setup / Models → Background voice remover でバックエンドを選び（既定 HarmoChrono）、"
+           "このチェックボックスでオン/オフします。\n\n"
+           "HarmoChrono：ほぼリアルタイムの 48 kHz ステレオ分離（10 ms ホップ、約 53 ms のアルゴリズム遅延＋"
+           "通常のバッファリング）。伴奏ステムを Bg で再生（TTS 発話中は 25% にダッキング）。元のアプリ音声は "
+           "Pass through music を担当し、Demucs は一時停止。GPU FP16 + CUDA Graph 優先、CPU INT8 フォールバック。"
+           "Install でパッケージ + 約 46 MB の重みを取得。重みは CC-BY-NC-SA-4.0（非商用）。\n\n"
+           "Demucs (HT-Demucs)：最初のベッドは約 9～15 秒後。CPU は VRAM を使わず約 5 GB の RAM（プライベートは"
+           "約 9.3 GiB まで、8 GB の低 RAM PC では厳しい場合あり）。GPU は約 8.4 GB の空き VRAM を使用 — "
+           "Setup / Models で Use GPU をチェックすると onnxruntime-gpu（必要なら CUDA/cuDNN ホイール）を自動導入。"
+           "両者とも歌詞付き歌唱を含むすべての声を除去し、インストゥルメンタルの音楽/ノイズをダブの下に残します。"),
+    "ko": ("배경 음악/소음 유지 (HarmoChrono가 목소리 제거 — App 모드)",
+           "App 모드 전용. Setup / Models → Background voice remover에서 백엔드를 선택하고(기본 HarmoChrono), "
+           "이 체크박스로 켜고 끕니다.\n\n"
+           "HarmoChrono: 거의 실시간 48 kHz 스테레오 분리기(10 ms 홉, ~53 ms 알고리즘 지연 + 일반 버퍼링). "
+           "반주 스템을 Bg로 재생(TTS가 말하는 동안 25%로 덕킹); 원본 앱 오디오는 Pass through music을 담당하고 "
+           "Demucs는 일시 정지됩니다. GPU FP16 + CUDA Graph 우선, CPU INT8 폴백. Install은 패키지 + 약 46 MB "
+           "가중치를 받습니다. 가중치 CC-BY-NC-SA-4.0(비상업).\n\n"
+           "Demucs(HT-Demucs): 첫 베드는 약 9–15초 후. CPU는 VRAM을 쓰지 않지만 RAM 약 5 GB(프라이빗 최대 약 "
+           "9.3 GiB; 8 GB 저RAM PC는 어려울 수 있음); 선택적 GPU는 빈 VRAM 약 8.4 GB 사용 — Setup / Models에서 "
+           "Use GPU를 선택하면 onnxruntime-gpu(+ 필요 시 CUDA/cuDNN 휠)를 자동 설치합니다. 두 백엔드 모두 노래 "
+           "보컬/가사까지 모든 목소리를 제거하고 더빙 아래에 기악 음악/소음을 남깁니다."),
+    "zh": ("保留背景音乐/噪声 (HarmoChrono 去除人声 — App 模式)",
+           "仅 App 模式。在 Setup / Models → Background voice remover 选择后台引擎（默认 HarmoChrono），用此"
+           "复选框开启/关闭。\n\n"
+           "HarmoChrono：近实时 48 kHz 立体声分离（10 ms 步进，约 53 ms 算法延迟 + 常规缓冲）。以 Bg 播放伴奏"
+           "分轨（TTS 说话时压低至 25%）；原始应用音频仍负责 Pass through music；Demucs 暂停。优先 GPU FP16 + "
+           "CUDA Graph，回退 CPU INT8。Install 下载包 + 约 46 MB 权重；权重 CC-BY-NC-SA-4.0（非商业）。\n\n"
+           "Demucs (HT-Demucs)：约 9–15 秒后出第一段底声。CPU 不占显存但占约 5 GB 内存（私有内存最高约 9.3 GiB；"
+           "8 GB 低内存电脑可能吃力）；可选 GPU 占用约 8.4 GB 空闲显存——在 Setup / Models 勾选 Use GPU 可自动"
+           "安装 onnxruntime-gpu（必要时加 CUDA/cuDNN 组件）。两者都会去除所有人声（包括歌曲人声/歌词），只在"
+           "配音下保留器乐/噪声。"),
+    "ar": ("الإبقاء على موسيقى/ضجيج الخلفية (HarmoChrono يزيل الأصوات — وضع App)",
+           "وضع App فقط. اختر محرّك طبقة الخلفية من Setup / Models → Background voice remover (الافتراضي "
+           "HarmoChrono) وشغّله/أوقفه بهذا المربع.\n\n"
+           "HarmoChrono: فاصل ستيريو 48 kHz شبه فوري (خطوات 10 ms، تأخير خوارزمي ~53 ms + تخزين مؤقت عادي). "
+           "يشغّل مسار المرافقة بمستوى Bg (يُخفض إلى 25% أثناء كلام TTS)؛ يبقى صوت التطبيق الأصلي لـ Pass "
+           "through music؛ ويتوقف Demucs مؤقتًا. يفضّل GPU FP16 + CUDA Graph مع CPU INT8 احتياطيًا. يقوم Install "
+           "بتنزيل الحزمة + نحو 46 MB أوزان؛ الأوزان CC-BY-NC-SA-4.0 (غير تجارية).\n\n"
+           "Demucs (HT-Demucs): أول طبقة بعد ~9–15 ث. CPU لا يستخدم VRAM لكنه يحتاج ~5 GB RAM (خاص حتى ~9.3 GiB؛ "
+           "أجهزة 8 GB قد تتعثر)؛ GPU الاختياري يستخدم ~8.4 GB VRAM حرة — فعّل Use GPU في Setup / Models لتثبيت "
+           "onnxruntime-gpu (+ حزم CUDA/cuDNN عند الحاجة). كلاهما يزيل كل الأصوات، بما فيها الغناء/الكلمات، ويترك "
+           "الموسيقى/الضجيج الآلي تحت الدبلجة."),
+}
+for _lang, (_lbl, _body) in _BG_BACKEND_INFO_T.items():
+    UI_STRINGS.setdefault(_lang, {}).update({_BG_HARMOCRONO_LABEL: _lbl, _BG_BACKEND_INFO_EN: _body})
+
 # ---------- canonical click-only (i) info-card text ----------
 # Single source for app `INFO_TIPS` (title, body); English strings are translation keys in UI_STRINGS.
 INFO_TIPS = {
@@ -2279,7 +2412,6 @@ INFO_TIPS = {
     "englishmt": (_ENGLISH_MT_LABEL, _ENGLISH_MT_EN),
     "samebypass": (_SAME_BYPASS_LABEL, _SAME_BYPASS_EN),
     "rawbypass": (_RAW_BYPASS_LABEL, _RAW_BYPASS_INFO_EN),
-    "harmochrono": (_HARMOCRONO_LABEL, _HARMOCRONO_INFO_EN),
     "musicpass": (_MUSIC_GATE_LABEL, _MUSIC_GATE_INFO_EN),
     "musicramp": ("Ramp up music", _MUSIC_RAMP_INFO_EN),
     "recordmode": ("Record output", _RECORD_MODE_INFO_EN),
@@ -2291,7 +2423,8 @@ INFO_TIPS = {
     "loopdev": ("Loopback device:", _INFO_EN[12]),
     "appcap": ("App to capture:", _INFO_EN[13]),
     "dubout": ("Play dub to:", _INFO_EN[14]),
-    "bg": ("Keep background music/noise (Demucs removes voices — App mode)", _INFO_EN[15]),
+    "bg": ("Keep background music/noise (Demucs removes voices — App mode)", _BG_BACKEND_INFO_EN),
+    "bg_harmochrono": ("Keep background music/noise (HarmoChrono removes voices — App mode)", _BG_BACKEND_INFO_EN),
     "voice": ("Voice:", _TIPS_FULL_EN["voice"]),
     "gender": ("Match voice to speaker gender", _TIPS_FULL_EN["gender"]),
     "diar": ("Different voice per speaker (diarization)", _TIPS_FULL_EN["diar"]),
