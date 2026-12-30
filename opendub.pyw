@@ -3363,6 +3363,7 @@ class DubEngine:
                     try:
                         ramp_enabled = (bool(self.cfg.get("music_passthrough"))
                                         and bool(self.cfg.get("music_ramp_enabled"))
+                                        and not hc_on
                                         and self.music_gate_active() and not self.mt_bypass_active()
                                         and not self.raw_bypass_active())
                         start_pct = max(0.0, min(100.0, float(self.cfg.get("music_ramp_start_percent", 10))))
@@ -8026,6 +8027,10 @@ class OpenDubApp(_TkStub):
             except Exception as e:
                 self._log_swallowed("background backend change", e)
         self._update_bg_backend_ui()
+        try:
+            self._update_music_ramp_ui()
+        except Exception:
+            pass
         self._ui_log("background voice remover: " + ("HarmoChrono (default)" if harmo else "Demucs")
                      + " selected — applies live")
         self._save_cfg()
@@ -10233,15 +10238,30 @@ class OpenDubApp(_TkStub):
         self._save_cfg()
 
     def _update_music_ramp_ui(self, *_):
-        """Ramp controls follow Pass through music; the saved ramp preference returns when re-enabled."""
+        """Ramp controls follow Pass through music on the Demucs backend; HarmoChrono bed is already
+        continuous/low-latency, so ramp holds restarting per gate entry would cause 10%-of-Bg dips."""
         try:
             passthrough = bool(self.v_music_passthrough.get())
-            ramp_on = bool(self.v_music_ramp.get()) if passthrough else False
-            if passthrough:
+            harmo = bool((getattr(self, "cfg", None) or {}).get("harmochrono_bed", True))
+            allowed = passthrough and not harmo
+            if allowed:
+                pref = bool(getattr(self, "_music_ramp_pref",
+                                    self.cfg.get("music_ramp_enabled", False)))
+                try:
+                    self.v_music_ramp.set(pref)
+                except Exception:
+                    pass
                 self.chk_music_ramp.state(["!disabled"])
             else:
+                if harmo and passthrough:
+                    self._music_ramp_pref = bool(self.v_music_ramp.get())
+                try:
+                    self.v_music_ramp.set(False)
+                except Exception:
+                    pass
                 self.chk_music_ramp.state(["disabled"])
-            sub_state = ["!disabled"] if (passthrough and ramp_on) else ["disabled"]
+            ramp_on = bool(self.v_music_ramp.get()) if allowed else False
+            sub_state = ["!disabled"] if (allowed and ramp_on) else ["disabled"]
             for name in ("lbl_music_ramp_start_title", "sc_music_ramp_start", "lbl_music_ramp_start",
                          "lbl_music_ramp_hold_title", "sp_music_ramp_hold",
                          "lbl_music_ramp_seconds_title", "sp_music_ramp_seconds"):

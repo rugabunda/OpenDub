@@ -563,6 +563,7 @@ class UIFeaturesTests(unittest.TestCase):
 
         d = SimpleNamespace(
             cfg={"music_passthrough": False, "music_ramp_enabled": True,
+                 "harmochrono_bed": False,
                  "music_ramp_start_percent": 10, "music_ramp_hold_seconds": 15.0},
             engine=SimpleNamespace(cfg={}, set_music_passthrough=lambda on: None),
             logs=[], saved=0, _music_ramp_pref=True,
@@ -615,6 +616,21 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertFalse(d.engine.cfg["music_ramp_enabled"])
         self.assertEqual(d.chk_music_ramp.states[-1], ("!disabled",))
         self.assertEqual(d.sc_music_ramp_start.states[-1], ("disabled",))
+
+        # HarmoChrono backend disables ramp even with pass-through on / saved preference.
+        d.cfg["harmochrono_bed"] = True
+        d.v_music_passthrough.set(True)
+        d.v_music_ramp.set(True)
+        d._music_ramp_pref = True
+        op_mod.OpenDubApp._update_music_ramp_ui(d)
+        self.assertFalse(d.v_music_ramp.get())
+        self.assertEqual(d.chk_music_ramp.states[-1], ("disabled",))
+        self.assertEqual(d.sc_music_ramp_start.states[-1], ("disabled",))
+        # Switching back to Demucs restores the saved ramp preference.
+        d.cfg["harmochrono_bed"] = False
+        op_mod.OpenDubApp._update_music_ramp_ui(d)
+        self.assertTrue(d.v_music_ramp.get())
+        self.assertEqual(d.chk_music_ramp.states[-1], ("!disabled",))
 
     def test_music_passthrough_checkbox_updates_engine_and_var(self):
         calls = []
