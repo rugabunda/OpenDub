@@ -127,6 +127,12 @@ MUSIC_GATE_MODEL_URL = ("https://raw.githubusercontent.com/FireRedTeam/FireRedVA
                         "pretrained_models/onnx_models/fireredvad_aed.onnx")
 MUSIC_GATE_CMVN_URL = ("https://raw.githubusercontent.com/FireRedTeam/FireRedVAD/main/"
                        "pretrained_models/onnx_models/cmvn.ark")
+# Optional live music splitter: HarmoChrono (package + sep_base_48k FP16/INT8 weights; weights CC-BY-NC-SA-4.0)
+HARMOCRONO_CACHE_DIR = MODELS_DIR / ".cache" / "harmochrono-hf"
+HARMOCRONO_REPO_ID = "VoVanPhuc/HarmoChrono"
+HARMOCRONO_PACKAGE_SPEC = "harmochrono>=1.2.0"
+HARMOCRONO_MODEL_FILES = ("config.json", "sep_base_48k/model_fp16.onnx", "sep_base_48k/model_int8.onnx")
+HARMOCRONO_DL_LABEL = "~46 MB weights + package"
 VOICES_DIR = ASSETS_DIR / "voices"
 # Every voice is a reference clip for Qwen3-TTS zero-shot voice cloning: the SAME timbre speaks
 # every target language (the language comes from Target language, not from the voice label).
@@ -1410,6 +1416,39 @@ def music_gate_models_ok() -> bool:
             and _file_ok(MUSIC_GATE_CMVN, MUSIC_GATE_CMVN_SIZE))
 
 
+def harmochrono_package_ok() -> bool:
+    """True when the optional `harmochrono` Python package is importable in this environment."""
+    try:
+        import importlib.util
+        return importlib.util.find_spec("harmochrono") is not None
+    except Exception:
+        return False
+
+
+def _harmochrono_cached_path(rel: str):
+    """Path to a cached HarmoChrono snapshot file under the app cache dir, or None."""
+    snaps = HARMOCRONO_CACHE_DIR / "models--VoVanPhuc--HarmoChrono" / "snapshots"
+    try:
+        for snap in snaps.iterdir():
+            p = snap / rel
+            try:
+                if p.is_file() and p.stat().st_size > 0:
+                    return p
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return None
+
+
+def harmochrono_weights_ok() -> bool:
+    return all(_harmochrono_cached_path(rel) is not None for rel in HARMOCRONO_MODEL_FILES)
+
+
+def harmochrono_ready() -> bool:
+    return harmochrono_package_ok() and harmochrono_weights_ok()
+
+
 def components_status(model: str, tts_quant=None) -> dict:
     tts_key = tts_quant_key(tts_quant)
     return {
@@ -1422,6 +1461,7 @@ def components_status(model: str, tts_quant=None) -> dict:
         "diarize": diarize_models_ok(),
         "background": _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE),
         "music_gate": music_gate_models_ok(),
+        "harmochrono": harmochrono_ready(),
     }
 
 
@@ -1435,6 +1475,7 @@ COMPONENT_NAMES = {
     "diarize": "speaker diarization models (polyvoice, ~8.5 MB — voice per speaker)",
     "background": "background voice remover (demucs vocals ONNX, ~158 MB — keep music/noise layer)",
     "music_gate": "FireRedVAD music/speech detector (2.3 MB — pass-through detected music)",
+    "harmochrono": "HarmoChrono splitter (sep_base_48k FP16+INT8, ~46 MB + package — App-mode accompaniment bed)",
 }
 
 
@@ -1620,8 +1661,69 @@ def download_music_gate_models(log, cancel=None) -> bool:
     return ok
 
 
+def download_harmochrono_models(log, cancel=None) -> bool:
+    """Install the optional harmochrono package and cache sep_base_48k FP16 + INT8 weights (~46 MB)."""
+    def cancelled():
+        return cancel is not None and cancel.is_set()
+
+    if harmochrono_ready():
+        return True
+    need_pkg = not harmochrono_package_ok()
+    if not need_pkg:
+        try:
+            import harmochrono  # noqa: F401
+        except Exception:
+            need_pkg = True
+    if need_pkg:
+        if cancelled():
+            return False
+        log("setup: installing HarmoChrono package (~0.06 MB; weights are CC-BY-NC-SA-4.0 non-commercial)…")
+        try:
+            r = _pip_run(_app_python_exe(), ["install", HARMOCRONO_PACKAGE_SPEC], timeout=600)
+        except Exception as e:
+            log(f"setup: HarmoChrono package install failed: {_short_err(e)}")
+            return False
+        if r.returncode != 0:
+            tail = ((getattr(r, "stderr", "") or "") + " " + (getattr(r, "stdout", "") or "")).strip().splitlines()[-2:]
+            log("setup: HarmoChrono package install failed: " + " ".join(tail)[:240])
+            return False
+        try:
+            import harmochrono  # noqa: F401
+        except Exception as e:
+            log(f"setup: HarmoChrono package import failed: {_short_err(e)}")
+            return False
+        log("setup: HarmoChrono package ready ✓")
+
+    missing = [rel for rel in HARMOCRONO_MODEL_FILES if _harmochrono_cached_path(rel) is None]
+    if missing:
+        if cancelled():
+            return False
+        log("setup: downloading HarmoChrono sep_base_48k weights (FP16 + INT8, ~46 MB; CC-BY-NC-SA-4.0)…")
+        try:
+            from huggingface_hub import hf_hub_download
+        except Exception as e:
+            log(f"setup: HarmoChrono download unavailable: {_short_err(e)}")
+            return False
+        for rel in missing:
+            if cancelled():
+                return False
+            try:
+                _with_retries(
+                    f"HarmoChrono {rel} download",
+                    lambda r=rel: hf_hub_download(repo_id=HARMOCRONO_REPO_ID, filename=r,
+                                                  cache_dir=str(HARMOCRONO_CACHE_DIR)),
+                    log, cancel=cancel)
+            except Exception as e:
+                if not cancelled():
+                    log(f"setup: HarmoChrono download failed ({rel}): {_short_err(e)}")
+                return False
+    ok = harmochrono_ready()
+    log("setup: HarmoChrono splitter ready ✓" if ok else "setup: HarmoChrono splitter incomplete")
+    return ok
+
+
 def download_component(key: str, model: str, log, cancel=None, tts_quant=None) -> bool:
-    """Download one missing Setup / Models component (per-row Download button)."""
+    """Download/install one missing Setup / Models component (per-row Download/Install button)."""
     def cancelled():
         return cancel is not None and cancel.is_set()
 
@@ -1746,6 +1848,8 @@ def download_component(key: str, model: str, log, cancel=None, tts_quant=None) -
         return ok
     if key == "music_gate":
         return download_music_gate_models(log, cancel=cancel)
+    if key == "harmochrono":
+        return download_harmochrono_models(log, cancel=cancel)
     if key == "whisper":
         return download_whisper_model(model, log, cancel)
     return False
@@ -1875,6 +1979,8 @@ def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional
             log("setup: background voice remover ready ✓")
     if include_optional and not music_gate_models_ok() and not _cancelled():
         download_music_gate_models(log, cancel=cancel)
+    if include_optional and not harmochrono_ready() and not _cancelled():
+        download_harmochrono_models(log, cancel=cancel)
     st = components_status(model, tts_key)
     miss = [COMPONENT_NAMES.get(k, k) for k in CORE_COMPONENTS if not st.get(k)]
     opt = ([COMPONENT_NAMES.get(k, k) for k, ok in st.items() if not ok and k not in CORE_COMPONENTS]
@@ -8696,7 +8802,7 @@ class OpenDubApp(_TkStub):
         mt_need = not mt_model_ok(mt_key)
         tts_need = not tts_model_ok(tts_key)
         core_missing = [k for k in CORE_COMPONENTS if not st.get(k)]
-        optional_missing = [k for k in ("gender", "diarize", "background", "music_gate") if not st.get(k)]
+        optional_missing = [k for k in ("gender", "diarize", "background", "music_gate", "harmochrono") if not st.get(k)]
         lines = []
         for k, ok in st.items():
             label = (f"Qwen3-TTS {tts_key} backbone ({tts_spec['dl']})" if k == "tts_model"
@@ -8747,6 +8853,8 @@ class OpenDubApp(_TkStub):
                     parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
                 if not st.get("music_gate"):
                     parts.append("FireRedVAD music/speech detector (~2.3 MB)")
+                if not st.get("harmochrono"):
+                    parts.append("HarmoChrono splitter (~46 MB weights + ~0.06 MB package; CC-BY-NC-SA-4.0)")
             if mt_need:
                 parts.append(f"translator model {mt_spec['label']} ({mt_spec['dl']})")
             ans = self._dialog(
@@ -9046,6 +9154,9 @@ class OpenDubApp(_TkStub):
             return [DEMUCS_MODEL]
         if key == "music_gate":
             return [MUSIC_GATE_MODEL, MUSIC_GATE_CMVN]
+        if key == "harmochrono":
+            repo_dir = HARMOCRONO_CACHE_DIR / "models--VoVanPhuc--HarmoChrono"
+            return [repo_dir] if repo_dir.exists() else []
         if key == "whisper":
             try:
                 from huggingface_hub import try_to_load_from_cache
@@ -9076,6 +9187,7 @@ class OpenDubApp(_TkStub):
             "diarize": "speaker diarization models",
             "background": "background voice remover",
             "music_gate": "FireRedVAD music/speech detector",
+            "harmochrono": "HarmoChrono splitter weights (sep_base_48k FP16+INT8)",
         }
         label = labels.get(key, key)
         extra = "\n".join(f"  {t}" for t in targets[:2])
@@ -9217,6 +9329,7 @@ class OpenDubApp(_TkStub):
                 "diarize": "Speaker diarization models (polyvoice, ~8.5 MB)",
                 "background": "Background voice remover (Demucs, ~158 MB)",
                 "music_gate": "FireRedVAD music/speech detector (~2.3 MB)",
+                "harmochrono": "HarmoChrono splitter (sep_base_48k FP16+INT8, ~46 MB + package)",
             }
             if st.get("llama"):
                 try:
@@ -9331,12 +9444,25 @@ class OpenDubApp(_TkStub):
                                "Runs on CPU with the existing onnxruntime (no GPU/VRAM use; ~75-80x realtime). "
                                "Deleting it removes the detector files; 'Pass through music' becomes "
                                "unavailable until Download restores them."),
+                "harmochrono": ("HarmoChrono splitter (~46 MB weights + package)",
+                                "Optional local music splitter for the experimental 'HarmoChrono splitter' "
+                                "checkbox in Engine options (App mode). Install computes/stores the "
+                                "harmochrono package (~0.06 MB) in the app environment and downloads the "
+                                "sep_base_48k FP16 (GPU) + INT8 (CPU fallback) ONNX weights (~46 MB) from "
+                                "Hugging Face.\n\n"
+                                "Streams 10 ms hops at 48 kHz stereo: plays the accompaniment stem under the "
+                                "continuous dub at Bg (ducked 25% while TTS speaks), while original app audio "
+                                "still handles 'Pass through music'; Demucs is paused while HarmoChrono is on. "
+                                "Prefers GPU FP16 + CUDA Graph via the app-local onnxruntime overlay, falls back "
+                                "to CPU INT8.\n\n"
+                                "Weights are CC-BY-NC-SA-4.0 (non-commercial). Deleting removes the cached "
+                                "weights; the feature stays unavailable until Install downloads them again."),
             }
 
-            def add_download_button(inner, cmd, disabled=False):
+            def add_download_button(inner, cmd, disabled=False, text="Download"):
                 box = tk.Frame(inner, bg="#d32f2f")
                 box.pack(side="right")
-                tk.Button(box, text="Download", command=cmd,
+                tk.Button(box, text=text, command=cmd,
                           state=("disabled" if disabled else "normal"),
                           bg=P["field"], fg=P["fg"],
                           activebackground=P.get("btn_act", P["field"]), activeforeground=P["fg"],
@@ -9344,7 +9470,7 @@ class OpenDubApp(_TkStub):
                           padx=7, pady=1, font=(UI_FAMILY, 8)).pack(padx=1, pady=1)
 
             order = ["llama", "__tts__", "tts_mmproj", "voice_ref", "__whisper__",
-                     "__translator__", "gender", "diarize", "background", "music_gate"]
+                     "__translator__", "gender", "diarize", "background", "music_gate", "harmochrono"]
             disp_to_key = {}
             key_to_disp = {}
             for key in MT_MODELS:
@@ -9514,7 +9640,8 @@ class OpenDubApp(_TkStub):
                                  font=(UI_FAMILY, 8)).pack(side="right", padx=(0, 6))
                     add_download_button(inner,
                                         lambda k=key: self._component_manager_download(k),
-                                        disabled=any_downloading or setup_busy)
+                                        disabled=any_downloading or setup_busy,
+                                        text=("Install" if key == "harmochrono" else "Download"))
                 if key == "background" and (bg_local_gpu if bg_probe_ready else bg_overlay_present) and bg_install != "installing":
                     ttk.Button(inner, text="Remove GPU runtime",
                                command=self._remove_onnxruntime_gpu,
@@ -10064,6 +10191,21 @@ class OpenDubApp(_TkStub):
     def _on_harmochrono_bed_toggle(self, *_):
         """Experimental App-mode HarmoChrono accompaniment bed toggle (live)."""
         want = bool(self.v_harmochrono_bed.get())
+        if want and not self._ensure_optional_model(
+                "harmochrono", "HarmoChrono splitter", HARMOCRONO_DL_LABEL):
+            try:
+                self.v_harmochrono_bed.set(False)
+            except Exception:
+                pass
+            self.cfg["harmochrono_bed"] = False
+            if self.engine is not None:
+                try:
+                    self.engine.cfg["harmochrono_bed"] = False
+                    self.engine.set_harmochrono_bed(False)
+                except Exception:
+                    pass
+            self._save_cfg()
+            return
         self.cfg["harmochrono_bed"] = want
         if self.engine is not None:
             try:

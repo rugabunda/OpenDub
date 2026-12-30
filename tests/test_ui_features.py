@@ -408,6 +408,42 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("FireRedVAD AED music/speech detector", src)
         self.assertIn('"music_gate"', src)
 
+    def test_harmochrono_component_in_setup_inventory(self):
+        old_cache, old_pkg = op_mod.HARMOCRONO_CACHE_DIR, op_mod.harmochrono_package_ok
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                cache = Path(td) / "harmochrono-hf"
+                snap = cache / "models--VoVanPhuc--HarmoChrono" / "snapshots" / "rev1"
+                op_mod.HARMOCRONO_CACHE_DIR = cache
+                op_mod.harmochrono_package_ok = lambda: True
+                self.assertFalse(op_mod.harmochrono_weights_ok())
+                self.assertFalse(op_mod.components_status("large-v3")["harmochrono"])
+                for rel in op_mod.HARMOCRONO_MODEL_FILES:
+                    p = snap / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(b"abc")
+                self.assertTrue(op_mod.harmochrono_weights_ok())
+                self.assertTrue(op_mod.components_status("large-v3")["harmochrono"])
+                fake = SimpleNamespace(v_model=SimpleNamespace(get=lambda: "large-v3"))
+                targets = op_mod.OpenDubApp._component_delete_targets(fake, "harmochrono")
+                self.assertEqual([Path(x) for x in targets],
+                                 [cache / "models--VoVanPhuc--HarmoChrono"])
+                logs = []
+                self.assertTrue(op_mod.download_component("harmochrono", "large-v3", logs.append))
+                self.assertEqual(logs, [])
+                op_mod.harmochrono_package_ok = lambda: False
+                self.assertFalse(op_mod.harmochrono_ready())
+                st = op_mod.components_status("large-v3")
+                self.assertFalse(st["harmochrono"])
+        finally:
+            op_mod.HARMOCRONO_CACHE_DIR, op_mod.harmochrono_package_ok = old_cache, old_pkg
+        src = inspect.getsource(op_mod.OpenDubApp._refresh_mt_manager)
+        self.assertIn("HarmoChrono splitter (sep_base_48k FP16+INT8, ~46 MB + package)", src)
+        self.assertIn('"harmochrono"', src)
+        self.assertIn('"Install" if key == "harmochrono" else "Download"', src)
+        self.assertIn("CC-BY-NC-SA-4.0", src)
+        self.assertIn("def _ensure_optional_model", (ROOT / "opendub.pyw").read_text(encoding="utf-8"))
+
     def test_after_music_toggle_tied_to_ramp_up(self):
         class _W:
             def __init__(self):
