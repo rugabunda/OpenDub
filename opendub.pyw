@@ -1185,6 +1185,7 @@ DEFAULTS = {
     "mt_moe_cache_mib": None,   # optional manual 30B CUDA MoE GPU expert cache MiB (0 disables; None/"auto" = auto)
     "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
+    "tts_level_match": True,       # match generated dub RMS to captured source chunk active RMS
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
@@ -4260,12 +4261,26 @@ class DubEngine:
             except Exception as e:
                 self.log(f"TTS decode error: {e}")
                 continue
+            level_note = ""
+            if bool(cfg.get("tts_level_match", True)):
+                try:
+                    from audio_level import tts_level_gain
+                    gain, src_r, tts_r = tts_level_gain(au, audio, self.out_sr, 16000)
+                    peak = float(np.max(np.abs(au))) if au.size else 0.0
+                    if peak > 0.0 and peak * gain > 0.98:
+                        gain = 0.98 / peak
+                    if abs(gain - 1.0) > 0.02:
+                        au = (au * np.float32(gain)).astype(np.float32)
+                    level_note = (f" · level {20 * math.log10(max(gain, 1e-6)):+.1f} dB"
+                                  f" (src {20 * math.log10(max(src_r, 1e-6)):.0f} dBFS)")
+                except Exception:
+                    level_note = ""
             if self.stop_ev.is_set():
                 break                    # stopped while TTS was generating: never enqueue after Stop
             self.audio_q.put((au, spoken))
             text_guards.note_emitted(norm)
             mt_part = f" → mt {mt_t:.1f}s" if use_mt else ""
-            self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s | {spoken}")
+            self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s{level_note} | {spoken}")
 
     # ---- background layer: keep the music/noise bed (voices removed) under the dub (App mode) ----
     def _bed_active(self) -> bool:
