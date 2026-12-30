@@ -44,6 +44,7 @@ def _is_wsl() -> bool:
 
 IS_WSL = _is_wsl()
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # hide helper consoles (nvidia-smi, netstat, pip, ...)
+AUDIO_OUTPUT_BUFFER_FRAMES = 4096   # ~85 ms at 48 kHz: absorbs GIL/CPU jitter from chunk VAD/Whisper
 
 if IS_WSL and not os.environ.get("HF_HOME"):
     # WSL convenience: reuse the Windows Hugging Face cache instead of downloading models again
@@ -3264,7 +3265,7 @@ class DubEngine:
             sr = int(dev["defaultSampleRate"])
             ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
             out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
-                         output_device_index=dev["index"], frames_per_buffer=1024)
+                         output_device_index=dev["index"], frames_per_buffer=AUDIO_OUTPUT_BUFFER_FRAMES)
             self._win_pass_out = out
             self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
             layer_gain = RampedLayerGain(1.5, 0.08, 1.0)   # 1.5 s fades/crossfades
@@ -4476,7 +4477,7 @@ class DubEngine:
                         sr = int(dev["defaultSampleRate"])
                         ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
                         out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
-                                     output_device_index=dev["index"], frames_per_buffer=1024)
+                                     output_device_index=dev["index"], frames_per_buffer=AUDIO_OUTPUT_BUFFER_FRAMES)
                         self._win_bed_out = out
                     if bed_fade is None:
                         bed_fade = ExponentialGainRamp(1.5)
@@ -4662,7 +4663,7 @@ class DubEngine:
             self._out_ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
             self.log(f"playback: {dev['name']} ({self.out_sr} Hz)")
             out = p.open(format=pa.paFloat32, channels=self._out_ch, rate=self.out_sr, output=True,
-                         output_device_index=dev["index"], frames_per_buffer=1024)
+                         output_device_index=dev["index"], frames_per_buffer=AUDIO_OUTPUT_BUFFER_FRAMES)
             self._win_out = out
             while not self.stop_ev.is_set():
                 try:
@@ -10714,6 +10715,11 @@ class OpenDubApp(_TkStub):
 
 
 def main():
+    # Let audio/playback threads regain the GIL quickly during synchronous chunk/VAD work.
+    try:
+        sys.setswitchinterval(0.001)
+    except Exception:
+        pass
     if hasattr(sys.stdout, "reconfigure"):
         try:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")

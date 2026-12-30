@@ -408,6 +408,12 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("FireRedVAD AED music/speech detector", src)
         self.assertIn('"music_gate"', src)
 
+    def test_audio_buffers_and_gil_switch_tuned_for_chunk_jitter(self):
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("AUDIO_OUTPUT_BUFFER_FRAMES = 4096", src)
+        self.assertIn("frames_per_buffer=AUDIO_OUTPUT_BUFFER_FRAMES", src)
+        self.assertIn("sys.setswitchinterval(0.001)", src)
+
     def test_harmochrono_component_in_setup_inventory(self):
         old_cache, old_pkg = op_mod.HARMOCRONO_CACHE_DIR, op_mod.harmochrono_package_ok
         try:
