@@ -2994,7 +2994,6 @@ class DubEngine:
         # Always generate candidate-language diagnostics: they are stored in the session buffer and
         # log file; the UI log only displays them when Verbose is enabled (can be toggled later).
         lang_state = LanguageState(cfg.get("lang") or "ar", verbose=True)  # shared locked/unlocked Auto logic
-        mt_bypass_state = False   # same-language translator bypass (also mutes the Demucs bed)
         pending = None      # held short fragment waiting for merge
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
@@ -3205,7 +3204,7 @@ class DubEngine:
                     continue
             use_language, _lock_now = lang_state.prepare_chunk(
                 wm, audio, dur, lang_lock_cfg=self.cfg.get("lang_lock", True), log=self.log,
-                bypass=bool(mt_bypass_state and self.cfg.get("mt_same_lang_bypass")))
+                bypass=bool(self._mt_bypass_ev.is_set() and self.cfg.get("mt_same_lang_bypass")))
             offer_info = lang_state.callback(log=self.log)
             try:
                 tr = transcribe_with_policy(
@@ -3219,9 +3218,11 @@ class DubEngine:
             t2 = time.time()
             # Same-language bypass is evaluated only after language detection/transcription (so it
             # switches when the active source language changes) and stays latched until it changes.
+            # Compare against the live engine event (not a worker-local flag) so an off/on toggle
+            # between chunks re-arms the passthrough immediately on the next chunk.
             bypass_now = bool(should_bypass_mt(lang_state.lang_arg, target_code, self.cfg))
-            if bypass_now != mt_bypass_state:
-                mt_bypass_state = bypass_now
+            bypass_was = bool(self._mt_bypass_ev.is_set())
+            if bypass_now != bypass_was:
                 text_guards.clear_gap()          # stale overlap from the other language is not reused
                 if bypass_now:
                     self._mt_bypass_ev.set()
@@ -8644,9 +8645,9 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         self._ui_log(
-            "same-language MT bypass: on — skip Hy-MT3 and mute Demucs background when detected source matches target"
+            "same-language bypass: on — skip Hy-MT3/TTS and pass through only the selected app (Demucs muted) when source matches target"
             if want else
-            "same-language MT bypass: off — translation routes always use Hy-MT3; Demucs background active"
+            "same-language bypass: off — normal dubbing resumed; Hy-MT3/TTS and Demucs background active"
         )
         self._save_cfg()
 

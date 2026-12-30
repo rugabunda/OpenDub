@@ -113,7 +113,7 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertTrue(d.cfg["mt_same_lang_bypass"])
         self.assertTrue(d.engine.cfg["mt_same_lang_bypass"])
         self.assertEqual(cleared, [])
-        self.assertTrue(any("mute Demucs" in s for s in d.logs))
+        self.assertTrue(any("Demucs muted" in s for s in d.logs))
         self.assertIn("mt_same_lang_bypass", (ROOT / "opendub.pyw").read_text(encoding="utf-8"))
 
     def test_mt_bypass_mutes_background_bed_player(self):
