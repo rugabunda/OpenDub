@@ -1858,9 +1858,10 @@ def download_component(key: str, model: str, log, cancel=None, tts_quant=None) -
     return False
 
 
-def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional=True) -> bool:
+def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional=True,
+                  bg_backend: str = "harmochrono") -> bool:
     """Download everything the app needs that is missing (retries each item, resumable).
-    Returns True when all required items are present."""
+    Only the selected background backend is auto-installed (HarmoChrono default; Demucs optional)."""
     MODELS_DIR.mkdir(exist_ok=True)
     # HF Hub: keep per-request timeouts short so a blocked/firewalled connection fails fast and retries
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "15")
@@ -1969,7 +1970,7 @@ def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional
                     log(f"setup: diarization models download failed: {_short_err(e)}")
             if diarize_models_ok():
                 log("setup: speaker diarization models ready ✓")
-    if include_optional and not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE) and not _cancelled():
+    if include_optional and bg_backend == "demucs" and not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE) and not _cancelled():
         log("setup: downloading background voice remover (demucs vocals, ~158 MB)…")
         try:
             _with_retries("background voice remover download",
@@ -1982,7 +1983,7 @@ def setup_missing(model: str, log, cancel=None, tts_quant=None, include_optional
             log("setup: background voice remover ready ✓")
     if include_optional and not music_gate_models_ok() and not _cancelled():
         download_music_gate_models(log, cancel=cancel)
-    if include_optional and not harmochrono_ready() and not _cancelled():
+    if include_optional and bg_backend == "harmochrono" and not harmochrono_ready() and not _cancelled():
         download_harmochrono_models(log, cancel=cancel)
     st = components_status(model, tts_key)
     miss = [COMPONENT_NAMES.get(k, k) for k in CORE_COMPONENTS if not st.get(k)]
@@ -3249,7 +3250,9 @@ class DubEngine:
         hc_was_running = False
         hc_retry_t = 0.0
         hc_bed_on = False
-        hc_fade = ExponentialGainRamp(0.3)
+        hc_mix = ExponentialGainRamp(0.5)   # 0.5 s crossfade between original layer and HC bed
+        hc_mix.set_immediate(0.0)
+        hc_mix_target = 0.0
         hc_duck = DuckGain()
         hc_win_t = time.monotonic()
         hc_win_n = 0
@@ -3300,15 +3303,17 @@ class DubEngine:
 
                 hc_on = bool(self.cfg.get("harmochrono_bed"))
                 active = self.music_layer_active()
-                hc_wanted = False
+                hard_bypass = bool(self.raw_bypass_active() or self.mt_bypass_active())
+                keep_bg = bool(self.cfg.get("keep_background"))
+                app_mode = (self._target or {}).get("mode") == "app"
+                base_allowed = False
                 try:
                     from harmochrono_live import should_process_harmochrono
-                    hc_wanted = should_process_harmochrono(
-                        hc_on, bool(self.cfg.get("keep_background")),
-                        (self._target or {}).get("mode") == "app",
-                        active, layer_gain.stage == "idle")
+                    base_allowed = should_process_harmochrono(hc_on, keep_bg, app_mode, False, True)
                 except Exception:
-                    hc_wanted = False
+                    base_allowed = False
+                hc_normal_ok = bool(base_allowed and not hard_bypass)
+
                 if hc_on != hc_prev_on:
                     if hc_stream is not None:
                         try:
@@ -3318,17 +3323,33 @@ class DubEngine:
                     hc_prev_on = hc_on
                     hc_was_running = False
                     hc_bed_on = False
-                    hc_fade.set_immediate(0.0)
+                    hc_mix_target = 0.0
+                    hc_mix.set_immediate(0.0)
                     hc_duck.reset()
+
+                if hard_bypass:
+                    hc_bed_target = 0.0
+                else:
+                    hc_bed_target = 1.0 if (hc_normal_ok and not active
+                                            and not self.music_handoff_active()) else 0.0
+                if hc_bed_target != hc_mix_target:
+                    hc_mix_target = hc_bed_target
+                    if hard_bypass:
+                        hc_mix.set_immediate(0.0)
+                    else:
+                        hc_mix.ramp_to(hc_mix_target, sr)
+                hc_mix_active = bool(hc_bed_target > 0.0 or hc_mix.current > 1e-5
+                                     or hc_mix.remain > 0)
+                hc_wanted = bool(hc_normal_ok and hc_mix_active)
                 if not hc_wanted and hc_was_running:
-                    # Original layer / bypass / fade-out is active: keep this audio thread light;
-                    # restart the streaming separator fresh when the accompaniment bed is needed.
+                    # Original layer / bypass is active and crossfade ended: stop HC until needed.
                     if hc_stream is not None:
                         try:
                             hc_stream.reset()
                         except Exception:
                             pass
                     hc_was_running = False
+
                 hc_acc = None
                 hc_voc = None
                 if hc_wanted:
@@ -3359,6 +3380,8 @@ class DubEngine:
 
                 layer_out = None
                 duck_active = False
+                # HarmoChrono mode uses a short 0.5 s layer fade to match the HC bed crossfade.
+                layer_gain.fade_out_s = 0.5 if hc_on else 1.5
                 if active or layer_gain.stage != "idle":
                     try:
                         ramp_enabled = (bool(self.cfg.get("music_passthrough"))
@@ -3391,47 +3414,40 @@ class DubEngine:
                         duck_prev = duck_active
                         self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
                                  f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
-
                 if layer_out is not None:
-                    if hc_bed_on:
-                        hc_bed_on = False
-                        hc_fade.set_immediate(0.0)
-                        hc_duck.reset()
                     layer_out = duck_gain.process(layer_out, sr, duck_active)
-                    out.write(layer_out.astype(np.float32).tobytes())
-                else:
-                    if layer_gain.stage == "idle" and not active:
-                        duck_gain.reset()
-                        duck_prev = False
-                    hc_bed_allowed = bool(
-                        hc_on and self.cfg.get("keep_background")
-                        and (self._target or {}).get("mode") == "app"
-                        and not self.audio_bypass_active() and not self.music_handoff_active()
-                        and hc_acc is not None and len(hc_acc) > 0)
-                    if hc_bed_allowed:
-                        if not hc_bed_on:
-                            hc_bed_on = True
-                            hc_fade.set_immediate(0.0)
-                            hc_fade.ramp_to(1.0, sr)
-                        bed = hc_acc
-                        if sr != 48000:
-                            bed = resample_poly(bed, sr, 48000, axis=0).astype(np.float32)
-                        if ch == 1:
-                            bed = bed.mean(axis=1, keepdims=True)
-                        elif ch >= 2:
-                            bed = bed[:, :2]
-                        bed = hc_fade.apply(bed)
-                        if bed is not None:
-                            bed = bed * np.float32(self.bed_volume)
-                            hc_duck_active = bool(self.playing.is_set() and not self.raw_bypass_active()
-                                                  and not self.mt_bypass_active())
-                            bed = hc_duck.process(bed, sr, hc_duck_active)
-                            out.write(bed.astype(np.float32).tobytes())
+                elif layer_gain.stage == "idle" and not active:
+                    duck_gain.reset()
+                    duck_prev = False
+
+                hc_bed_out = None
+                if (hc_on and hc_normal_ok and hc_mix_active and hc_acc is not None
+                        and len(hc_acc) > 0):
+                    bed = hc_acc
+                    if sr != 48000:
+                        bed = resample_poly(bed, sr, 48000, axis=0).astype(np.float32)
+                    if ch == 1:
+                        bed = bed.mean(axis=1, keepdims=True)
+                    elif ch >= 2:
+                        bed = bed[:, :2]
+                    bed = hc_mix.apply(bed)
+                    if bed is not None:
+                        bed = bed * np.float32(self.bed_volume)
+                        bed_duck_active = bool(self.playing.is_set() and not self.raw_bypass_active()
+                                               and not self.mt_bypass_active())
+                        bed = hc_duck.process(bed, sr, bed_duck_active)
+                        hc_bed_out = bed
+                hc_bed_on = hc_bed_out is not None
+
+                if layer_out is not None or hc_bed_out is not None:
+                    if layer_out is not None and hc_bed_out is not None:
+                        n = min(len(layer_out), len(hc_bed_out))
+                        mixed = np.clip(layer_out[:n] + hc_bed_out[:n], -1.0, 1.0).astype(np.float32)
+                    elif layer_out is not None:
+                        mixed = layer_out.astype(np.float32)
                     else:
-                        if hc_bed_on:
-                            hc_bed_on = False
-                            hc_fade.set_immediate(0.0)
-                            hc_duck.reset()
+                        mixed = hc_bed_out.astype(np.float32)
+                    out.write(mixed.tobytes())
 
                 if hc_on and hc_acc is not None and len(hc_acc):
                     try:
@@ -8853,9 +8869,15 @@ class OpenDubApp(_TkStub):
         mt_need = not mt_model_ok(mt_key)
         tts_need = not tts_model_ok(tts_key)
         core_missing = [k for k in CORE_COMPONENTS if not st.get(k)]
-        optional_missing = [k for k in ("gender", "diarize", "background", "music_gate", "harmochrono") if not st.get(k)]
+        bg_harmo = self._bg_backend_is_harmo()
+        bg_key = "harmochrono" if bg_harmo else "background"
+        optional_missing = [k for k in ("gender", "diarize", "music_gate") if not st.get(k)]
+        if not st.get(bg_key):
+            optional_missing.append(bg_key)
         lines = []
         for k, ok in st.items():
+            if k in ("background", "harmochrono") and k != bg_key:
+                continue
             label = (f"Qwen3-TTS {tts_key} backbone ({tts_spec['dl']})" if k == "tts_model"
                      else COMPONENT_NAMES.get(k, k) + (f" [{model}]" if k == "whisper" else ""))
             lines.append(("✓ " if ok else "✗ ") + label)
@@ -8900,12 +8922,12 @@ class OpenDubApp(_TkStub):
                     parts.append("gender voice classifier (~0.6 MB)")
                 if not st.get("diarize"):
                     parts.append("speaker diarization models (~8.5 MB; polyvoice, Python 3.12)")
-                if not st.get("background"):
-                    parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
                 if not st.get("music_gate"):
                     parts.append("FireRedVAD music/speech detector (~2.3 MB)")
-                if not st.get("harmochrono"):
+                if bg_harmo and not st.get("harmochrono"):
                     parts.append("HarmoChrono splitter (~46 MB weights + ~0.06 MB package; CC-BY-NC-SA-4.0)")
+                if not bg_harmo and not st.get("background"):
+                    parts.append("background voice remover (demucs vocals ONNX, ~158 MB)")
             if mt_need:
                 parts.append(f"translator model {mt_spec['label']} ({mt_spec['dl']})")
             ans = self._dialog(
@@ -8927,7 +8949,8 @@ class OpenDubApp(_TkStub):
             ok = False
             try:
                 ok = setup_missing(model, self._ui_log, cancel=cancel, tts_quant=tts_key,
-                                   include_optional=include_optional)
+                                   include_optional=include_optional,
+                                   bg_backend=("harmochrono" if bg_harmo else "demucs"))
                 if ok and download_mt_too and not cancel.is_set() and not mt_model_ok(mt_key):
                     ok = download_mt_model(self._ui_log, cancel=cancel, key=mt_key)
             except Exception as e:
@@ -9737,7 +9760,9 @@ class OpenDubApp(_TkStub):
             tk.Label(foot, text=status_text, bg=P["bg"], fg=P["fg"],
                      font=(UI_FAMILY, 8)).pack(side="left")
             ttk.Button(foot, text="Close", command=self._close_mt_manager).pack(side="right")
-            if (any(not ok for ok in st.values()) or not whisper_cached(whisper_active)
+            bg_selected_ok = st.get("harmochrono" if bg_backend_harmo else "background")
+            other_missing = any(not ok for k, ok in st.items() if k not in ("background", "harmochrono"))
+            if (other_missing or not bg_selected_ok or not whisper_cached(whisper_active)
                     or not mt_model_ok(active) or not tts_ok):
                 busy = any_downloading or setup_busy
                 ttk.Button(foot, text="Download all missing models",
