@@ -143,6 +143,15 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **`scripts/mt_glossary.py`:** matching now sorts entries longest-source-first with span de-duplication (overlapping shorter terms suppressed when a longer term matches that span; non-overlapping entries still all match) and uses Arabic clitic-aware boundaries: optional 1–2 leading proclitics from `و/ف/ب/ل/ك` plus optional `ال` (`بمسيرات`, `والمسيرات`, `بالمسيرات`, `للمسيرات` match `مسيرات`; `خمسيرات`, `مسيراته`, `المسيراتية`, `مسيراتنا` do not). Existing diacritic/tatweel/case normalization, 12-entry/400-char caps, and byte-identical unmatched prompt are preserved. Unit tests extended in `tests/test_mt_glossary.py`; full suite **157/157 pass** (CUDA hidden).
 - **Not yet done:** proper-noun mining (`scripts/mine_glossary.py`), corpus false-hit check, and GPU MT validation on holdout.
 
+### N. Untouched-capture validation: B7 large-v3 live transcribe + B8 guard replay (2026-12-29)
+
+- **Method:** OpenDub stopped / GPU idle; ran B7 `large-v3` `--task transcribe --language auto` on three captures not used for B0–B6 tuning: **live2** (40 min, `debug-live2-20261227-1649`), **live3** (30 min, `debug-live3-20261227-1805`), **live6** (60 min, `debug-live6-20261227-2101`). Then CPU-only B8 guard replay via `scripts/replay_saved_guards.py` (no ASR rerun). Artifacts: `recordings/window-b-20261229/untouched/` (`B7_large-v3_live_transcribe_live{2,3,6}.json`, `B8_guard_replay.json`, `untouched_summary.json`).
+- **Results:**
+  - **live2** (267 chunks): B7 **267 emitted, 26 overlap-removed, 0 empty/dup/labels**; Whisper mean .653 s / p95 1.028. B8 changes **0**.
+  - **live3** (203 chunks): B7 **186 emitted, 15 empty, 15 overlap-removed, 2 duplicate-skipped, 1 retry**; B8 drops **2 CTA labels** (1002.10 s, 1433.94 s) → **184 emitted**, all other decisions unchanged.
+  - **live6** (393 chunks): B7 **359 emitted, 33 empty, 50 overlap-removed, 1 duplicate-skipped, 1 repetition-collapsed**; B8 drops **8 label chunks** (7 emitted: CTA 1257.34/1450.06/3159.44/3355.58 s + credit 1293.34/1329.34/3514.34 s; plus 1 duplicate-status CTA at 1477.06 s) → **352 emitted**, all other decisions unchanged.
+- **Interpretation:** B8's label guard generalizes to untouched captures: **10 additional exact label chunks removed across live3/live6, zero normal text changed**. live2 had no pure labels. Remaining validation gap: a **different external stream family**, plus live1/overnight and medium untouched-capture checks.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:
