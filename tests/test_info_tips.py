@@ -73,6 +73,8 @@ class InfoTipsTests(unittest.TestCase):
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertNotIn("INFO_TIPS = {", src)
         self.assertIn("INFO_TIPS", src)
+        self.assertIn("mt_moe_cache_mib", src)
+        self.assertIn("https://github.com/rugabunda/OpenDub/issues", src)
 
 
 if __name__ == "__main__":

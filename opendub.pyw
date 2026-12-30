@@ -8091,6 +8091,11 @@ class OpenDubApp(_TkStub):
                                "and is too tight. Best on 16 GB+ with large-v3.\n"
                                "- 30B-A3B Q4_K_M (~18.17 GiB MoE): CUDA uses CPU experts + auto GPU cache "
                                "(90-94% VRAM). Live on 12 GB (~1.3-1.6 s/chunk); faster on 24 GB+.\n\n"
+                               "30B tuning tip: 12 GB is measured; 16/24/32 GB cache sizes are formula estimates. "
+                               "For your GPU, edit mt_moe_cache_mib in opendub-config.json while OpenDub is closed "
+                               "(e.g. 256, 512, 0; multiple of 128; null = auto), then start dubbing. Please report "
+                               "what works or fails at https://github.com/rugabunda/OpenDub/issues with GPU, VRAM, "
+                               "cache MiB, peak VRAM and latency.\n\n"
                                "Larger models fixed drones/headlines in testing without a glossary. Selection "
                                "is saved as mt_model and applies on next Start.\n\n"
                                "Glossary: models/mt_glossary.txt (source term = target term)."),

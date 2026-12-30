@@ -192,3 +192,12 @@ A community summary for “Hy-MT3-30B on Windows 12 GB VRAM + 64 GB RAM” was r
 ## Addendum (2026-12-29, user-reported live measurement)
 
 - **Hy-MT3-7B Q4_K_M works live on 12 GB when Whisper medium is selected:** user-reported live session at **93.79% VRAM** (with Qwen3-TTS Q8_0 + background separator). The 98.7% full-GPU 7B figure above used `large-v3`; with `medium`, 7B fits 12 GB. Setup / Models info cards (Whisper + translator) and README now note this: 12 GB with Whisper medium is viable for 7B, while 16 GB+ with `large-v3` remains the recommended 7B configuration.
+
+## 8. Manual cache tuning for other GPUs (field reports wanted)
+
+The automatic 30B-A3B CUDA cache is measured on 12 GB; the 16/24/32 GB sizes are formula estimates from that machine. Users can override the GPU expert cache in `opendub-config.json` (app folder, edit while OpenDub is closed):
+
+- `"mt_moe_cache_mib": null` or `"auto"` — automatic VRAM-budget sizing (default).
+- `"mt_moe_cache_mib": 640` — manual cache in MiB, rounded/clamped to 128 MiB steps (`0`–`16384`; `0` disables the GPU expert cache for maximum headroom). Applies on next translator start.
+
+Try values in 128–256 MiB steps while watching continuous peak VRAM (keep peak ≤ ~94% with desktop/browser headroom). Please report what works or fails at **https://github.com/rugabunda/OpenDub/issues** and include GPU model, total VRAM, cache MiB, peak VRAM, chunk latency/tok/s, Whisper/TTS settings, and whether it was live dubbing or standalone.
