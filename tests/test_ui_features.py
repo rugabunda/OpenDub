@@ -178,7 +178,7 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("chk_music_passthrough", src)
         self.assertNotIn("music gate: skipping dubbing for", src)
         self.assertIn("def _music_gate_worker", src)
-        self.assertIn("gate_muted = self.music_gate_active()", src)
+        self.assertIn("adding original app music under continuous dub", src)
 
     def test_bypass_keeps_silent_sink_and_uses_selected_pid_passthrough(self):
         calls = []
