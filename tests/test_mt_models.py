@@ -4,9 +4,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from mt_models import (  # noqa: E402
-    DEFAULT_MT_MODEL, MT_MODELS, format_size, live_stack_peak_mib, moe_cache_mib,
-    moe_full_gpu_fits, moe_full_gpu_required_mib, mt_extra_args, mt_model_display_key,
-    mt_model_key, mt_model_meta,
+    DEFAULT_MT_MODEL, GPU_DEMUCS_PEAK_MIB, MT_MODELS, demucs_gpu_fits_stack, format_size,
+    live_stack_peak_mib, moe_cache_mib, moe_full_gpu_fits, moe_full_gpu_required_mib,
+    mt_extra_args, mt_model_display_key, mt_model_key, mt_model_meta,
 )
 
 
@@ -63,6 +63,27 @@ class MTModelsTests(unittest.TestCase):
         self.assertEqual(moe_cache_mib(8192, 8286), 0)
         self.assertEqual(moe_cache_mib(None, 8286), 0)
         self.assertEqual(moe_cache_mib(0, 8286), 0)
+        # GPU Demucs (~8.4 GB peak) is reserved; 12 GB small/IQ4 budget becomes 0, 24 GB is reduced.
+        self.assertEqual(GPU_DEMUCS_PEAK_MIB, 8394)
+        self.assertEqual(moe_cache_mib(12288, 4858, demucs_gpu=True), 0)
+        self.assertEqual(moe_cache_mib(24576, 8286, demucs_gpu=True), 3840)
+        self.assertEqual(moe_cache_mib(24576, 4858, demucs_gpu=True), 7168)
+        self.assertEqual(moe_cache_mib(32768, 8286, demucs_gpu=True), 10240)
+
+    def test_demucs_gpu_fits_stack_with_30b(self):
+        self.assertFalse(demucs_gpu_fits_stack(12288, 4858, "30B_A3B_Q4_K_M"))
+        self.assertFalse(demucs_gpu_fits_stack(16384, 4858, "30B_A3B_Q4_K_M"))
+        self.assertTrue(demucs_gpu_fits_stack(24576, 4858, "30B_A3B_Q4_K_M"))
+        self.assertTrue(demucs_gpu_fits_stack(24576, 8286, "30B_A3B_Q4_K_M"))
+        # Full GPU 30B + GPU Demucs does not fit on 32 GB; dense translators keep old behavior.
+        self.assertFalse(demucs_gpu_fits_stack(32768, 8286, "30B_A3B_Q4_K_M", full_gpu=True))
+        self.assertTrue(demucs_gpu_fits_stack(49152, 8286, "30B_A3B_Q4_K_M", full_gpu=True))
+        self.assertTrue(demucs_gpu_fits_stack(12288, 8286, "Q8_0"))
+        self.assertEqual(
+            mt_extra_args("30B_A3B_Q4_K_M", build="cuda-13.5", total_vram_mb=24576,
+                          reserve_mb=8286, demucs_gpu=True),
+            ["-ngl", "99", "-cmoe", "-lm", "none", "--moe-cache-cpu-share", "0.6",
+             "--moe-cache-mib", "3840"])
 
     def test_moe_full_gpu_fit_and_args(self):
         self.assertEqual(moe_full_gpu_required_mib("30B_A3B_Q4_K_M", 8286), 19624 + 8286)

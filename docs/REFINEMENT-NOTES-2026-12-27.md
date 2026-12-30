@@ -11,11 +11,12 @@
 - **External / different-stream holdout and noisy code-switch AUTO test** — needs suitable future live/third-party audio; clean English↔Arabic switches were tested live, noisy code-switch remains untested. Trigger: a fresh stream/capture.
 - **Uncaptured live misses `18:00:41` / `18:36:20`** — audio was never captured; cannot be re-probed. Trigger: future occurrence with rolling capture.
 - **Overnight 8 h capture / longer live bypass soak** — needs a long live feed/session; optional until then.
+- **GPU Demucs + 30B cache budget fix (2026-12-30):** 30B auto cache was ignoring GPU Demucs (~8.4 GB peak), so 12 GB + small + IQ4_XS selected 4096 MiB while CUDA Demucs loaded and starved the translator (20 s timeout at 23:50:41). Fixed: `GPU_DEMUCS_PEAK_MIB=8394` is added to the live reserve for auto cache/full-GPU fit when GPU Demucs is enabled; GPU Demucs is greyed out in Setup / Models and auto-falls back to CPU when it cannot coexist with the selected stack (30B needs 24 GB+ for GPU Demucs; full-GPU 30B + GPU Demucs needs ~36 GB). 24 GB Q8+large + GPU Demucs auto cache = 3840 MiB; 32 GB+ capped at 10240 MiB default. Tests updated to 182/182. Installed app not restarted while user tests; sync pending.
 
 **Open / actionable by us (controllable; not auto-started unless requested):**
 
 - **0.6 / 0.8 MT temperature sweep** — only 0.0, 0.3, 0.7 tested; default stays 0.7; deferred by user choice so far.
-- **Longer 30B 640-vs-384 cache benchmark / 384 re-soak** — 640 kept; optional future idle-GPU run.
+- **Longer 30B cache benchmark** — deferred by user (60-minute run as-is already done; 640 MiB kept for large-v3, 4096 default for small/IQ4 after CPU Demucs fallback).
 - **Glossary mining / entity-term corpus work** — deferred long-term/community idea; `models/mt_glossary.txt` absent.
 - **GPU Demucs “Use GPU” visual UI click test** — backend install/remove/inference verified and overlay installed; optional UI check remains (config stays CPU because ~8.4 GB peak does not fit with 30B + large-v3 on 12 GB).
 - **Lyric-dubbing future opt-in** — design/implementation candidate after validated vocal-stem gating; default remains background music.

@@ -70,6 +70,9 @@ class _DummyApp:
     def _start_bg_gpu_install(self):
         op_mod.OpenDubApp._start_bg_gpu_install(self)
 
+    def _bg_gpu_compatible(self):
+        return True
+
 
 def _fake_result(rc=0, out="", err=""):
     return SimpleNamespace(returncode=rc, stdout=out, stderr=err)

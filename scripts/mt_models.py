@@ -74,6 +74,7 @@ MOE_CACHE_VRAM_DEFAULTS_MIB = (
 )
 MOE_FULL_GPU_OVERHEAD_MIB = 1024
 MOE_FULL_GPU_HEADROOM_MIB = 512
+GPU_DEMUCS_PEAK_MIB = 8394        # measured Demucs CUDA peak (incl. desktop; needs ~8.4 GB free)
 
 
 MT_MODEL_DISPLAY_KEYS = {
@@ -157,11 +158,14 @@ def normalize_moe_cache_override(value, max_mib=MOE_CACHE_MAX_MIB,
 
 
 def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT,
-                  base_mib=MOE_BASE_VRAM_MIB, max_mib=MOE_CACHE_MAX_MIB, override_mib=None) -> int:
+                  base_mib=MOE_BASE_VRAM_MIB, max_mib=MOE_CACHE_MAX_MIB, override_mib=None,
+                  demucs_gpu=False) -> int:
     """GPU expert-cache MiB for the 30B MoE, filling the VRAM target without crowding live use.
 
     `override_mib` (config `mt_moe_cache_mib`) wins when set to a number (including 0 to
-    disable the GPU expert cache); None/'auto' uses the automatic VRAM-target formula.
+    disable the GPU expert cache); None/'auto' uses the automatic VRAM budget. `demucs_gpu`
+    adds the measured ~8.4 GB Demucs CUDA peak to the reserve; the conservative tier defaults
+    are also capped by the remaining budget so the cache never crowds GPU Demucs/the live stack.
     """
     ov = normalize_moe_cache_override(override_mib, max_mib=max_mib)
     if ov is not None:
@@ -172,35 +176,41 @@ def moe_cache_mib(total_vram_mb, reserve_mb=None, target_pct=MOE_VRAM_TARGET_PCT
         return 0
     if total <= 0:
         return 0
-    for min_vram, default_cache in MOE_CACHE_VRAM_DEFAULTS_MIB:
-        if total >= min_vram:
-            return max(0, min(int(default_cache), int(max_mib)))
     try:
         reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB if reserve_mb is None else reserve_mb)
+        if demucs_gpu:
+            reserve += float(GPU_DEMUCS_PEAK_MIB)
         target = float(target_pct)
         base = float(base_mib)
     except Exception:
         return 0
     budget = total * target / 100.0 - reserve - base
     if budget < MOE_CACHE_STEP_MIB:
-        return 0
-    cache = int(budget // MOE_CACHE_STEP_MIB) * MOE_CACHE_STEP_MIB
-    return max(0, min(cache, int(max_mib)))
+        formula = 0
+    else:
+        formula = int(budget // MOE_CACHE_STEP_MIB) * MOE_CACHE_STEP_MIB
+    formula = max(0, min(formula, int(max_mib)))
+    for min_vram, default_cache in MOE_CACHE_VRAM_DEFAULTS_MIB:
+        if total >= min_vram:
+            return max(0, min(int(default_cache), formula))
+    return formula
 
 
-def moe_full_gpu_required_mib(key="30B_A3B_Q4_K_M", reserve_mb=None) -> int:
+def moe_full_gpu_required_mib(key="30B_A3B_Q4_K_M", reserve_mb=None, demucs_gpu=False) -> int:
     """Conservative VRAM needed to put all 30B MoE weights on GPU with the live stack."""
     spec = mt_model_meta(key)
     try:
         reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB if reserve_mb is None else reserve_mb)
     except Exception:
         reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB)
+    if demucs_gpu:
+        reserve += float(GPU_DEMUCS_PEAK_MIB)
     reserve_i = int(reserve + (0 if reserve == int(reserve) else 1))
     weights_mib = (int(spec.get("size") or 0) + 1024 * 1024 - 1) // (1024 * 1024)
     return int(weights_mib + MOE_FULL_GPU_OVERHEAD_MIB + reserve_i)
 
 
-def moe_full_gpu_fits(total_vram_mb, reserve_mb=None, key="30B_A3B_Q4_K_M") -> bool:
+def moe_full_gpu_fits(total_vram_mb, reserve_mb=None, key="30B_A3B_Q4_K_M", demucs_gpu=False) -> bool:
     """True when total VRAM covers full-GPU 30B plus live reserve and safety headroom."""
     try:
         total = float(total_vram_mb)
@@ -208,18 +218,42 @@ def moe_full_gpu_fits(total_vram_mb, reserve_mb=None, key="30B_A3B_Q4_K_M") -> b
         return False
     if total <= 0:
         return False
-    return total >= (moe_full_gpu_required_mib(key, reserve_mb) + MOE_FULL_GPU_HEADROOM_MIB)
+    return total >= (moe_full_gpu_required_mib(key, reserve_mb, demucs_gpu) + MOE_FULL_GPU_HEADROOM_MIB)
+
+
+def demucs_gpu_fits_stack(total_vram_mb, reserve_mb=None, key="30B_A3B_Q4_K_M",
+                          full_gpu=False) -> bool:
+    """True when GPU Demucs (~8.4 GB peak) can coexist with the selected translator stack.
+
+    Dense translators keep the existing behavior. For 30B: hybrid requires the 94% live budget
+    to cover TTS/Whisper reserve + Demucs + MoE base; full-GPU requires the full-GPU fit check
+    including Demucs.
+    """
+    if mt_model_meta(key).get("kind") != "moe":
+        return True
+    if full_gpu:
+        return moe_full_gpu_fits(total_vram_mb, reserve_mb, key, demucs_gpu=True)
+    try:
+        total = float(total_vram_mb)
+        reserve = float(DEFAULT_LIVE_STACK_PEAK_MIB if reserve_mb is None else reserve_mb)
+    except Exception:
+        return False
+    if total <= 0:
+        return False
+    return total * MOE_VRAM_TARGET_PCT / 100.0 >= (reserve + GPU_DEMUCS_PEAK_MIB + MOE_BASE_VRAM_MIB)
 
 
 def mt_extra_args(key=None, build=None, total_vram_mb=None, reserve_mb=None,
-                  cache_override_mib=None, full_gpu=False) -> list:
+                  cache_override_mib=None, full_gpu=False, demucs_gpu=False) -> list:
     """Extra llama-server args for the selected translator model and runtime/VRAM budget."""
     spec = mt_model_meta(key)
     is_cuda = str(build or "").strip().lower().startswith("cuda")
     if spec.get("kind") == "moe" and is_cuda:
-        if full_gpu and moe_full_gpu_fits(total_vram_mb, reserve_mb, key or "30B_A3B_Q4_K_M"):
+        if full_gpu and moe_full_gpu_fits(total_vram_mb, reserve_mb, key or "30B_A3B_Q4_K_M",
+                                         demucs_gpu=demucs_gpu):
             return ["-ngl", "99"]
-        cache = moe_cache_mib(total_vram_mb, reserve_mb, override_mib=cache_override_mib)
+        cache = moe_cache_mib(total_vram_mb, reserve_mb, override_mib=cache_override_mib,
+                              demucs_gpu=demucs_gpu)
         args = ["-ngl", "99", "-cmoe", "-lm", "none"]
         if cache > 0:
             args += ["--moe-cache-cpu-share", MOE_CPU_SHARE, "--moe-cache-mib", str(cache)]

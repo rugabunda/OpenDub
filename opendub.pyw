@@ -148,8 +148,9 @@ from config_store import (  # noqa: E402
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
     MT_MODELS, DEFAULT_MT_MODEL, mt_model_key, mt_model_meta, mt_model_display_key,
-    format_size as format_mt_size, MOE_CACHE_MAX_MIB, live_stack_peak_mib, moe_cache_mib,
-    moe_full_gpu_fits, moe_full_gpu_required_mib, mt_extra_args, normalize_moe_cache_override,
+    demucs_gpu_fits_stack, format_size as format_mt_size, GPU_DEMUCS_PEAK_MIB, MOE_CACHE_MAX_MIB,
+    live_stack_peak_mib, moe_cache_mib, moe_full_gpu_fits, moe_full_gpu_required_mib, mt_extra_args,
+    normalize_moe_cache_override,
 )
 from tts_models import (  # noqa: E402
     TTS_MODELS, DEFAULT_TTS_QUANT, TTS_MMPROJ_FILE, TTS_MMPROJ_SIZE, TTS_MMPROJ_REPO,
@@ -2232,12 +2233,13 @@ class MTTServer(_LlamaServer):
         self.launch_detail = ""
         self.cache_override_mib = None
         self.full_gpu = False
+        self.demucs_gpu = False
 
     def HEALTH(self, timeout: float = 1.5) -> bool:
         return mt_healthy(timeout)
 
     def ensure(self, log=print, model_key=None, total_vram_mb=None, reserve_mb=None,
-               cache_override_mib=_MT_UNSET, full_gpu=None) -> bool:
+               cache_override_mib=_MT_UNSET, full_gpu=None, demucs_gpu=None) -> bool:
         key = mt_model_key(model_key or self.model_key)
         spec = mt_model_spec(key)
         self.model_key = key
@@ -2250,6 +2252,8 @@ class MTTServer(_LlamaServer):
             self.cache_override_mib = cache_override_mib
         if full_gpu is not None:
             self.full_gpu = bool(full_gpu)
+        if demucs_gpu is not None:
+            self.demucs_gpu = bool(demucs_gpu)
         self.LABEL = f"starting translator server (llama-server · {spec['label']})…"
         if self.HEALTH():
             if self.loaded_key is None or self.loaded_key == key:
@@ -2280,14 +2284,18 @@ class MTTServer(_LlamaServer):
             reserve = live_stack_peak_mib("large-v3", "Q8_0")
         extra = mt_extra_args(self.model_key, build=build, total_vram_mb=total_vram,
                               reserve_mb=reserve, cache_override_mib=self.cache_override_mib,
-                              full_gpu=self.full_gpu)
+                              full_gpu=self.full_gpu, demucs_gpu=self.demucs_gpu)
         self.launch_detail = ""
         if spec.get("kind") == "moe" and str(build).startswith("cuda"):
-            if self.full_gpu and moe_full_gpu_fits(total_vram, reserve, self.model_key):
+            if self.full_gpu and moe_full_gpu_fits(total_vram, reserve, self.model_key,
+                                                   demucs_gpu=self.demucs_gpu):
                 self.launch_detail = "Full GPU offload (all experts on GPU)"
             else:
-                cache = moe_cache_mib(total_vram, reserve, override_mib=self.cache_override_mib)
+                cache = moe_cache_mib(total_vram, reserve, override_mib=self.cache_override_mib,
+                                      demucs_gpu=self.demucs_gpu)
                 tag = " (manual)" if normalize_moe_cache_override(self.cache_override_mib) is not None else ""
+                if self.demucs_gpu:
+                    tag += " + GPU Demucs reserve"
                 self.launch_detail = (f"MoE CPU experts + {cache} MiB GPU cache{tag}" if cache
                                       else f"MoE CPU experts, no GPU cache{tag}")
         args = [str(exe), "-m", str(self.model_path)] + extra + [
@@ -6835,6 +6843,21 @@ class OpenDubApp(_TkStub):
         if dev == "cuda" and getattr(self, "_bg_gpu_install_state", "idle") == "installing":
             self._ui_log("background voice remover GPU: onnxruntime-gpu install already in progress…")
             return
+        if dev == "cuda" and not self._bg_gpu_compatible():
+            self.cfg["keep_background_device"] = "cpu"
+            if self.engine is not None:
+                try:
+                    self.engine.cfg["keep_background_device"] = "cpu"
+                except Exception:
+                    pass
+            self._ui_log("background separator: GPU (CUDA) needs ~8.4 GB free VRAM and does not fit "
+                         "with the current translator stack — using CPU")
+            self._save_cfg()
+            try:
+                self._refresh_mt_manager()
+            except Exception:
+                pass
+            return
         self.cfg["keep_background_device"] = dev
         if self.engine is not None:
             try:
@@ -7308,10 +7331,52 @@ class OpenDubApp(_TkStub):
     def _mt_model_key(self) -> str:
         return mt_model_key(self.cfg.get("mt_model"))
 
+    def _bg_gpu_wanted(self) -> bool:
+        """True when background separation is enabled and configured for CUDA."""
+        try:
+            return bool(self.cfg.get("keep_background")) and normalize_background_device(
+                self.cfg.get("keep_background_device")) == "cuda"
+        except Exception:
+            return False
+
+    def _bg_gpu_compatible(self, cfg=None) -> bool:
+        """Whether GPU Demucs (~8.4 GB peak) fits alongside the selected TTS/Whisper/translator stack."""
+        c = cfg or self.cfg
+        try:
+            vram = self.hw[0] if getattr(self, "hw", None) else None
+            model = c.get("model") or "large-v3"
+            if cfg is None and getattr(self, "v_model", None) is not None:
+                try:
+                    model = self.v_model.get() or model
+                except Exception:
+                    pass
+            reserve = live_stack_peak_mib(model, tts_quant_key(c.get("tts_quant")))
+            return demucs_gpu_fits_stack(vram, reserve, mt_model_key(c.get("mt_model")),
+                                         full_gpu=bool(c.get("mt_30b_full_gpu", False)))
+        except Exception:
+            return True
+
+    def _enforce_bg_gpu_compat(self, log=None):
+        """Auto-fallback background Demucs to CPU when GPU mode cannot coexist with the stack."""
+        if not self._bg_gpu_wanted() or self._bg_gpu_compatible():
+            return False
+        self.cfg["keep_background_device"] = "cpu"
+        if self.engine is not None:
+            try:
+                self.engine.cfg["keep_background_device"] = "cpu"
+            except Exception:
+                pass
+        (log or self._ui_log)(
+            "background separator: GPU (CUDA) needs ~8.4 GB free VRAM and does not fit with "
+            "the current translator stack — using CPU")
+        return True
+
     def _ensure_mt_server(self, model_key=None) -> bool:
         """Start the selected Hy-MT3 translator model if needed (restarts if model changed)."""
         key = mt_model_key(model_key or self._mt_model_key())
+        self._enforce_bg_gpu_compat()
         reserve = live_stack_peak_mib(self.cfg.get("model") or "large-v3", self._tts_quant_key())
+        demucs_gpu = self._bg_gpu_wanted()
         vram = None
         try:
             hw = getattr(self, "hw", None)
@@ -7325,7 +7390,8 @@ class OpenDubApp(_TkStub):
             ok = self.mt_server.ensure(self._ui_log, model_key=key,
                                        total_vram_mb=vram, reserve_mb=reserve,
                                        cache_override_mib=self.cfg.get("mt_moe_cache_mib"),
-                                       full_gpu=bool(self.cfg.get("mt_30b_full_gpu", False)))
+                                       full_gpu=bool(self.cfg.get("mt_30b_full_gpu", False)),
+                                       demucs_gpu=demucs_gpu)
             if ok and prev != key:
                 detail = getattr(self.mt_server, "launch_detail", "")
                 suffix = f", {detail}" if detail else ""
@@ -7444,6 +7510,7 @@ class OpenDubApp(_TkStub):
         self._startup_checked = True
         if IS_WIN:
             self._repair_stuck_default()
+            self._enforce_bg_gpu_compat()
             try:
                 d = find_silent_sink()
                 self._ui_log(f"silent sink: {d.FriendlyName} ✓" if d is not None else
@@ -7622,6 +7689,7 @@ class OpenDubApp(_TkStub):
         spec = mt_model_spec(key)
         changed = (key != self._mt_model_key()) or (self.cfg.get("mt_model") != key)
         self.cfg["mt_model"] = key
+        self._enforce_bg_gpu_compat()
         self._save_cfg()
         if changed:
             if self.engine is not None:
@@ -7644,6 +7712,7 @@ class OpenDubApp(_TkStub):
         spec = tts_model_spec(key)
         changed = (key != self._tts_quant_key()) or (self.cfg.get("tts_quant") != key)
         self.cfg["tts_quant"] = key
+        self._enforce_bg_gpu_compat()
         self._save_cfg()
         if changed:
             if self.engine is not None:
@@ -7657,6 +7726,7 @@ class OpenDubApp(_TkStub):
         changed = (self.v_model.get() != key) or (self.cfg.get("model") != key)
         self.v_model.set(key)
         self._update_fit()
+        self._enforce_bg_gpu_compat()
         self._save_cfg()
         if changed:
             if self.engine is not None:
@@ -8284,15 +8354,21 @@ class OpenDubApp(_TkStub):
                         bg_cuda_ok = "CUDAExecutionProvider" in set(bg_probe.get("providers") or [])
                         bg_local_gpu, _bg_overlay = _local_gpu_overlay_info(bg_probe)
                         bg_overlay_present = bool(_bg_overlay and _bg_overlay.is_dir())
+                    bg_stack_ok = self._bg_gpu_compatible()
                     bg_gpu_var = tk.BooleanVar(
-                        value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"))
+                        value=(normalize_background_device(self.cfg.get("keep_background_device")) == "cuda"
+                               and bg_stack_ok))
                     self.v_setup_bg_gpu = bg_gpu_var
                     ttk.Checkbutton(inner, text="Use GPU", variable=bg_gpu_var,
                                     command=lambda v=bg_gpu_var: self._on_background_device_toggle(v.get()),
-                                    state=("disabled" if bg_install == "installing" else "normal")
+                                    state=("disabled" if (bg_install == "installing" or not bg_stack_ok) else "normal")
                                     ).pack(side="left", padx=(10, 0))
                     if bg_install == "installing":
                         tk.Label(inner, text="installing onnxruntime-gpu… (see log)",
+                                 bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
+                    elif not bg_stack_ok:
+                        tk.Label(inner, text="GPU Demucs needs ~8.4 GB free VRAM — not available "
+                                             "with the current translator stack (CPU fallback)",
                                  bg=P["field"], fg="#d9a441", font=(UI_FAMILY, 8)).pack(side="left", padx=(6, 0))
                     elif not bg_probe_ready:
                         tk.Label(inner, text="checking CUDA runtime…",
@@ -8368,7 +8444,7 @@ class OpenDubApp(_TkStub):
             self._ui_log(f"models manager error: {_short_err(e)}")
 
     def _setup_moe_cache_info(self):
-        """Return (auto_default_mib, total_vram_mb, reserve_mb, full_gpu_fits) for Setup."""
+        """Return (auto_default_mib, total_vram_mb, reserve_mb, full_gpu_fits, demucs_gpu_active)."""
         try:
             vram = self.hw[0] if getattr(self, "hw", None) else None
         except Exception:
@@ -8377,15 +8453,16 @@ class OpenDubApp(_TkStub):
             reserve = live_stack_peak_mib(self.v_model.get(), self._tts_quant_key())
         except Exception:
             reserve = 8286
+        demucs_gpu = bool(self._bg_gpu_wanted() and self._bg_gpu_compatible())
         try:
-            auto = moe_cache_mib(vram, reserve)
+            auto = moe_cache_mib(vram, reserve, demucs_gpu=demucs_gpu)
         except Exception:
             auto = 0
         try:
-            fits = moe_full_gpu_fits(vram, reserve, "30B_A3B_Q4_K_M")
+            fits = moe_full_gpu_fits(vram, reserve, "30B_A3B_Q4_K_M", demucs_gpu=demucs_gpu)
         except Exception:
             fits = False
-        return int(auto), vram, int(reserve), bool(fits)
+        return int(auto), vram, int(reserve), bool(fits), demucs_gpu
 
     def _build_setup_moe_cache_section(self, parent, P):
         """Custom 30B-A3B MoE cache + full-GPU section shown below Setup / Models for 30B."""
@@ -8393,12 +8470,16 @@ class OpenDubApp(_TkStub):
         sec.pack(side="bottom", fill="x", pady=(6, 0))
         tk.Label(sec, text="30B-A3B MoE GPU cache customization", bg=P["bg"], fg=P["fg"],
                  font=(UI_FAMILY, 10, "bold"), anchor="w").pack(fill="x")
-        auto, vram, reserve, full_fits = self._setup_moe_cache_info()
+        auto, vram, reserve, full_fits, demucs_gpu = self._setup_moe_cache_info()
         cur = normalize_moe_cache_override(self.cfg.get("mt_moe_cache_mib"))
         full_on = bool(self.cfg.get("mt_30b_full_gpu", False)) and full_fits
         gpu_txt = (f"{vram} MiB VRAM" if vram else "VRAM unknown")
         default_txt = (f"Defaults: 12 GB uses the measured live budget ({auto} MiB here); "
                        "16 GB → 4096 MiB; 24 GB → 8192 MiB; 32 GB+ → 10240 MiB.")
+        if demucs_gpu:
+            default_txt += f" GPU Demucs reserve {GPU_DEMUCS_PEAK_MIB} MiB included."
+        elif self._bg_gpu_wanted():
+            default_txt += " GPU Demucs does not fit with this stack — CPU fallback active."
         tk.Label(sec, text=default_txt, bg=P["bg"], fg=P["dim"], font=(UI_FAMILY, 8),
                  justify="left", wraplength=640, anchor="w").pack(fill="x", pady=(2, 0))
         state_txt = ("Full GPU offload" if full_on else
@@ -8434,7 +8515,7 @@ class OpenDubApp(_TkStub):
             variable=self.v_setup_mt_full_gpu, command=self._on_setup_moe_full_gpu_toggle,
             state=("normal" if full_fits else "disabled"))
         self.chk_setup_mt_full_gpu.pack(anchor="w", pady=(6, 0))
-        req = moe_full_gpu_required_mib("30B_A3B_Q4_K_M", reserve)
+        req = moe_full_gpu_required_mib("30B_A3B_Q4_K_M", reserve, demucs_gpu=demucs_gpu)
         if full_fits:
             full_txt = (f"Fits on this GPU: full GPU needs ~{req} MiB + 512 MiB headroom; "
                         "ignores the cache field while checked.")
@@ -8465,7 +8546,7 @@ class OpenDubApp(_TkStub):
             except Exception:
                 pass
         self._save_cfg()
-        auto, _vram, _reserve, _fits = self._setup_moe_cache_info()
+        auto, _vram, _reserve, _fits, _demucs_gpu = self._setup_moe_cache_info()
         if val is None:
             self._ui_log(f"30B MoE cache: automatic default ({auto} MiB for this GPU) — "
                          "applies on next translator start")
@@ -8478,10 +8559,10 @@ class OpenDubApp(_TkStub):
 
     def _on_setup_moe_full_gpu_toggle(self, *_):
         want = bool(self.v_setup_mt_full_gpu.get())
-        _auto, vram, reserve, fits = self._setup_moe_cache_info()
+        _auto, vram, reserve, fits, demucs_gpu = self._setup_moe_cache_info()
         if want and not fits:
             self.v_setup_mt_full_gpu.set(False)
-            req = moe_full_gpu_required_mib("30B_A3B_Q4_K_M", reserve)
+            req = moe_full_gpu_required_mib("30B_A3B_Q4_K_M", reserve, demucs_gpu=demucs_gpu)
             self._ui_log(f"30B full GPU offload unavailable: needs ~{req} MiB + 512 MiB headroom; "
                          f"GPU has {vram or 0} MiB — staying hybrid")
             return
@@ -8497,6 +8578,7 @@ class OpenDubApp(_TkStub):
                          "applies on next translator start")
         else:
             self._ui_log("30B full GPU offload: off — hybrid CPU experts + GPU cache")
+        self._enforce_bg_gpu_compat()
         try:
             self._refresh_mt_manager()
         except Exception:
@@ -8956,6 +9038,7 @@ class OpenDubApp(_TkStub):
             return
         if self.engine_busy:
             return
+        self._enforce_bg_gpu_compat()
         cfg = self._collect_cfg()
         if cfg.get("capture_mode") == "app" and not cfg.get("app_pid"):
             self._dialog("OpenDub", "App mode: pick the stream app from the list (or use System loopback).")
