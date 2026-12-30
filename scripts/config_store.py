@@ -35,6 +35,19 @@ def target_uses_mt(target_code: str, cfg=None) -> bool:
     return bool((cfg or {}).get("english_via_mt", True))
 
 
+RECORD_MODES = ("off", "output", "hear")
+
+
+def record_mode_value(value) -> str:
+    """Normalize recording mode: 'off' | 'output' (dub voice only) | 'hear' (full output mix)."""
+    s = str(value or "").strip().lower().replace("_", " ").replace("-", " ")
+    if s in ("hear", "what you hear", "what you hear (full mix)", "full", "mix", "full mix"):
+        return "hear"
+    if s in ("output", "record output", "on", "true", "1", "yes"):
+        return "output"
+    return "off"
+
+
 SAME_LANG_BYPASS_MODES = ("off", "bypass")
 SAME_LANG_BYPASS_LABELS = {
     "off": "Off",
@@ -86,7 +99,15 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
         cfg[k] = _as_float(cfg.get(k), defaults[k])        # bad values in the JSON never crash startup
     cfg["auto_update"] = bool(cfg.get("auto_update", False))
     cfg["log_to_file"] = bool(cfg.get("log_to_file", False))
-    cfg["record_output"] = bool(cfg.get("record_output", False))
+    raw_mode = raw.get("record_mode") if isinstance(raw, dict) else None
+    if raw_mode is not None:
+        mode = record_mode_value(raw_mode)
+    elif isinstance(raw, dict) and "record_output" in raw:
+        mode = "output" if bool(raw.get("record_output")) else "off"   # legacy bool migration
+    else:
+        mode = record_mode_value(cfg.get("record_mode", "off"))
+    cfg["record_mode"] = mode
+    cfg["record_output"] = mode != "off"
     cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
     cfg["use_overlap"] = bool(cfg.get("use_overlap", True))
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)

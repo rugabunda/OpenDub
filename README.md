@@ -302,10 +302,12 @@ Whisper transcription uses base-audio VAD prechecking (<1.0 s speech skipped; B8
 
 ### Output recording
 
-- **Record output** (checkbox beside **Start/Stop**, below the status line): records the dubbed playback voice (mono 48 kHz 16-bit WAV, after **Vol**) to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav`. The recording timeline is continuous realtime (silence gaps included).
-- Toggling it on during a dub includes up to **15 s of pre-roll** already played; toggling off or stopping dubbing finalizes the file and logs its path.
+- **Recording drop menu** (beside **Start/Stop**, below the status line, with an **(i)** card): **Off**, **Record output**, or **What you Hear**.
+  - **Record output:** records only the dubbed playback voice (mono 48 kHz 16-bit WAV, after **Vol**) to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav`. The recording timeline is continuous realtime (silence gaps included); the background music/noise bed and original-music pass-through layer are not included.
+  - **What you Hear:** records the final mixed output of the selected playback device — dub voice, original-music pass-through layer, and Demucs bed exactly as heard — via Windows WASAPI loopback (mono 48 kHz 16-bit WAV, same `OpenDub-output-YYYYMMDD-HHMMSS` name and JSON/SRT/VTT sidecars). 15 s pre-roll is included only when available from the current session (continuous dub pre-roll is preserved for **Record output**).
+- Choosing a recording mode while dubbing starts/stops recording immediately; stopping dubbing or switching off finalizes the file and logs its path.
 - Sidecars share the recording name: `.json` (settings metadata + cue timestamps), `.srt`, and `.vtt` with chunk-level transcript timing aligned to the WAV timeline.
-- The checkbox state persists via `record_output` (default off). The background music/noise bed is not mixed into the recording. Playback speed is applied to the recorded dub audio (the `.json` metadata includes `playback_speed`).
+- The mode persists via `record_mode` (`"off"` / `"output"` / `"hear"`, default `"off"`; legacy `record_output` bool remains supported and migrates to `"output"`). Playback speed is applied to recorded audio (the `.json` metadata includes `playback_speed` and `record_mode`).
 
 ### Window, theme, and server options
 
@@ -396,7 +398,7 @@ Edit `opendub-config.json` by hand **only while OpenDub is closed**; a running i
 | `auto_server` | `true` | Auto-start and watch the local TTS server |
 | `auto_update` | `false` | Automatically install updates found by the periodic checker |
 | `log_to_file` | `false` | Write the session log to `logs/OpenDub-v<version>-YYYYMMDD-HHMMSS.log` (latest 30 kept); footer **Log to file** toggle saves the current session when turned on |
-| `record_output` | `false` | **Record output** checkbox beside Start/Stop: record the dub voice output to `recordings/OpenDub-output-YYYYMMDD-HHMMSS.wav` with 15 s pre-roll and `.json`/`.srt`/`.vtt` sidecars |
+| `record_mode` / `record_output` | `"off"` / `false` | Recording drop menu: `"off"`, `"output"` (dub voice only; mono WAV + 15 s pre-roll + `.json`/`.srt`/`.vtt`), or `"hear"` (**What you Hear**: final mixed output of the selected playback device via Windows WASAPI loopback, including music pass-through, Demucs bed, and dub). `record_output` is the legacy bool (`record_mode != "off"`; `true` migrates to `"output"`) |
 | `update_repo` / `update_target` | `""` / `""` | Optional explicit source git checkout and installed folder for git/sync updates |
 | `update_manifest_url` | `""` | Portable-install release manifest URL override (default: GitHub `latest.json`; non-portable installs use git updates instead) |
 

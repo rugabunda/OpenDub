@@ -151,8 +151,8 @@ from chunker import (  # noqa: E402
     OverlapState,
 )
 from config_store import (  # noqa: E402
-    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, same_lang_bypass_enabled,
-    same_lang_bypass_mode, should_bypass_mt, target_uses_mt,
+    _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, record_mode_value,
+    same_lang_bypass_enabled, same_lang_bypass_mode, should_bypass_mt, target_uses_mt,
 )
 from mt_glossary import glossary_prompt_prefix, load_glossary  # noqa: E402
 from mt_models import (  # noqa: E402
@@ -1194,7 +1194,8 @@ DEFAULTS = {
     "auto_update": False,      # check at startup + every 4 h and install updates automatically
     "log_to_file": False,      # write session log to logs/OpenDub-v<version>-<date>-<time>.log
     "verbose_log": False,      # opt-in diagnostic log detail (e.g. sub-threshold language candidates)
-    "record_output": False,    # record the dub output to recordings/ with subtitle/JSON sidecars
+    "record_output": False,    # legacy bool: record_mode != "off"
+    "record_mode": "off",      # "off" | "output" (dub voice) | "hear" (full output device mix)
     "update_repo": "",         # optional source git checkout (default: auto-detect / .opendub-build.json)
     "update_target": "",       # optional installed folder override (default: auto-detect)
     "update_manifest_url": "", # portable release manifest URL override (default: GitHub latest.json)
@@ -2515,6 +2516,8 @@ class DubEngine:
         self._music_gate_lock = threading.Lock()
         self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
         self._gate_state = "off"
+        self._hear_mode_ev = threading.Event()   # What you Hear: capture selected playback device loopback
+        self._win_hear_rec = None                # active PortAudio loopback stream for What you Hear
         self._bypass_pass_lock = threading.Lock()
         self._bypass_pass_stop = None
         self._bypass_pass_thread = None
@@ -2873,6 +2876,107 @@ class DubEngine:
         if join and t is not None and t is not threading.current_thread():
             t.join(timeout=timeout)
 
+    def set_record_mode(self, mode):
+        """Update recording mode live: 'off' | 'output' | 'hear' (What you Hear)."""
+        m = record_mode_value(mode)
+        self.cfg["record_mode"] = m
+        self.cfg["record_output"] = m != "off"
+        if m == "hear":
+            self._hear_mode_ev.set()
+        else:
+            self._hear_mode_ev.clear()
+
+    @staticmethod
+    def _find_output_loopback(p, out_dev):
+        """Find the WASAPI loopback endpoint matching the selected playback device."""
+        want = str((out_dev or {}).get("name") or "").strip()
+        exact = f"{want} [Loopback]"
+        best = None
+        try:
+            for d in p.get_loopback_device_info_generator():
+                n = str(d.get("name") or "")
+                if n == exact or n == want:
+                    return d
+                if want and want.lower() in n.lower() and "loopback" in n.lower():
+                    best = best or d
+        except Exception:
+            pass
+        return best
+
+    def _hear_capture_worker(self):
+        """What you Hear: feed WASAPI loopback of the playback device into OutputRecorder."""
+        if not IS_WIN:
+            while not self.stop_ev.is_set():
+                if self._hear_mode_ev.is_set() and self.cfg.get("record_mode") == "hear":
+                    self.log("what you hear: full-output recording is Windows-only — use Record output")
+                    self._hear_mode_ev.clear()
+                self.stop_ev.wait(0.2)
+            return
+        stream = None
+        sr = ch = 0
+        warned = ""
+
+        def close_stream():
+            nonlocal stream
+            if stream is not None:
+                cur = stream
+                stream = None
+                try:
+                    cur.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    cur.close()
+                except Exception:
+                    pass
+                if getattr(self, "_win_hear_rec", None) is cur:
+                    self._win_hear_rec = None
+
+        while not self.stop_ev.is_set():
+            if not self._hear_mode_ev.is_set() or self.cfg.get("record_mode") != "hear":
+                close_stream()
+                sr = ch = 0
+                warned = ""
+                self.stop_ev.wait(0.08)
+                continue
+            if stream is None:
+                try:
+                    p = getattr(self, "_pa", None)
+                    if p is None:
+                        raise RuntimeError("audio system not initialized")
+                    dev = self._output_device_info(p, self.cfg.get("output"))
+                    if dev is None:
+                        raise RuntimeError("no output device found")
+                    lb = self._find_output_loopback(p, dev)
+                    if lb is None:
+                        raise RuntimeError(f"no loopback for output device '{dev.get('name')}'")
+                    sr = int(lb["defaultSampleRate"])
+                    ch = max(1, int(lb.get("maxInputChannels") or 2))
+                    stream = p.open(format=pa.paFloat32, channels=ch, rate=sr, input=True,
+                                    input_device_index=lb["index"], frames_per_buffer=1024)
+                    self._win_hear_rec = stream
+                    self.log(f"what you hear: capturing output loopback ({lb['name']}, {sr} Hz x{ch})")
+                except Exception as e:
+                    msg = _short_err(e)
+                    if msg != warned:
+                        self.log(f"what you hear unavailable: {msg}")
+                        warned = msg
+                    close_stream()
+                    self.stop_ev.wait(0.8)
+                    continue
+            try:
+                raw = stream.read(1024, exception_on_overflow=False)
+                x = np.frombuffer(raw, dtype=np.float32).reshape(-1, ch).mean(axis=1)
+                rec = self.recorder
+                if rec is not None and self.cfg.get("record_mode") == "hear":
+                    rec.feed(x, sr)
+            except Exception as e:
+                if not self.stop_ev.is_set():
+                    self.log(f"what you hear capture error: {_short_err(e)}")
+                close_stream()
+                self.stop_ev.wait(0.3)
+        close_stream()
+
     def _passthrough_gain(self) -> float:
         """Background-volume gain for the layered original-music passthrough layer.
 
@@ -2983,9 +3087,13 @@ class DubEngine:
                 self._switch_default_to_sink()
         elif self._target.get("mode") == "app":
             self._linux_prepare_app_sink(self._target.get("pid"))
+        if self.cfg.get("record_mode") == "hear":
+            self._hear_mode_ev.set()
+        else:
+            self._hear_mode_ev.clear()
         self._threads = []
         for fn in (self._worker, self._player, self._capture, self._bed_worker, self._bed_player,
-                   self._music_gate_worker):
+                   self._music_gate_worker, self._hear_capture_worker):
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self._threads.append(t)
@@ -3049,7 +3157,7 @@ class DubEngine:
 
     def _abort_io(self):
         """Abort PortAudio streams / terminate pacat pipes so blocked player/capture threads return now."""
-        for attr in ("_win_out", "_win_cap", "_win_mic", "_win_bed_out", "_win_pass_out"):
+        for attr in ("_win_out", "_win_cap", "_win_mic", "_win_bed_out", "_win_pass_out", "_win_hear_rec"):
             s = getattr(self, attr, None)
             if s is not None:
                 try:
@@ -4011,7 +4119,7 @@ class DubEngine:
                 try:
                     item = self.audio_q.get(timeout=0.04)
                 except queue.Empty:
-                    if self.recorder is not None:
+                    if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                         self.recorder.tick()
                     continue
                 if item is None:
@@ -4039,7 +4147,7 @@ class DubEngine:
                         vol = self.volume
                         if vol < 0.999:
                             blk = blk * vol
-                        if self.recorder is not None:
+                        if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                             self.recorder.feed(blk[:, 0], self.out_sr)
                         out.write(blk.tobytes())
                         pos += 2048
@@ -4053,7 +4161,7 @@ class DubEngine:
                             lat = 0.0
                         t_end = time.time() + min(1.5, max(0.08, lat + 0.15))
                         while time.time() < t_end and not self.stop_ev.is_set():
-                            if self.recorder is not None:
+                            if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                                 self.recorder.tick()
                             time.sleep(0.02)
                 finally:
@@ -4098,7 +4206,7 @@ class DubEngine:
                 try:
                     item = self.audio_q.get(timeout=0.04)
                 except queue.Empty:
-                    if self.recorder is not None:
+                    if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                         self.recorder.tick()
                     continue
                 if item is None:
@@ -4128,7 +4236,7 @@ class DubEngine:
                         vol = self.volume
                         if vol < 0.999:
                             blk = blk * vol
-                        if self.recorder is not None:
+                        if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                             self.recorder.feed(blk, self.out_sr)
                         pcm = (np.clip(blk, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
                         proc.stdin.write(pcm)                # blocks only while pacat's pipe is full
@@ -4136,7 +4244,7 @@ class DubEngine:
                         t_next += len(blk) / float(self.out_sr)
                         delay = t_next - time.time()
                         while delay > 0 and not self.stop_ev.is_set():
-                            if self.recorder is not None:
+                            if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                                 self.recorder.tick()
                             time.sleep(min(delay, 0.05))
                             delay = t_next - time.time()
@@ -5410,7 +5518,8 @@ class OpenDubApp(_TkStub):
             "auto_update": bool(self.v_auto_update.get()),
             "log_to_file": bool(self.v_log_to_file.get()),
             "verbose_log": bool(self.v_verbose.get()),
-            "record_output": bool(self.v_record_output.get()),
+            "record_mode": self._record_mode_ui_key(),
+            "record_output": self._record_mode_ui_key() != "off",
             "update_repo": self.cfg.get("update_repo", ""),
             "update_target": self.cfg.get("update_target", ""),
             "update_manifest_url": self.cfg.get("update_manifest_url", ""),
@@ -5825,10 +5934,20 @@ class OpenDubApp(_TkStub):
         self.btn_toggle.pack(side="left")
         self.lbl_state = ttk.Label(ctrl, text=_t("idle"))
         self.lbl_state.pack(side="left", padx=(10, 0))
-        self.v_record_output = tk.BooleanVar(value=bool(self.cfg.get("record_output", False)))
-        self.chk_record_output = ttk.Checkbutton(leftbar, text=_t("Record output"), variable=self.v_record_output,
-                                                 command=self._on_record_output_toggle)
-        self.chk_record_output.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self._record_mode_disp_to_key = {
+            _t("Off"): "off",
+            _t("Record output"): "output",
+            _t("What you Hear"): "hear",
+        }
+        self._record_mode_key_to_disp = {v: k for k, v in self._record_mode_disp_to_key.items()}
+        cur_record_mode = record_mode_value(self.cfg.get("record_mode", "off"))
+        self.v_record_mode = tk.StringVar(value=self._record_mode_key_to_disp.get(cur_record_mode, _t("Off")))
+        self.cb_record_mode = ttk.Combobox(
+            leftbar, textvariable=self.v_record_mode, state="readonly", width=17,
+            values=[self._record_mode_key_to_disp[k] for k in ("off", "output", "hear")])
+        self.cb_record_mode.bind("<<ComboboxSelected>>", self._on_record_mode_change)
+        self.cb_record_mode.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self._info_btn(leftbar, *INFO_TIPS["recordmode"]).grid(row=1, column=1, sticky="w", pady=(2, 0), padx=(2, 0))
         # voice level meter with the volume slider directly beneath it: meter and slider share the same
         # grid column (identical left/right edges, 230 px); "Vol 100%" sits to the left, outside the meter
         right = ttk.Frame(bar)
@@ -6286,26 +6405,54 @@ class OpenDubApp(_TkStub):
             "volume": int(c.get("volume", 100) or 0),
             "playback_speed": clamp_playback_speed(c.get("playback_speed", DEFAULT_SPEED)),
             "keep_background": bool(c.get("keep_background", False)),
+            "record_mode": record_mode_value(c.get("record_mode", "off")),
         }
 
-    def _on_record_output_toggle(self, *_):
-        """Record output checkbox: start now (with 15 s pre-roll) or arm for the next dubbing start."""
-        on = bool(self.v_record_output.get())
-        self.cfg["record_output"] = on
-        if on:
-            if self.engine is not None and not self.engine_busy:
+    def _record_mode_ui_key(self) -> str:
+        try:
+            return self._record_mode_disp_to_key.get(self.v_record_mode.get(), "off")
+        except Exception:
+            return "off"
+
+    def _on_record_mode_change(self, *_):
+        """Drop menu: Off / Record output (dub voice) / What you Hear (full output device mix)."""
+        mode = self._record_mode_ui_key()
+        old = record_mode_value(self.cfg.get("record_mode", "off"))
+        self.cfg["record_mode"] = mode
+        self.cfg["record_output"] = mode != "off"
+        label = "what you hear" if mode == "hear" else "record output"
+        running = self.engine is not None and not self.engine_busy
+        if mode == "off":
+            self._output_recorder.stop("recording mode off")
+            self._ui_log("recording mode: off")
+        elif running:
+            if old == "hear" or mode == "hear":
+                if old != mode:
+                    self._output_recorder.stop("recording mode changed")
+                    self._output_recorder.reset()
+            if mode == "hear":
                 try:
-                    res = self._output_recorder.start(meta=self._recording_meta(self.cfg), include_preroll=True)
+                    res = self._output_recorder.start(meta=self._recording_meta(self.cfg),
+                                                       include_preroll=False, label=label)
+                    if res.get("pending"):
+                        self._ui_log("what you hear: on — full output mix recording starts now")
+                except Exception as e:
+                    self._ui_log(f"what you hear failed to start: {_short_err(e)}")
+            else:
+                try:
+                    res = self._output_recorder.start(meta=self._recording_meta(self.cfg),
+                                                       include_preroll=(old == "off"), label=label)
                     if res.get("pending"):
                         self._ui_log("record output: on — starts when the first dub audio plays")
                 except Exception as e:
                     self._ui_log(f"record output failed to start: {_short_err(e)}")
-                    self.v_record_output.set(False)
-                    self.cfg["record_output"] = False
-            else:
-                self._ui_log("record output: on — starts with dubbing")
-        else:
-            self._output_recorder.stop("record output off")
+        elif mode != "off":
+            self._ui_log(f"{label}: on — starts with dubbing")
+        if self.engine is not None:
+            try:
+                self.engine.set_record_mode(mode)
+            except Exception as e:
+                self._log_swallowed("record mode change", e)
         self._save_cfg()
 
     def _pump(self):
@@ -9541,13 +9688,16 @@ class OpenDubApp(_TkStub):
                 eng.mt_ready()
             self.engine = eng
             eng.start()
-            if cfg.get("record_output"):
+            rec_mode = record_mode_value(cfg.get("record_mode", "output" if cfg.get("record_output") else "off"))
+            if rec_mode != "off":
                 try:
-                    res = self._output_recorder.start(meta=self._recording_meta(cfg), include_preroll=False)
+                    label = "what you hear" if rec_mode == "hear" else "record output"
+                    res = self._output_recorder.start(meta=self._recording_meta(cfg), include_preroll=False,
+                                                       label=label)
                     if res.get("pending"):
-                        self.ui_q.put(("log", "record output: on — starts on first dub audio"))
+                        self.ui_q.put(("log", f"{label}: on — starts when first audio is captured"))
                 except Exception as e:
-                    self.ui_q.put(("log", f"record output failed to start: {_short_err(e)}"))
+                    self.ui_q.put(("log", f"recording failed to start: {_short_err(e)}"))
             self.ui_q.put(("state", "listening — dubbing live"))
         except Exception as e:
             self._ui_log(f"start failed: {e}")

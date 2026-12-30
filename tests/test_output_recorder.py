@@ -79,6 +79,17 @@ class OutputRecorderTests(unittest.TestCase):
             self.assertAlmostEqual(data["cues"][0]["end"], 0.5, places=2)
             self.assertTrue(any("record output: on" in s for s in logs))
 
+    def test_what_you_hear_label_in_logs(self):
+        with tempfile.TemporaryDirectory() as td:
+            logs = []
+            rec = OutputRecorder(td, preroll_seconds=0.0, log=logs.append)
+            rec.reset()
+            rec.start(meta={"version": "test"}, include_preroll=False, label="what you hear")
+            rec.feed(np.full(8000, 0.1, dtype=np.float32), 16000)
+            rec.stop("unit test")
+            self.assertTrue(any("what you hear: on" in s for s in logs))
+            self.assertTrue(any("what you hear: off" in s for s in logs))
+
     def test_cancel_pending_start(self):
         with tempfile.TemporaryDirectory() as td:
             logs = []

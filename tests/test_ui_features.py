@@ -172,6 +172,56 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("wraplength=600", src)
         self.assertNotIn('Label(inner, text="GPU Demucs needs ~8.4 GB free VRAM', src)
 
+    def test_record_mode_handler_and_loopback_matching(self):
+        class Rec:
+            def __init__(self):
+                self.calls = []
+
+            def stop(self, reason):
+                self.calls.append(("stop", reason))
+
+            def reset(self):
+                self.calls.append(("reset",))
+
+            def start(self, **kw):
+                self.calls.append(("start", kw.get("label"), kw.get("include_preroll")))
+                return {"ok": True, "pending": True, "path": ""}
+
+        d = SimpleNamespace(
+            cfg={"record_mode": "off"}, engine=None,
+            _record_mode_disp_to_key={"Off": "off", "Record output": "output", "What you Hear": "hear"},
+            _output_recorder=Rec(), logs=[], saved=0,
+            _recording_meta=lambda c: {},
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+
+        d._record_mode_ui_key = lambda: d._record_mode_disp_to_key.get(d.v_record_mode.get(), "off")
+
+        def choose(mode_disp):
+            d.v_record_mode = SimpleNamespace(get=lambda: mode_disp)
+            op_mod.OpenDubApp._on_record_mode_change(d)
+
+        choose("What you Hear")
+        self.assertEqual(d.cfg["record_mode"], "hear")
+        self.assertTrue(d.cfg["record_output"])
+        self.assertIn("what you hear: on", d.logs[-1])
+        choose("Off")
+        self.assertEqual(d.cfg["record_mode"], "off")
+        self.assertFalse(d.cfg["record_output"])
+
+        class _P:
+            def get_loopback_device_info_generator(self):
+                return [{"name": "Other [Loopback]", "index": 1},
+                        {"name": "Speakers (Realtek(R) Audio) [Loopback]", "index": 7}]
+
+        lb = op_mod.DubEngine._find_output_loopback(_P(), {"name": "Speakers (Realtek(R) Audio)"})
+        self.assertEqual(lb["index"], 7)
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn("def _hear_capture_worker", src)
+        self.assertIn('record_mode") == "hear"', src)
+        self.assertIn("what you hear: capturing output loopback", src)
+
     def test_music_gate_component_in_setup_inventory(self):
         old_m, old_c = op_mod.MUSIC_GATE_MODEL, op_mod.MUSIC_GATE_CMVN
         try:

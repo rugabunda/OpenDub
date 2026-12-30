@@ -247,13 +247,15 @@ class OutputRecorder:
         self._cues = [c for c in self._cues if c["end"] >= keep_from][-200:]
 
     # ---------- recording ----------
-    def start(self, meta: dict | None = None, include_preroll: bool = True, sr=None) -> dict:
+    def start(self, meta: dict | None = None, include_preroll: bool = True, sr=None,
+              label: str = "record output") -> dict:
         with self._lock:
             if sr is not None:
                 self._ensure_sr_locked(sr)
             if self._rec is not None:
                 return {"ok": True, "already": True, **self.status()}
-            self._pending = {"meta": dict(meta or {}), "include_preroll": bool(include_preroll)}
+            self._pending = {"meta": dict(meta or {}), "include_preroll": bool(include_preroll),
+                             "label": str(label or "record output")}
             if self._sr > 0:
                 return self._begin_recording_locked()
             return {"ok": True, "pending": True, "path": ""}
@@ -305,11 +307,12 @@ class OutputRecorder:
             "started_at": iso_local(started_epoch),
             "meta": meta,
             "reason": "",
+            "label": str(pend.get("label") or "record output"),
         }
         self._trim_cues_locked()
         self._write_sidecars_locked()
         pre_note = f" ({included_s:.1f}s pre-roll included)" if included_s > 0.05 else ""
-        self._emit(f"record output: on — {wav_path}{pre_note}")
+        self._emit(f"{self._rec['label']}: on — {wav_path}{pre_note}")
         return {"ok": True, "path": str(wav_path), "included_preroll_s": round(included_s, 2)}
 
     def _visible_cues_locked(self, rec: dict) -> list[dict]:
@@ -384,7 +387,8 @@ class OutputRecorder:
         }
         self._rec = None
         self.last_finished = info
-        self._emit(f"record output: off — saved {Path(rec['path']).name} ({duration:.1f}s, {len(cues)} cues)")
+        self._emit(f"{rec.get('label', 'record output')}: off — saved {Path(rec['path']).name} "
+                   f"({duration:.1f}s, {len(cues)} cues)")
         return info
 
     def stop(self, reason: str = "") -> dict:
