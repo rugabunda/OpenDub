@@ -117,6 +117,69 @@ def kaldi_fbank_int16(audio_int16: np.ndarray, means: np.ndarray, istd: np.ndarr
     return feat.astype(np.float32)
 
 
+class ExponentialGainRamp:
+    """Exponential (constant ratio per sample) gain ramp from the start of a transition.
+
+    Used for the layered original-audio passthrough in App mode. Ramp to 0 still writes the
+    decaying tail for the full duration; after that apply() returns None (idle/silent).
+    """
+
+    def __init__(self, duration_s: float = 0.5, floor: float = 1e-4):
+        self.duration_s = max(0.01, float(duration_s))
+        self.floor = max(1e-8, float(floor))
+        self.reset()
+
+    def reset(self):
+        self.current = 0.0
+        self.target = 0.0
+        self.remain = 0
+        self._start = self.floor
+        self._rate = 1.0
+
+    def ramp_to(self, target_gain: float, sample_rate: int):
+        """Start a fresh exponential ramp from the current gain to target_gain."""
+        self.target = max(0.0, float(target_gain))
+        self.remain = max(1, int(round(int(sample_rate) * self.duration_s)))
+        self._start = max(self.current, self.floor)
+        end = max(self.target, self.floor)
+        self._rate = (end / self._start) ** (1.0 / self.remain)
+
+    def set_immediate(self, gain: float):
+        """Jump to a new steady gain (e.g. live Bg volume slider moving while active)."""
+        g = max(0.0, float(gain))
+        self.current = g
+        self.target = g
+        self.remain = 0
+        self._start = max(g, self.floor)
+
+    def apply(self, samples: np.ndarray):
+        """Scale samples [n, channels] by the ramp; return None when fully idle/silent."""
+        x = np.asarray(samples, dtype=np.float32)
+        n = len(x)
+        if n == 0:
+            return None
+        if self.remain <= 0:
+            if self.target <= 0.0:
+                self.current = 0.0
+                return None
+            self.current = self.target
+            return (x * np.float32(self.target)).astype(np.float32)
+        m = min(n, self.remain)
+        gains = self._start * (self._rate ** np.arange(1, m + 1, dtype=np.float64))
+        self._start = float(gains[-1])
+        self.remain -= m
+        self.current = float(gains[-1])
+        if self.remain <= 0:
+            self.current = self.target
+            if m < n:
+                gains = np.concatenate([gains, np.full(n - m, self.target, dtype=np.float64)])
+        elif m < n:
+            gains = np.concatenate([gains, np.full(n - m, float(gains[-1]), dtype=np.float64)])
+        if gains.ndim == 1:
+            gains = gains[:, None]
+        return (x * gains.astype(np.float32)).astype(np.float32)
+
+
 class MusicGateDecision:
     """Window-level hysteresis state machine (pure Python, easy to test)."""
 

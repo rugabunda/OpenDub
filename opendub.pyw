@@ -162,7 +162,7 @@ from model_recommend import recommend_models, describe_recommendation, default_l
 from text_guard import TextGuardState  # noqa: E402
 from transcribe_policy import get_whisper_policy, transcribe_with_policy  # noqa: E402
 from language_state import LanguageState  # noqa: E402
-from music_gate import WindowMusicGate, MusicGateStream  # noqa: E402
+from music_gate import WindowMusicGate, MusicGateStream, ExponentialGainRamp  # noqa: E402
 from music_gate import DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S  # noqa: E402
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
@@ -2852,6 +2852,9 @@ class DubEngine:
                          output_device_index=dev["index"], frames_per_buffer=1024)
             self._win_pass_out = out
             self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
+            fade = ExponentialGainRamp(0.5)
+            active_prev = False
+            layer_gain_prev = 0.0
             while not ev.is_set() and not self.stop_ev.is_set():
                 keepalive = bool(self.cfg.get("music_passthrough")) and (self._target or {}).get("mode") == "app"
                 if not keepalive and not self.audio_bypass_active():
@@ -2859,13 +2862,23 @@ class DubEngine:
                 tgt = self._target or {}
                 if tgt.get("mode") != "app" or int(tgt.get("pid") or 0) != pid:
                     break
-                # Drain continuously: when the gate is idle this keeps the loopback stream live
-                # (no device startup pause); audio is written only while original-layer bypass is active.
+                # Drain continuously: when idle this keeps the loopback stream live (no device
+                # startup pause). Transitions use a 0.5 s exponential gain ramp from the start;
+                # live Bg volume changes apply immediately while the layer is active.
                 a = cap.read()
                 if len(a) == 0:
                     time.sleep(0.005)
                     continue
-                if not self.audio_bypass_active():
+                active = self.audio_bypass_active()
+                gain_target = self._passthrough_gain() if active else 0.0
+                if active != active_prev:
+                    fade.ramp_to(gain_target, sr)
+                    active_prev = active
+                    layer_gain_prev = gain_target if active else 0.0
+                elif active and abs(gain_target - layer_gain_prev) > 1e-6:
+                    fade.set_immediate(gain_target)
+                    layer_gain_prev = gain_target
+                if not active and fade.remain <= 0:
                     continue
                 a = np.asarray(a, dtype=np.float32)
                 if a.ndim == 1:
@@ -2876,10 +2889,9 @@ class DubEngine:
                     a = a.mean(axis=1, keepdims=True)
                 elif ch >= 2:
                     a = a[:, :2]
-                gain = self._passthrough_gain()
-                if gain < 0.999:
-                    a = (a * gain).astype(np.float32)
-                out.write(a.tobytes())
+                chunk_out = fade.apply(a)
+                if chunk_out is not None:
+                    out.write(chunk_out.astype(np.float32).tobytes())
         except Exception as e:
             if not ev.is_set() and not self.stop_ev.is_set():
                 self.log(f"audio bypass: passthrough unavailable: {_short_err(e)}")

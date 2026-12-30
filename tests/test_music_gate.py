@@ -7,7 +7,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from music_gate import (  # noqa: E402
-    MusicGateDecision, MusicGateStream, kaldi_fbank_int16, DEFAULT_WINDOW_S, DEFAULT_HOP_S,
+    ExponentialGainRamp, MusicGateDecision, MusicGateStream, kaldi_fbank_int16,
+    DEFAULT_WINDOW_S, DEFAULT_HOP_S,
 )
 
 
@@ -78,6 +79,35 @@ class MusicGateTests(unittest.TestCase):
         self.assertAlmostEqual(gate.windows[-1][1], 0.25, places=6)
         self.assertEqual(len(stream.feed(np.zeros(2399, dtype=np.float32))), 0)
         self.assertEqual(len(stream.feed(np.zeros(1, dtype=np.float32))), 1)  # 2.75s boundary reached
+
+    def test_exponential_gain_ramp_from_start(self):
+        ramp = ExponentialGainRamp(0.5, floor=1e-4)
+        sr = 100  # 0.5 s = 50 samples
+        ramp.ramp_to(1.0, sr)
+        y = ramp.apply(np.ones((25, 1), dtype=np.float32))
+        self.assertIsNotNone(y)
+        g1 = y[:, 0].astype(np.float64)
+        # exponential from the first sample: constant ratio per sample, starts near floor
+        ratios = g1[1:] / g1[:-1]
+        np.testing.assert_allclose(ratios, ratios[0], rtol=1e-4)
+        self.assertGreater(g1[0], ramp.floor)
+        self.assertLess(g1[0], 0.01)
+        y2 = ramp.apply(np.ones((25, 1), dtype=np.float32))
+        self.assertAlmostEqual(float(y2[-1, 0]), 1.0, places=3)
+        y3 = ramp.apply(np.ones((5, 1), dtype=np.float32))
+        np.testing.assert_allclose(y3, 1.0, atol=1e-5)
+        # exponential fade-out reaches the floor then becomes silent
+        ramp.ramp_to(0.0, sr)
+        y4 = ramp.apply(np.ones((50, 1), dtype=np.float32))
+        g4 = y4[:, 0].astype(np.float64)
+        ratios = g4[1:] / g4[:-1]
+        np.testing.assert_allclose(ratios, ratios[0], rtol=1e-4)
+        self.assertAlmostEqual(float(g4[-1]), ramp.floor, places=6)
+        self.assertIsNone(ramp.apply(np.ones((5, 1), dtype=np.float32)))
+        # live Bg changes jump immediately while active
+        ramp.set_immediate(0.35)
+        y5 = ramp.apply(np.ones((3, 1), dtype=np.float32))
+        np.testing.assert_allclose(y5, 0.35, atol=1e-5)
 
     def test_fbank_shape_and_determinism(self):
         audio = (np.sin(np.arange(8000) * 0.05) * 16000).astype(np.int16)
