@@ -109,6 +109,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["record_mode"] = mode
     cfg["record_output"] = mode != "off"
     cfg["ramp_up"] = bool(cfg.get("ramp_up", True))
+    cfg["ramp_up_after_music"] = bool(cfg.get("ramp_up_after_music", True))
     cfg["use_overlap"] = bool(cfg.get("use_overlap", True))
     cfg["chunk_overlap"] = round(chunk_overlap_seconds(cfg), 2)
     cfg["warmup_whisper"] = bool(cfg.get("warmup_whisper", True))

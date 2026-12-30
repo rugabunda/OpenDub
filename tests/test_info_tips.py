@@ -64,6 +64,20 @@ class InfoTipsTests(unittest.TestCase):
             self.assertTrue(table.get("Pass through music"), lang)
             self.assertTrue(table.get(body), lang)
 
+    def test_after_music_info_tip_translated(self):
+        self.assertIn("aftermusic", ui_i18n.INFO_TIPS)
+        title, body = ui_i18n.INFO_TIPS["aftermusic"]
+        self.assertEqual(title, "After music")
+        self.assertIn("Requires Ramp up", body)
+        self.assertIn("5 s or more", body)
+        self.assertIn("short fresh chunks", body)
+        for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
+            table = ui_i18n.UI_STRINGS.get(lang, {})
+            self.assertTrue(table.get("After music"), lang)
+            self.assertTrue(table.get(body), lang)
+        src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
+        self.assertIn('*INFO_TIPS["aftermusic"]', src)
+
     def test_music_ramp_info_tip_translated(self):
         self.assertIn("musicramp", ui_i18n.INFO_TIPS)
         title, body = ui_i18n.INFO_TIPS["musicramp"]

@@ -273,6 +273,43 @@ class UIFeaturesTests(unittest.TestCase):
         self.assertIn("FireRedVAD AED music/speech detector", src)
         self.assertIn('"music_gate"', src)
 
+    def test_after_music_toggle_tied_to_ramp_up(self):
+        class _W:
+            def __init__(self):
+                self.last = None
+            def state(self, spec):
+                self.last = tuple(spec)
+
+        d = SimpleNamespace(
+            cfg={"ramp_up": True, "ramp_up_after_music": True},
+            engine=SimpleNamespace(cfg={}, set_ramp_after_music=lambda on: d.engine.cfg.update(
+                ramp_up_after_music=bool(on))),
+            logs=[], saved=0,
+            chk_ramp_after_music=_W(),
+            _ui_log=lambda s: d.logs.append(s),
+            _save_cfg=lambda: setattr(d, "saved", d.saved + 1),
+        )
+        d._update_chunk_ramp_ui = lambda: op_mod.OpenDubApp._update_chunk_ramp_ui(d)
+        d.v_ramp_up = SimpleNamespace(get=lambda: True)
+        d.v_ramp_after_music = SimpleNamespace(get=lambda: False)
+        op_mod.OpenDubApp._on_ramp_after_music_toggle(d)
+        self.assertFalse(d.cfg["ramp_up_after_music"])
+        self.assertFalse(d.engine.cfg["ramp_up_after_music"])
+        d.v_ramp_after_music = SimpleNamespace(get=lambda: True)
+        op_mod.OpenDubApp._on_ramp_after_music_toggle(d)
+        self.assertTrue(d.cfg["ramp_up_after_music"])
+        self.assertTrue(d.engine.cfg["ramp_up_after_music"])
+        self.assertIn("chunk ramp after music: on", d.logs[-1])
+        d.v_ramp_up = SimpleNamespace(get=lambda: False)
+        op_mod.OpenDubApp._update_chunk_ramp_ui(d)
+        self.assertEqual(d.chk_ramp_after_music.last, ("disabled",))
+        op_mod.OpenDubApp._on_ramp_up_toggle(d)
+        self.assertFalse(d.cfg["ramp_up"])
+        self.assertEqual(d.chk_ramp_after_music.last, ("disabled",))
+        d.v_ramp_up = SimpleNamespace(get=lambda: True)
+        op_mod.OpenDubApp._on_ramp_up_toggle(d)
+        self.assertEqual(d.chk_ramp_after_music.last, ("!disabled",))
+
     def test_music_ramp_handlers_update_cfg_and_engine(self):
         d = SimpleNamespace(
             cfg={"music_ramp_enabled": False, "music_ramp_start_percent": 10,

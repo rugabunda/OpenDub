@@ -6,6 +6,7 @@ import numpy as np
 CHUNK_OVERLAP_S = 0.3   # default overlap: prepend this much of a max-cut chunk to the next chunk
 CHUNK_OVERLAP_MIN = 0.1
 CHUNK_OVERLAP_MAX = 0.85
+CHUNK_RAMP_IDLE_RESET_S = 5.0   # no-speech gap before speech resume restarts the chunk-size ramp
 
 
 def _as_float(v, default: float) -> float:
@@ -109,7 +110,8 @@ class _VadChunker:
     attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
     register while loud sources don't trigger on their background."""
 
-    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=(), ramp_reset_ev=None):
+    def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=(),
+                 ramp_reset_ev=None, idle_ramp_reset_s=CHUNK_RAMP_IDLE_RESET_S):
         self.threshold = float(threshold)
         self.silence = float(silence)
         self.maxseg = float(maxseg)
@@ -120,6 +122,7 @@ class _VadChunker:
         self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
         self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
         self.ramp_reset_ev = ramp_reset_ev
+        self.idle_ramp_reset_s = max(0.0, float(idle_ramp_reset_s))
         self.reset()
 
     def reset(self):
@@ -131,15 +134,20 @@ class _VadChunker:
         self.lvl = 0.0
         self.ramp_idx = 0
         self.ramp_restart_pending = False
+        self.quiet_s = 0.0
+        self.run_quiet_s = 0.0
 
-    def update_config(self, maxseg=None, ramp=None, silence=None, threshold=None):
-        """Apply new Max chunk / ramp / Silence gap / VAD floor live on the next block."""
+    def update_config(self, maxseg=None, ramp=None, silence=None, threshold=None,
+                      idle_ramp_reset_s=None):
+        """Apply new Max chunk / ramp / Silence gap / VAD floor / idle reset live on the next block."""
         if maxseg is not None:
             self.maxseg = max(0.5, float(maxseg))
         if silence is not None:
             self.silence = max(0.02, float(silence))
         if threshold is not None:
             self.threshold = max(0.0005, float(threshold))
+        if idle_ramp_reset_s is not None:
+            self.idle_ramp_reset_s = max(0.0, float(idle_ramp_reset_s))
         if ramp is not None:
             self.ramp = tuple(float(v) for v in ramp if 0.0 < float(v) < self.maxseg)
             self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
@@ -161,6 +169,13 @@ class _VadChunker:
         lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
         self.lvl = lvl
         thr = max(self.threshold, lvl * 0.22)
+        block_s = len(x16) / 16000.0
+        if rms > thr:
+            if self.run == 0:
+                self.run_quiet_s = self.quiet_s
+            self.quiet_s = 0.0
+        else:
+            self.quiet_s += block_s
         if self.on_rms:
             self.on_rms(min(1.0, rms / 0.25))
         if not self.in_speech:
@@ -173,6 +188,13 @@ class _VadChunker:
                     self.in_speech = True
                     self.speech = list(self.pre)
                     self.silent_blocks = 0
+                    quiet_before = self.run_quiet_s
+                    self.run_quiet_s = 0.0
+                    if (self.ramp_limits and self.ramp_idx > 0
+                            and quiet_before >= self.idle_ramp_reset_s > 0.0):
+                        self.ramp_idx = 0
+                        if self.log:
+                            self.log(f"chunk ramp reset after {quiet_before:.1f}s without speech")
             else:
                 self.run = 0
         else:

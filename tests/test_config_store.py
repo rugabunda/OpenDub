@@ -29,6 +29,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(cfg["maxseg"], 9.0)
         self.assertEqual(cfg["chunk_overlap"], 0.3)
         self.assertTrue(cfg["ramp_up"])
+        self.assertTrue(cfg["ramp_up_after_music"])
+        self.assertFalse(normalize_config({"ramp_up_after_music": 0}, DEFAULTS, UI_LANGS)["ramp_up_after_music"])
         self.assertTrue(cfg["use_overlap"])
         cfg2 = normalize_config(["not", "a", "dict"], DEFAULTS, UI_LANGS)
         self.assertEqual(cfg2["silence"], 2.0)

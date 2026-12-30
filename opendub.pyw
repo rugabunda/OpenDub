@@ -147,7 +147,7 @@ from ui_i18n import (  # noqa: E402
 )
 from chunker import (  # noqa: E402
     CHUNK_OVERLAP_S, CHUNK_OVERLAP_MIN, CHUNK_OVERLAP_MAX,
-    chunk_overlap_seconds, effective_overlap_seconds, chunk_ramp_limits, _VadChunker,
+    chunk_overlap_seconds, effective_overlap_seconds, chunk_ramp_limits, CHUNK_RAMP_IDLE_RESET_S, _VadChunker,
     OverlapState,
 )
 from config_store import (  # noqa: E402
@@ -1176,6 +1176,7 @@ DEFAULTS = {
     "use_overlap": True,       # enable max-cut boundary overlap
     "chunk_overlap": 0.3,      # max-cut boundary overlap (s), 0.1-0.85
     "ramp_up": True,           # fresh-start max-cut ramp adapted to maxseg/silence
+    "ramp_up_after_music": True,   # restart chunk ramp after >=5 s without speech / no-speech skip
     "minseg": 0.8,
     "volume": 100,             # dub playback volume, percent (0-100), applied live in the player
     "background_volume": 100,  # background bed (music/noise layer) playback volume, percent (0-100), applied live
@@ -2544,6 +2545,14 @@ class DubEngine:
             self._chunk_cfg_version += 1
         return v
 
+    def set_ramp_after_music(self, enabled) -> bool:
+        """Enable/disable Ramp up restarting after music/no-speech gaps, live for current chunkers."""
+        v = bool(enabled)
+        with self._chunk_cfg_lock:
+            self.cfg["ramp_up_after_music"] = v
+            self._chunk_cfg_version += 1
+        return v
+
     def set_threshold(self, threshold) -> float:
         """Apply a new VAD floor live to the running engine's capture chunkers."""
         v = max(0.0005, min(0.1, round(float(threshold), 4)))
@@ -2572,9 +2581,12 @@ class DubEngine:
             silence = float(self.cfg.get("silence", 2.0) or 2.0)
             threshold = float(self.cfg.get("threshold", 0.003) or 0.003)
             ramp_up = bool(self.cfg.get("ramp_up", True))
+            after_music = bool(self.cfg.get("ramp_up_after_music", True))
             self._chunk_seen_version = ver
         ramp = chunk_ramp_limits(maxseg, silence) if ramp_up else ()
-        chunker.update_config(maxseg=maxseg, ramp=ramp, silence=silence, threshold=threshold)
+        idle_reset = CHUNK_RAMP_IDLE_RESET_S if (ramp_up and after_music) else 0.0
+        chunker.update_config(maxseg=maxseg, ramp=ramp, silence=silence, threshold=threshold,
+                              idle_ramp_reset_s=idle_reset)
 
     def voice_payload(self, label=None):
         """(ref_b64, ref_text) for a voice label; None / the engine's start-up label -> its payload."""
@@ -3612,6 +3624,12 @@ class DubEngine:
             for line in gd.logs:
                 self.log(line)
             if gd.status != "accepted":
+                if (bool(self.cfg.get("ramp_up_after_music", True))
+                        and (tr.skipped_low_speech or gd.status in ("empty", "non_speech_label"))):
+                    try:
+                        self._ramp_reset_ev.set()   # next speech after music/no-speech resumes short chunks
+                    except Exception:
+                        pass
                 continue
             text = gd.text
             norm = gd.norm
@@ -4416,10 +4434,13 @@ class DubEngine:
         cfg = self.cfg
         ramp = (chunk_ramp_limits(cfg["maxseg"], cfg.get("silence", 2.0))
                 if cfg.get("ramp_up", True) else ())
+        after_music = bool(cfg.get("ramp_up_after_music", True))
+        idle_reset = (CHUNK_RAMP_IDLE_RESET_S
+                      if (cfg.get("ramp_up", True) and after_music) else 0.0)
         ch = _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                          float(cfg.get("minseg", 0.8)), self.on_rms,
                          emit=self._enqueue_chunk, log=self.log, ramp=ramp,
-                         ramp_reset_ev=self._ramp_reset_ev)
+                         ramp_reset_ev=self._ramp_reset_ev, idle_ramp_reset_s=idle_reset)
         with self._chunk_cfg_lock:
             self._chunk_seen_version = self._chunk_cfg_version
         return ch
@@ -5600,6 +5621,7 @@ class OpenDubApp(_TkStub):
             "use_overlap": bool(self.v_overlap_on.get()),
             "chunk_overlap": self._overlap_seconds(),
             "ramp_up": bool(self.v_ramp_up.get()),
+            "ramp_up_after_music": bool(self.v_ramp_after_music.get()),
             "volume": int(round(fnum(self.v_volume, 100.0))),
             "background_volume": int(round(max(0.0, min(100.0, fnum(self.v_bgvol, 100.0))))),
             "playback_speed": clamp_playback_speed(self.v_speed.get()
@@ -5904,6 +5926,13 @@ class OpenDubApp(_TkStub):
                                            command=self._on_ramp_up_toggle)
         self.chk_ramp_up.grid(row=0, column=2, sticky="w", padx=(10, 0))
         self._info_btn(right, *INFO_TIPS["rampup"]).grid(row=0, column=3, sticky="w", padx=(1, 0))
+        self.v_ramp_after_music = tk.BooleanVar(value=bool(self.cfg.get("ramp_up_after_music", True)))
+        self.chk_ramp_after_music = ttk.Checkbutton(
+            right, text=_t("After music"), variable=self.v_ramp_after_music,
+            command=self._on_ramp_after_music_toggle)
+        self.chk_ramp_after_music.grid(row=0, column=4, sticky="w", padx=(10, 0))
+        self._info_btn(right, *INFO_TIPS["aftermusic"]).grid(row=0, column=5, sticky="w", padx=(1, 0))
+        self._update_chunk_ramp_ui()
         self._lbl_info(right, "Silence gap (s):", *INFO_TIPS["silence"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.v_silence = tk.StringVar(value=str(self.cfg["silence"]))
         self.sp_silence = ttk.Spinbox(right, from_=0.2, to=2.0, increment=0.1, textvariable=self.v_silence,
@@ -7298,11 +7327,37 @@ class OpenDubApp(_TkStub):
                 pass
         self._ui_log(f"silence gap: {v:g} s (applies on next dub)")
 
+    def _update_chunk_ramp_ui(self, *_):
+        """After music belongs to Ramp up: disabled/greyed when Ramp up is off."""
+        try:
+            w = getattr(self, "chk_ramp_after_music", None)
+            if w is not None:
+                w.state(["!disabled"] if bool(self.v_ramp_up.get()) else ["disabled"])
+        except Exception:
+            pass
+
     def _on_ramp_up_toggle(self, *_):
         """Ramp up checkbox toggled: save (applies on next dub)."""
         self.cfg["ramp_up"] = bool(self.v_ramp_up.get())
+        upd = getattr(self, "_update_chunk_ramp_ui", None)
+        if callable(upd):
+            upd()
         self._ui_log("chunk ramp up: on (applies on next dub)" if self.cfg["ramp_up"]
                      else "chunk ramp up: off (applies on next dub)")
+        self._save_cfg()
+
+    def _on_ramp_after_music_toggle(self, *_):
+        """After music toggled: live-toggle chunk-ramp reset after music/no-speech gaps."""
+        want = bool(self.v_ramp_after_music.get())
+        self.cfg["ramp_up_after_music"] = want
+        if self.engine is not None:
+            try:
+                self.engine.set_ramp_after_music(want)
+            except Exception:
+                pass
+        self._ui_log("chunk ramp after music: on — Ramp up restarts after a music/no-speech gap (live)"
+                     if want else
+                     "chunk ramp after music: off — Ramp up continues across music/no-speech gaps (live)")
         self._save_cfg()
 
     def _on_background_change(self, *_):

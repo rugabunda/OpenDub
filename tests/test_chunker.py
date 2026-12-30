@@ -7,8 +7,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from chunker import (  # noqa: E402
-    OverlapState, _VadChunker, chunk_overlap_seconds, chunk_ramp_limits,
-    effective_overlap_seconds,
+    CHUNK_RAMP_IDLE_RESET_S, OverlapState, _VadChunker, chunk_overlap_seconds,
+    chunk_ramp_limits, effective_overlap_seconds,
 )
 
 SPEECH = np.full(320, 0.2, dtype=np.float32)
@@ -56,6 +56,43 @@ class ChunkerTests(unittest.TestCase):
             got = feed_until_emit(ch, emitted)
             self.assertAlmostEqual(got[0], want, delta=0.06)
             self.assertEqual(logs[-1], note)
+
+    def test_no_speech_gap_restarts_chunk_ramp(self):
+        self.assertEqual(CHUNK_RAMP_IDLE_RESET_S, 5.0)
+        ch, emitted, logs = make_chunker()
+        for _ in range(4):
+            feed_until_emit(ch, emitted)
+        self.assertEqual(ch.ramp_idx, 3)     # saturation at 9.0 s limit
+        for _ in range(260):                 # 5.2 s of music/silence (no detected speech)
+            ch.push(SILENCE)
+        got = feed_until_emit(ch, emitted)
+        self.assertAlmostEqual(got[0], 2.7, delta=0.06)
+        self.assertEqual(logs[-2], "chunk ramp reset after 5.2s without speech")
+        self.assertEqual(logs[-1], "chunk 2.7s (ramp 1/4)")
+
+    def test_short_pause_does_not_restart_chunk_ramp(self):
+        ch, emitted, logs = make_chunker()
+        for _ in range(4):
+            feed_until_emit(ch, emitted)
+        self.assertEqual(ch.ramp_idx, 3)
+        for _ in range(200):                 # 4.0 s gap (< 5 s)
+            ch.push(SILENCE)
+        got = feed_until_emit(ch, emitted)
+        self.assertAlmostEqual(got[0], 9.0, delta=0.08)
+        self.assertEqual(ch.ramp_idx, 3)
+
+    def test_after_music_disabled_keeps_ramp_across_gap(self):
+        ch, emitted, logs = make_chunker()
+        for _ in range(4):
+            feed_until_emit(ch, emitted)
+        self.assertEqual(ch.ramp_idx, 3)
+        ch.update_config(idle_ramp_reset_s=0.0)
+        for _ in range(260):
+            ch.push(SILENCE)
+        got = feed_until_emit(ch, emitted)
+        self.assertAlmostEqual(got[0], 9.0, delta=0.08)
+        self.assertEqual(ch.ramp_idx, 3)
+        self.assertFalse(any("ramp reset" in s for s in logs))
 
     def test_idle_reset_restarts_ramp(self):
         ev = threading.Event()
