@@ -3,6 +3,8 @@
 Scope: Whisper / VAD / text-guard / Hy-MT3 translation / speech–music separation / large-model live
 resilience. Companion log and baseline registry: `docs/REFINEMENT-NOTES-2026-12-27.md`.
 Large-model VRAM/tuning detail: `docs/HY-MT3-LARGE-MODELS.md`; MT benchmarks: `docs/MT-BENCHMARKS.md`.
+HarmoChrono / music-feel & speech-clarity master plan: **`docs/HARMOCRONO-2026-12-30.md`** (M0–M6;
+authoritative for HarmoChrono scene routing, music/lyrics policy, stem bus, and VAD integration).
 
 Status legend: `[x]` done and verified at the stated scope · `[~]` code/harness ready, model run pending ·
 `[ ]` open. Checkpoints marked “idle GPU” **must not run while OpenDub is dubbing live**.
@@ -14,7 +16,8 @@ Status legend: `[x]` done and verified at the stated scope · `[~]` code/harness
   Any future promoted successor gets a new ID (**B9**) and an append-only baseline-registry row.
 - Default translator for users and first-run recommendations: **Hy-MT3-1.8B Q8_0** (`DEFAULT_MT_MODEL`).
   `Q4_K_M` stays an equal-quality lower-VRAM option. **7B** and **30B-A3B** stay optional, never auto-selected.
-- Current user live config (read from `opendub-config.json` and verified in the 04:16 live session log):
+- Historical 2026-12-29 04:16 live config snapshot (historical reference only; read the active session log
+  and current `opendub-config.json` for live settings):
   - Whisper `large-v3` CUDA `float16`, `lang=AUTO`, `lang_lock=False` (unlocked Auto, `config` saved
     `lang_lock` normalized by hardware default — live log showed `unlocked — follows audio`).
   - `english_via_mt=True` → `task="transcribe"` (Arabic source) → Hy-MT3 → Qwen3-TTS.
@@ -29,7 +32,34 @@ Status legend: `[x]` done and verified at the stated scope · `[~]` code/harness
   2. **Exact-text synthetic TTS ground truth** (known Arabic/non-Arabic script text + pure-music negatives,
      generated with the already-installed `edge-tts` stack — exact ASR/VAD labels without speakers);
   3. **Multi-model / cross-view proxy consensus** on real audio, explicitly labeled *proxy*, never called
-     human gold; quarantine disagreements instead of inventing labels.
+     human gold; quarantine disagreements instead of inventing labels. For **music feel / original lyrics
+     preservation**, user listening can directly judge whether original singing voice and musical style
+     are preserved without needing Arabic lyric transcription.
+
+## 0.1 HarmoChrono music-feel master track (user-directed, 2026-12-30; active)
+
+Authoritative details, gates, and revert rules: **`docs/HARMOCRONO-2026-12-30.md` M0–M6**, plus root
+`AGENTS.md` → **“HarmoChrono / music-feel & speech-clarity track (mandatory for this work)”**.
+This supersedes older Phase C / music-pre-gate assumptions that original vocals should be layered under
+continuous dub, or that monotone spoken TTS of lyrics is an acceptable singing default.
+
+Core policy:
+- **Music/song/singing performance:** original stereo performance with lyrics/vocals intact plays as the
+  content; spoken TTS does **not** play over it. Prefer original music altogether over poor lyric translation.
+- **Speech-only / phone / non-music without positive music evidence:** translated speech + HarmoChrono
+  accompaniment only; zero raw original background.
+- **Speech over music:** translated speech + HarmoChrono accompaniment (musical bed, no competing raw sung
+  vocals), ducked smoothly across playing and queued speech.
+- **Future lyric dubbing (Stage 5 only, opt-in):** melody-conditioned singing synthesis/conversion + rhythm-aware
+  lyrics, section-level fallback to original, license-gated; never normal spoken TTS singing.
+
+Stage summary (full details/gates in `docs/HARMOCRONO-2026-12-30.md` M4):
+- `[x]` **Stage 0:** master plan and `AGENTS.md` implementation rules recorded; revert point `backup/pre-harmochrono-20261230` retained.
+- `[ ]` **Stage 1 (next):** speech-guided FireRed speech-probability chunking on original PCM, exact segment metadata/veto overlap, rolling incident source-capture bundles. Offline attenuated quiet-speech (-52 to -55 dBFS) recall/F1 + music-negative gates, then live A/B.
+- `[ ]` **Stage 2:** continuous delay-aligned Stem Bus off audio thread (no resets on scene switches); lag/underrun/hop-time/idle-GPU soak gates.
+- `[ ]` **Stage 3:** two-axis pure scene router + TTS queue mutual exclusion (original music vs dub), offline labeled corpus simulator gates, then live A/B with What you Hear + Verbose.
+- `[ ]` **Stage 4:** listening-verified TTS loudness + speech-to-music balance, Vol/Bg verification, user-facing UI/i18n/README updates after sync approval.
+- `[ ]` **Stage 5 (deferred, ask user first):** melody-preserving singing lyric-dub research pilot.
 
 ## 1. Evidence that reorders priorities (verified 2026-12-29)
 
@@ -140,11 +170,13 @@ What this supports:
 2. **Never restart, kill, or sync code into a running live OpenDub** without explicit user confirmation.
    Code changes are made in the repo, tested with `CUDA_VISIBLE_DEVICES=""`, and synced only when the user
    stops OpenDub (or explicitly authorizes a restart window).
-3. Keep **B0–B7 frozen**, **B7 active**, and **Q8_0 default MT** until a new candidate passes pre-registered
-   dev/holdout gates. Keep `english_via_mt=False` (direct Whisper `translate`) regression-covered too.
-4. **Do not add runtime phrase blocklists** (`Thank you for watching`, `اشتركوا في القناة`,
-   `ترجمة نانسي قنقر`, etc.). C1 already proved phrase lists brittle. Such strings may be used **only in
-   offline evaluation counters**, never to suppress runtime text.
+3. Keep **B0–B7 frozen**, **B8 active**, and **Q8_0 default MT** until a new candidate passes pre-registered
+   dev/holdout gates. Keep `english_via_mt=False` (direct Whisper `translate`) regression-covered too; live
+   default uses `english_via_mt=True` (transcribe → Hy-MT3).
+4. **Do not expand runtime phrase blocklists** (`Thank you for watching`, etc.). C1 proved phrase lists
+   brittle. B8's already-promoted narrow **whole-string** source-label guard (`موسيقى`, credit, CTA exact
+   labels) stays frozen as B8 and must not grow into generic phrase suppression. Incident/metric labels may
+   be used in offline evaluation counters.
 5. **Reject lowering mix `min_speech_s` below 1.0** on current evidence: it converted `c0018` from skip into
    `اشتركوا في القناة`, and the 4 empty audit skips were not confirmed `min_speech_s` misses.
 6. Do not promote 7B or 30B to default MT: 40-item greedy proxy F1 was .5917 / .6011 vs Q8_0 .5970 (marginal);
@@ -568,13 +600,16 @@ stops only the server/model process it started (`proc.terminate()` in `finally`,
 Tracked in `docs/REFINEMENT-NOTES-2026-12-27.md` → **“Current status and deferred backlog — 2026-12-30”**.
 
 - **Deferred (external dependency, cannot resolve now):** human Arabic ear review (also final labels for singing/vocal-arm policy), 16/24/32 GB 30B cache field reports, external/noisy code-switch holdout, uncaptured misses `18:00:41`/`18:36:20`, overnight capture / long bypass soak.
-- **Open/actionable (controllable, not auto-started):** 0.6/0.8 MT temperature sweep, glossary mining, lyric-dubbing opt-in design, music/speech segmentation pre-gate research (unverified candidate list: inaVAMOS/SlimNet/Music Gate; presence only, not AI-music/song-ID; see notes), and release/tag/`main` work (needs explicit user go). Deferred by user: longer 640-vs-384 cache benchmark (60-min run already done). Closed/verified: GPU Demucs Use GPU live test (user-run with 30B + small/IQ4_XS; CUDA confirmed; 12 GB overcommit fallback added).
+- **Open/actionable (controllable, ordered):** **HarmoChrono music-feel master track Stages 1–4** (`docs/HARMOCRONO-2026-12-30.md` M4; Stage 1 = speech-guided quiet-speech chunking + incident source bundles; do not jump to routing before gates). Separate non-blocking backlog: 0.6/0.8 MT temperature sweep (default stays 0.7), glossary mining, release/tag/`main` work (needs explicit user go). Deferred/needs user go to start: Stage 5 melody-preserving singing lyric-dub research. Deferred by user: longer 640-vs-384 cache benchmark. Closed/verified: GPU Demucs Use GPU live test (12 GB overcommit fallback added).
 
 ## 6. Decisions deferred to the user (non-blocking for Batches 2 and passive soak)
 
-1. **Singing policy (updated 2026-12-29):** user likes the lyric-dubbing idea — record it as a **future
-   optional feature to consider** after Window A validation (opt-in only). Default remains background music
-   until vocal-stem gating, CTA/credit false-dub checks, and live pacing gates pass.
+1. **Singing policy (updated 2026-12-30; supersedes 2026-12-29 note):** preserve original singing/music
+   performance with lyrics/vocals intact by default — music plays **instead of** spoken dub on music-only
+   scenes, never monotone spoken TTS lyrics over an instrumental. Future **melody-preserving** lyric/singing
+   dub is a separate **opt-in** research track (Stage 5 in `docs/HARMOCRONO-2026-12-30.md`), requiring rhythm/
+   syllable-aware lyrics, singing synthesis or voice conversion, section-level fallback to original, and
+   license gates; ask the user before starting it.
 2. **Idle-GPU maintenance window:** user will restart installed OpenDub and confirm before Window A starts;
    until then, only repo code/tests (CUDA hidden), docs, and passive monitoring run.
 

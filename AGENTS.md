@@ -57,6 +57,98 @@ Read `docs/UPDATER.md` → **Release workflow** before tagging or publishing, an
 - Do **not** sync code into or restart a running live OpenDub without explicit user confirmation. Edit in the repo checkout, run unit/worker tests with `CUDA_VISIBLE_DEVICES=""`, and sync to the installed app only when the user stops OpenDub or authorizes a restart. Never kill OpenDub-owned PIDs from a benchmark cleanup path.
 - For sync/relaunch, close OpenDub gracefully first with `python scripts/graceful_close_opendub.py --config <installed>/opendub-config.json` (posts `WM_CLOSE`, waits for teardown, and restores the default output from the Voicemeeter/CABLE silent sink if needed). Do not force-kill OpenDub while it holds the silent sink; force-kill skips teardown and leaves system audio muted.
 
+## HarmoChrono / music-feel & speech-clarity track (mandatory for this work)
+
+Applies to any change in music gate / scene routing, background backend (HarmoChrono/Demucs), stem
+separation, VAD/chunk segmentation, audio passthrough/crossfade/mixing, or `tts_level_match`.
+
+Before editing, read **`docs/HARMOCRONO-2026-12-30.md`** (`Master implementation plan — preserve the music,
+dub the speech`, sections M0–M6) and the HarmoChrono cross-reference in `docs/REFINEMENT-PLAN-2026-12-29.md`.
+Follow the stages in order and update the M4 status table and `docs/REFINEMENT-NOTES-2026-12-27.md` with exact
+commands, commits, metrics, listening verdicts, and residual limits. Unit tests alone never complete a stage.
+
+### Non-negotiable user product rules
+
+- **Music is a performance, not just text.** Preserve its original melody, singing voice, style, culture, and
+  feel — in the user's words, its **"original intention and style, and culture, and feel"**. When lyric
+  translation cannot preserve the performance, prefer the **original music altogether**.
+- **Never replace singing by default with monotone spoken Qwen3-TTS reading translated lyrics over an
+  instrumental.** Normal spoken voice cloning is not a singing engine.
+- **In HarmoChrono mode (automatic routing, App mode, no manual override):**
+  - **Music-only / song / singing / performance:** play **delay-aligned original stereo audio (vocals/lyrics
+    intact) at Bg** as the primary content. Suppress/drain/fade spoken TTS over it; do not put lyric TTS
+    underneath or on top. Speech detection keeps monitoring for real spoken speech.
+  - **Speech-only / phone call / non-music without positive music evidence:** play translated speech + HarmoChrono
+    **accompaniment** only (naturally near-silent on a no-music call). **Never play raw original background.**
+    Raising Bg must never restore original phone voices.
+  - **Speech over music:** play translated speech + HarmoChrono accompaniment bed (musical atmosphere without
+    competing raw sung vocals), scaled by Bg and ducked smoothly across playing **and queued** speech. Do not
+    run a raw vocal track under TTS.
+  - **Mutual exclusion:** outside a short measured crossfade, `music_performance` (original song) and audible
+    TTS never overlap. Same-language Bypass and manual raw Bypass are explicit user overrides and stay unchanged.
+  - **Uncertainty fallback:** original music requires *positive* music/performance evidence (real accompaniment
+    energy + FireRed music/singing, no sustained speech). Uncertain non-music/phone audio goes to speech with
+    accompaniment only — never "pass raw audio because unsure."
+- **Two-axis classification:** keep foreground vocal type (`speech` vs `singing_or_performance` vs none) separate
+  from background music presence (`music_bed_present` from HC accompaniment energy + FireRed music). Do not let
+  `music_frac` or a sticky bypass flag hold raw original vocals under dub indefinitely. Switch songs at phrase/
+  section stability scales, not on single 0.25 s window spikes.
+- **Songs/cultural chants/anthems/recitation:** preserve musical/ritual performance by default; lyric translation
+  of songs is a **future opt-in** only via a melody-conditioned singing synthesis/voice-conversion pipeline,
+  rhythm/syllable-aware lyric translation, mixed into accompaniment, with **section-level** quality fallback to
+  original (never mid-phrase voice switching). User approval is required before starting that research stage.
+
+### Engineering invariants for this track
+
+- **Continuous HarmoChrono splitter, one clock:** run HC continuously on a dedicated stem worker while enabled
+  (no stop/`reset()` on scene transitions), producing `vocals`, `accompaniment`, and delay-aligned `original_delayed`
+  indexed by the same source sample time. Calibrate lag by cross-correlation. Keep model inference off the audio
+  mixer/write thread; mixer only mixes precomputed aligned rings, writes fixed-size blocks continuously, and never
+  repeats stale audio on underrun (advance/fade and count underruns).
+- **Keep servers loaded:** never stop/unload Whisper/MT/TTS on scene changes. Fade/clear queued lyric TTS on
+  entering `music_performance` using per-cue scene/segment metadata so real post-transition speech is not lost.
+- **Whisper input and guards:** Whisper receives **original PCM**, not the stem (stem-fed ASR only as separate
+  offline experiment). Active policy stays **B8**; **B0–B7 frozen** — VAD segmentation changes do not rewrite
+  `WhisperPolicy` snapshots (a Whisper decode change needs new ID **B9** + baseline-registry row). Compute B8
+  label speech-veto from the exact segment interval's speech overlap, not a global last-2 s window. No generic
+  runtime phrase blocklists beyond B8's narrow frozen whole-string source-label guard. Handle `text_guards`
+  overlap resets and duplicate memory deliberately on music↔speech transitions, with tests.
+- **Loudness:** do not scale TTS 1:1 to raw mixture RMS (music contaminates it and quiet sources pull TTS down to
+  ~-52 dBFS). Use consistent perceptual TTS normalization plus bounded source-level follow, and hold-duck across
+  playing + queued speech with release tail so background never surges between sentences. Log applied gain dB and
+  resulting TTS/bed active dBFS.
+- **Evidence on failures:** keep rolling source capture ring and auto-save rate-limited incident bundles
+  (`source_stereo.wav`, `source_mono16k.wav`, `events.jsonl`, `metadata.json`) into untracked installed
+  `recordings/incidents/...` on quiet-speech-without-chunks, raw-layer-without-music, or raw-layer-overlap events.
+  Also save review clips per the general rule above.
+- **Docs/UI consistency:** user-facing labels, `(i)` cards, `README.md`, and logs must describe the behavior the
+  selected backend actually runs (HarmoChrono `Pass through music` = original music *instead of* dub on music
+  scenes; Demucs legacy behavior stated accurately until migrated). Translate all UI strings/info-card bodies
+  into all 10 non-English UI languages when shipped.
+- **Licensing:** HarmoChrono weights are **CC-BY-NC-SA-4.0** (non-commercial; package code Apache-2.0). Optional
+  local use is fine with notice; **never silently bundle non-commercial weights into release ZIPs or enable
+  weights by default download without notice**. Check every singing-model license before release bundling.
+
+### Stage order and gates (summary — full gates in M4 of the doc)
+
+1. **Stage 1 first:** speech-guided FireRed speech-probability chunking on original PCM (preserve silence/maxseg/
+   ramp/Post Silence), exact segment metrics, segment-overlap B8 veto, incident ring bundles. Prove offline on
+   attenuated quiet speech (~-52 to -55 dBFS, exact-text references) with ≥98% recall (or baseline clean−2 pp) and
+   transcript F1 within 0.02 of clean control, no added music/singing speech segments, then live user A/B.
+2. **Stage 2:** continuous aligned Stem Bus behind internal flag, fake-separator unit tests + lag calibration ≤1 ms
+   error, HC hop p95 <10 ms, zero buffer underruns in idle-GPU soak before switching routing.
+3. **Stage 3:** two-axis `music_scene.py` pure state machine + TTS queue transition handling. Run offline simulator
+   on labeled phone/no-music, speech+music, lyric music/chant, and transition clips; pre-register numeric thresholds
+   from baseline simulation before promotion. Required targets: 0.0 s raw original background on phone/no-music,
+   0.0 s raw vocal background under speech+music, no song+TTS overlap outside measured crossfade, ≥95% music-time
+   preservation on labeled music-only. Then live A/B with What you Hear + Verbose and user ear verdict.
+4. **Stage 4:** render 3 loudness/duck mix candidates with spoken English TTS for user ear choice, verify Vol/Bg across
+   ranges, then sync/docs/i18n updates (user approves sync/restart).
+5. **Stage 5 (deferred, ask user first):** melody-preserving lyric/singing dub research only.
+
+All live safety, `bench_guard`, graceful close, temp/artifact, and release ask-first rules above apply in full.
+Commits via `git-id.cmd`, push **`dev` only**; never move/push `main` or create tags/releases for this work.
+
 ## Release notes style
 
 - Keep release notes **terse and user-facing**: describe what changed for users and why it matters, not internal implementation details or micro-changes.
