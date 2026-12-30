@@ -2522,6 +2522,9 @@ class DubEngine:
         self._raw_bypass_ev = threading.Event()  # full raw selected-app bypass (App mode; Vol % only)
         if cfg.get("raw_bypass"):
             self._raw_bypass_ev.set()
+        self._bg_ready_ev = threading.Event()    # Demucs separator loaded and ready for bed handoff
+        self._music_handoff_ev = threading.Event()  # keep original layer while waiting for fresh Demucs bed
+        self._music_handoff_deadline = 0.0
         self._music_gate_ev = threading.Event()  # FireRedVAD clear-music passthrough active
         self._music_gate_lock = threading.Lock()
         self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
@@ -2720,6 +2723,9 @@ class DubEngine:
             mte = getattr(self, "_mt_bypass_ev", None)
             if mte is not None:
                 mte.clear()
+            hev = getattr(self, "_music_handoff_ev", None)
+            if hev is not None:
+                hev.clear()
         elif ev is not None:
             ev.clear()
         self._apply_bypass_audio_route(self.audio_bypass_active())
@@ -2727,6 +2733,43 @@ class DubEngine:
     def audio_bypass_active(self) -> bool:
         """True when original audio should replace TTS (raw bypass, same-language bypass, or music gate)."""
         return self.raw_bypass_active() or self.mt_bypass_active() or self.music_gate_active()
+
+    def music_handoff_active(self) -> bool:
+        """True while the original layer is held until fresh Demucs bed audio is ready (max 7.5 s)."""
+        ev = getattr(self, "_music_handoff_ev", None)
+        if ev is None or not ev.is_set():
+            return False
+        if time.monotonic() >= float(getattr(self, "_music_handoff_deadline", 0.0) or 0.0):
+            ev.clear()
+            return False
+        return True
+
+    def music_layer_active(self) -> bool:
+        """Original-audio layer is active for raw/same-language/music gate or a pending bed handoff."""
+        return self.audio_bypass_active() or self.music_handoff_active()
+
+    def _begin_music_handoff(self) -> bool:
+        """Hold the original layer until the next fresh Demucs segment so the exit can crossfade."""
+        if self.raw_bypass_active() or self.mt_bypass_active():
+            return False
+        if not self.cfg.get("music_passthrough"):
+            return False
+        if not (bool(self.cfg.get("keep_background")) and (self._target or {}).get("mode") == "app"):
+            return False
+        ready = getattr(self, "_bg_ready_ev", None)
+        ev = getattr(self, "_music_handoff_ev", None)
+        if ready is None or ev is None or not ready.is_set():
+            return False
+        self._music_handoff_deadline = time.monotonic() + 7.5
+        ev.set()
+        return True
+
+    def _finish_music_handoff(self, reason: str = ""):
+        ev = getattr(self, "_music_handoff_ev", None)
+        if ev is not None and ev.is_set():
+            ev.clear()
+            if reason:
+                self.log(f"music gate handoff: {reason}")
 
     def set_music_passthrough(self, enabled: bool):
         """Live-enable/disable the opt-in music pre-gate; disabling clears passthrough immediately."""
@@ -2756,6 +2799,10 @@ class DubEngine:
                 ev.set()
             else:
                 ev.clear()
+        if now_bypass:
+            self._finish_music_handoff()       # gate re-entered: keep the continuous layer, cancel handoff
+        elif was_bypass:
+            self._begin_music_handoff()        # hold original layer until fresh Demucs bed is ready
         if was_bypass != now_bypass:
             try:
                 self._apply_bypass_audio_route(self.audio_bypass_active())
@@ -2802,6 +2849,7 @@ class DubEngine:
             enabled = (bool(self.cfg.get("music_passthrough")) and mode == "app"
                        and not self.raw_bypass_active())
             if not enabled:
+                self._finish_music_handoff()
                 with self._music_gate_lock:
                     self._gate_in = np.zeros(0, dtype=np.float32)
                 if stream is not None:
@@ -3033,7 +3081,7 @@ class DubEngine:
         try:
             if self.raw_bypass_active():
                 return max(0.0, min(1.0, float(getattr(self, "volume", 1.0))))
-            if self.music_gate_active() and not self.mt_bypass_active():
+            if (self.music_gate_active() or self.music_handoff_active()) and not self.mt_bypass_active():
                 return max(0.0, min(1.0, float(getattr(self, "bed_volume", 1.0))))
         except Exception:
             pass
@@ -3059,7 +3107,7 @@ class DubEngine:
                          output_device_index=dev["index"], frames_per_buffer=1024)
             self._win_pass_out = out
             self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz)")
-            layer_gain = RampedLayerGain(0.5, 0.08, 1.0)
+            layer_gain = RampedLayerGain(1.5, 0.08, 1.0)   # 1.5 s fades/crossfades
             duck_gain = DuckGain()
             duck_prev = False
             while not ev.is_set() and not self.stop_ev.is_set():
@@ -3077,7 +3125,7 @@ class DubEngine:
                 if len(a) == 0:
                     time.sleep(0.005)
                     continue
-                active = self.audio_bypass_active()
+                active = self.music_layer_active()
                 if not active and layer_gain.stage == "idle":
                     continue
                 try:
@@ -3102,7 +3150,8 @@ class DubEngine:
                 elif ch >= 2:
                     a = a[:, :2]
                 chunk_out = layer_gain.process(a, sr, active, gain_target, ramp_enabled, start_gain, hold_s)
-                duck_active = bool(active and self.music_gate_active() and not self.mt_bypass_active()
+                duck_active = bool(active and (self.music_gate_active() or self.music_handoff_active())
+                                   and not self.mt_bypass_active()
                                    and not self.raw_bypass_active() and self.playing.is_set())
                 if duck_active != duck_prev:
                     duck_prev = duck_active
@@ -3931,6 +3980,7 @@ class DubEngine:
             in_app = (self._target or {}).get("mode") == "app"
             active = bg_on and in_app
             if not active:
+                self._bg_ready_ev.clear()
                 if active_prev:
                     active_prev = False
                     self._drain_bed_q()
@@ -3952,12 +4002,14 @@ class DubEngine:
             if sep is not None and sep_want is not None and want_dev != sep_want:
                 # Device toggled live (Setup / Models): rebuild separator on the requested device.
                 self.log(f"background separator: switching device to {want_dev} — reloading (bed restarts after ~9–15 s)")
+                self._bg_ready_ev.clear()
                 self._drain_bed_q()
                 sep = None
                 sep_want = None
                 streamer = None
                 logged_missing = False
             if sep is None:
+                self._bg_ready_ev.clear()
                 if not _file_ok(DEMUCS_MODEL, DEMUCS_MODEL_SIZE):
                     if not logged_missing:
                         self.log("background separator model missing — click 'Setup / Models…' (background layer off)")
@@ -3975,8 +4027,10 @@ class DubEngine:
                         self._bg_in = np.zeros(0, dtype=np.float32)
                         self._bg_stream_base = self._bg_captured_total
                     logged_missing = False
+                    self._bg_ready_ev.set()
                     self.log(f"background separator ready (demucs vocals, {sep.device}) in {time.time() - t0:.1f}s")
                 except Exception as e:
+                    self._bg_ready_ev.clear()
                     self.log(f"background separator unavailable: {_short_err(e)}")
                     sep = None
                     sep_want = None
@@ -4084,6 +4138,8 @@ class DubEngine:
                 if bed is None:
                     continue
                 fresh_after = None
+                if self.music_handoff_active():
+                    self._finish_music_handoff("fresh Demucs bed ready — crossfading 1.5 s from original layer")
                 try:
                     if out is None:
                         dev = self._output_device_info(p, self.cfg.get("output"))
@@ -4095,7 +4151,7 @@ class DubEngine:
                                      output_device_index=dev["index"], frames_per_buffer=1024)
                         self._win_bed_out = out
                     if bed_fade is None:
-                        bed_fade = ExponentialGainRamp(0.5)
+                        bed_fade = ExponentialGainRamp(1.5)
                         bed_fade.ramp_to(1.0, sr)
                     try:
                         y = resample_poly(bed.astype(np.float32), sr, 16000).astype(np.float32)
@@ -4180,6 +4236,8 @@ class DubEngine:
                 if bed is None:
                     continue
                 fresh_after = None
+                if self.music_handoff_active():
+                    self._finish_music_handoff("fresh Demucs bed ready — crossfading to bed")
                 try:
                     if proc is None:
                         sinks = pulse.list_sinks()

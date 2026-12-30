@@ -59,7 +59,7 @@ class InfoTipsTests(unittest.TestCase):
         self.assertEqual(label, "Pass through music")
         self.assertIn("Bg", body)
         self.assertIn("adjusting it for a better mix", body)
-        self.assertIn("0.5 s exponential fade", body)
+        self.assertIn("1.5 s exponential fade", body)
         self.assertIn("~2.3 MB", body)
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             table = ui_i18n.UI_STRINGS.get(lang, {})

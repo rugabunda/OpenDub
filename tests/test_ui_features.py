@@ -188,7 +188,9 @@ class UIFeaturesTests(unittest.TestCase):
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn("self.bed_q.put((s, src_start, src_end))", src)
         self.assertIn("fresh_after = int(self._bg_captured_total)", src)
-        self.assertIn("bed_fade = ExponentialGainRamp(0.5)", src)
+        self.assertIn("bed_fade = ExponentialGainRamp(1.5)", src)
+        self.assertIn("fresh Demucs bed ready — crossfading 1.5 s", src)
+        self.assertIn("def _begin_music_handoff", src)
 
     def test_raw_bypass_toggle_app_mode_gate_and_engine_gain(self):
         class _W:
@@ -258,6 +260,37 @@ class UIFeaturesTests(unittest.TestCase):
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn('byrow.grid(row=1, column=0', src)
         self.assertIn('recrow.grid(row=2, column=0', src)
+
+    def test_music_handoff_hold_timeout_and_layer_gain(self):
+        eng = op_mod.DubEngine.__new__(op_mod.DubEngine)
+        eng.cfg = {"music_passthrough": True, "keep_background": True}
+        eng._target = {"mode": "app", "pid": 1}
+        eng._raw_bypass_ev = threading.Event()
+        eng._mt_bypass_ev = threading.Event()
+        eng._music_gate_ev = threading.Event()
+        eng._music_handoff_ev = threading.Event()
+        eng._bg_ready_ev = threading.Event()
+        eng._music_handoff_deadline = 0.0
+        eng.bed_volume = 0.5
+        eng.volume = 0.37
+        logs = []
+        eng.log = logs.append
+        # Bed not ready yet -> no hold.
+        self.assertFalse(op_mod.DubEngine._begin_music_handoff(eng))
+        eng._bg_ready_ev.set()
+        self.assertTrue(op_mod.DubEngine._begin_music_handoff(eng))
+        self.assertTrue(op_mod.DubEngine.music_handoff_active(eng))
+        self.assertTrue(op_mod.DubEngine.music_layer_active(eng))
+        self.assertAlmostEqual(op_mod.DubEngine._passthrough_gain(eng), 0.5)
+        # Fresh bed start clears hold and logs crossfade.
+        op_mod.DubEngine._finish_music_handoff(eng, "fresh Demucs bed ready — crossfading 1.5 s")
+        self.assertFalse(op_mod.DubEngine.music_handoff_active(eng))
+        self.assertIn("crossfading 1.5 s", logs[-1])
+        # Timeout releases the hold too.
+        self.assertTrue(op_mod.DubEngine._begin_music_handoff(eng))
+        eng._music_handoff_deadline = 0.0
+        self.assertFalse(op_mod.DubEngine.music_handoff_active(eng))
+        self.assertFalse(eng._music_handoff_ev.is_set())
 
     def test_record_mode_handler_and_loopback_matching(self):
         class Rec:
