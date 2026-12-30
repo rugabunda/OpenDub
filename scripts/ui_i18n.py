@@ -2123,7 +2123,9 @@ _MUSIC_RAMP_INFO_EN = (
     "at that fraction of live Bg, holds for Hold (s), then rises to 100% of live Bg "
     "over the Ramp (s) time (default 2 s, 0.1–8 s). "
     "This softens those edges so the voice stays clear while the music settles "
-    "underneath. Applies from the next music entry."
+    "underneath. Applies from the next music entry.\n\n"
+    "Disabled when the HarmoChrono backend is selected (its continuous low-latency bed uses "
+    "direct 0.5 s crossfades and does not need the ramp); available only with Demucs."
 )
 _MUSIC_RAMP_INFO_T = {
     "es": (
@@ -2135,7 +2137,9 @@ _MUSIC_RAMP_INFO_T = {
         "Espera (s) y luego sube hasta el 100% del Bg en vivo durante el "
         "tiempo Subida (s) (2 s por defecto, 0,1–8 s). Esto suaviza esos bordes para "
         "que la voz siga clara mientras la música se asienta debajo. Se aplica desde "
-        "la siguiente entrada de música."
+        "la siguiente entrada de música.\n\n"
+        "Desactivado cuando se selecciona HarmoChrono (su lecho continuo de baja latencia usa "
+        "fundidos cruzados directos de 0,5 s y no necesita la subida); disponible solo con Demucs."
     ),
     "fr": (
         "Passer directement au volume Bg complet au retour de la musique peut faire "
@@ -2146,7 +2150,9 @@ _MUSIC_RAMP_INFO_T = {
         "Maintien (s), puis monte jusqu'à 100 % du Bg en direct pendant le "
         "temps Montée (s) (2 s par défaut, 0,1–8 s). Cela adoucit ces transitions "
         "pour que la voix reste claire pendant que la musique s'installe dessous. "
-        "S'applique dès l'entrée musicale suivante."
+        "S'applique dès l'entrée musicale suivante.\n\n"
+        "Désactivé lorsque HarmoChrono est sélectionné (son lit continu à faible latence utilise "
+        "des fondus croisés directs de 0,5 s et n'a pas besoin de la montée) ; disponible uniquement avec Demucs."
     ),
     "de": (
         "Springt die Musik direkt auf volle Bg-Lautstärke, kann der Hintergrund die "
@@ -2157,7 +2163,9 @@ _MUSIC_RAMP_INFO_T = {
         "Halten (s) und steigt dann über die Anstieg (s)-Zeit "
         "(Standard 2 s, 0,1–8 s) auf 100 % des aktiven Bg. Das mildert diese Kanten, damit "
         "die Stimme klar bleibt, während die Musik darunter einschwingt. Gilt ab "
-        "dem nächsten Musikeinstieg."
+        "dem nächsten Musikeinstieg.\n\n"
+        "Deaktiviert bei ausgewähltem HarmoChrono (sein kontinuierliches Bett mit geringer Latenz "
+        "nutzt direkte 0,5-s-Überblendungen und braucht den Anstieg nicht); nur mit Demucs verfügbar."
     ),
     "it": (
         "Saltare direttamente al volume Bg pieno quando torna la musica può far sì "
@@ -2168,7 +2176,9 @@ _MUSIC_RAMP_INFO_T = {
         "poi sale al 100% del Bg attivo per il tempo Salita (s) "
         "(2 s predefinito, 0,1–8 s). Questo attenua quei bordi così la voce resta "
         "chiara mentre la musica si assesta sotto. Si applica dal prossimo ingresso "
-        "musicale."
+        "musicale.\n\n"
+        "Disattivato quando è selezionato HarmoChrono (il suo letto continuo a bassa latenza usa "
+        "dissolvenze incrociate dirette di 0,5 s e non richiede la salita); disponibile solo con Demucs."
     ),
     "pt": (
         "Saltar direto para o volume Bg total quando a música volta pode fazer o "
@@ -2179,7 +2189,9 @@ _MUSIC_RAMP_INFO_T = {
         "sobe até 100% do Bg ao vivo durante o tempo Subida (s) "
         "(2 s padrão, 0,1–8 s). Isso suaviza essas bordas para que a voz continue "
         "clara enquanto a música se acomoda por baixo. Aplica-se a partir da próxima "
-        "entrada musical."
+        "entrada musical.\n\n"
+        "Desativado quando HarmoChrono está selecionado (seu leito contínuo de baixa latência usa "
+        "crossfades diretos de 0,5 s e não precisa da subida); disponível apenas com Demucs."
     ),
     "ru": (
         "Если музыка сразу возвращается на полную громкость Bg, фон может "
@@ -2190,7 +2202,9 @@ _MUSIC_RAMP_INFO_T = {
         "затем подъём до 100% текущего Bg за время Подъём (с) "
         "(по умолчанию 2 с, 0,1–8 с). Это сглаживает края, чтобы голос оставался "
         "чётким, пока музыка плавно уходит под него. Применяется со следующего "
-        "появления музыки."
+        "появления музыки.\n\n"
+        "Отключается при выборе HarmoChrono (непрерывная подложка с малой задержкой использует "
+        "прямые 0,5-с кроссфейды и не нуждается в нарастании); доступно только с Demucs."
     ),
     "ja": (
         "音楽が戻るときにいきなり Bg のフル音量まで上がると、特にレイヤー切替時の"
@@ -2199,7 +2213,9 @@ _MUSIC_RAMP_INFO_T = {
         "音楽をランプアップは各音楽入口を滑らかにします。開始 % は Bg に対する割合で、その分のライブ Bg から始まり、"
         "保持 (秒) の間そのまま維持し、ランプ (秒) の時間（既定 2 秒、0.1～8 秒）"
         "でライブ Bg の 100% まで上がります。これにより切り替わりの角が和らぎ、音楽が下で"
-        "落ち着く間も声がはっきり保たれます。次の音楽入口から適用されます。"
+        "落ち着く間も声がはっきり保たれます。次の音楽入口から適用されます。\n\n"
+        "HarmoChrono 選択時は無効になります（低遅延の連続ベッドが直接 0.5 秒クロスフェードを"
+        "使うためランプ不要）。Demucs でのみ利用可能です。"
     ),
     "ko": (
         "음악이 돌아올 때 곧바로 Bg 전체 볼륨으로 치솟으면 배경음이 더빙 목소리를 "
@@ -2208,14 +2224,18 @@ _MUSIC_RAMP_INFO_T = {
         "음악 램프 업은 각 음악 진입을 완만하게 만듭니다. 시작 %는 Bg 대비 비율이며, "
         "그 비율의 현재 Bg에서 시작해 유지 (초) 동안 머문 뒤 램프 (초) 시간(기본 2초, 0.1–8초) 동안 현재 Bg의 100%까지 "
         "올라갑니다. 이렇게 경계를 부드럽게 해 목소리는 선명하게 유지되고 음악은 "
-        "그 아래로 자연스럽게 깔립니다. 다음 음악 진입부터 적용됩니다."
+        "그 아래로 자연스럽게 깔립니다. 다음 음악 진입부터 적용됩니다.\n\n"
+        "HarmoChrono 선택 시 비활성화됩니다(저지연 연속 베드가 직접 0.5초 크로스페이드를 사용하므로 "
+        "램프가 필요 없음). Demucs에서만 사용 가능합니다."
     ),
     "zh": (
         "音乐回来时直接跳到完整 Bg 音量，可能让背景盖过配音人声——尤其在音频层"
         "切换时，轻微延迟会造成生硬的边缘。\n\n"
         "音乐渐强会让每次音乐进入更平滑：起始 % 是 Bg 的比例，因此从该比例的实时 Bg 开始，保持 保持 (秒)，再用 "
         "渐强 (秒) 的时间（默认 2 秒，0.1–8 秒）升到实时 Bg 的 100%。这样能柔化这些边缘，"
-        "让人声保持清晰，同时音乐在下方自然铺开。从下一次音乐进入开始生效。"
+        "让人声保持清晰，同时音乐在下方自然铺开。从下一次音乐进入开始生效。\n\n"
+        "选择 HarmoChrono 时禁用（其低延迟连续底声直接使用 0.5 秒交叉淡化，不需要渐强）；"
+        "仅 Demucs 后端可用。"
     ),
     "ar": (
         "القفز مباشرةً إلى مستوى Bg الكامل عند عودة الموسيقى قد يجعل الخلفية تطغى "
@@ -2224,7 +2244,9 @@ _MUSIC_RAMP_INFO_T = {
         "تصعيد الموسيقى يلطّف كل دخول للموسيقى: البداية % نسبة من Bg، لذا يبدأ من تلك النسبة من Bg المباشر، ويثبت لمدة "
         "الثبات (ث)، ثم يرتفع إلى 100% من Bg المباشر خلال زمن التصعيد (ث) (الافتراضي 2 ث، "
         "0.1–8 ث). هذا يلطّف تلك الحواف ليبقى الصوت واضحًا بينما تستقر الموسيقى في "
-        "الخلفية. يُطبّق بدءًا من دخول الموسيقى التالي."
+        "الخلفية. يُطبّق بدءًا من دخول الموسيقى التالي.\n\n"
+        "يُعطّل عند اختيار HarmoChrono (فطبقة الخلفية المستمرة منخفضة التأخير تستخدم تلاشيًا "
+        "متقاطعًا مباشرًا 0.5 ث ولا تحتاج إلى التصعيد)؛ متاح فقط مع Demucs."
     ),
 }
 for _lang, _body in _MUSIC_RAMP_INFO_T.items():

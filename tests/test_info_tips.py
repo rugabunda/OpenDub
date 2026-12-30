@@ -111,6 +111,8 @@ class InfoTipsTests(unittest.TestCase):
         self.assertIn("0.1–8 s", body)
         self.assertIn("Bg", body)
         self.assertIn("softens those edges", body)
+        self.assertIn("Disabled when the HarmoChrono backend is selected", body)
+        self.assertIn("available only with Demucs", body)
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:
             table = ui_i18n.UI_STRINGS.get(lang, {})
             self.assertTrue(table.get("Ramp up music"), lang)
