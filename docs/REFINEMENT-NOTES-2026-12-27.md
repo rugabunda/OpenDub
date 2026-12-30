@@ -201,6 +201,12 @@ Full report: installed untracked `recordings/window-a-20261229/report.md` (+ JSO
 - **Gate:** soak_completed **true**, MT timeouts 0 **true**, stale drops 0 **true**, MT p95 ≤4 s (3.6) **true**, VRAM peak ≤95% **false** (96.7%, p95 95.89%, min free 405 MiB) → overall **fail (sole fail = VRAM headroom)**. Operationally the session was stable for the full hour with **0 errors/timeouts/stalls**.
 - **Decision/recommendation:** no app config/default changed (soak itself was the test). Because the pre-registered formula gate allows lowering target 94→92 when peaks exceed 95% or free VRAM <500 MiB, candidate follow-up is 12 GB auto cache **640→384 MiB** (`floor((0.92*12288-8286-2560)/128)*128 = 384`) + re-soak; not implemented yet pending user choice.
 
+### T. Brief 30B expert-cache speed check, 640 vs 384 MiB (2026-12-29, isolated idle GPU)
+
+- **Method:** standalone `llama-server.exe` on `Hy-MT3-30B-A3B-Q4_K_M` with production MoE flags (`-ngl 99 -cmoe -lm none --moe-cache-cpu-share 0.6 --moe-cache-mib {640,384} -c 2048 -np 1 --jinja`), 24 fixed Arabic source prompts (`sources_expanded.json` manifest speech), first 2 warm-up discarded, 22 measured with production sampling (`temperature=0.7, top_p=0.6, top_k=20`, seed 42). Order: 640 → 384 → 640. Server logs/JSON: `recordings/cache-speed-20261229/`.
+- **Results (22 measured):** 640 run1 mean 1.454 s / median 1.409 / p95 1.763 / gen median 26.9 tok/s / prompt median 85.6 tok/s; 384 mean 1.600 / median 1.627 / p95 1.983 / gen 24.9 / prompt 82.1; 640 run2 mean 1.658 / median 1.669 / p95 2.059 / gen 23.0 / prompt 81.0. Standalone GPU peak during requests: 640 ~3.96–4.13 GiB, 384 ~3.79 GiB (~0.25 GiB less). Post-run GPU returned to ~895 MiB; test server stopped.
+- **Interpretation:** run-to-run variance of the same 640 setting (median 1.409 vs 1.669 s, ~0.26 s) exceeded the 640-vs-384 difference (1.409 vs 1.627 s, ~0.15–0.22 s), so this brief run does **not** establish a clean speed winner; both configs ran ~1.4–1.7 s/query and ~23–27 gen tok/s with 640 MiB saving ~256 MiB VRAM. No config/default change. If a cleaner distinction is needed, use more queries/interleaved repeats.
+
 ## Autonomous blueprint schedule (2026-12-28 04:42 local)
 
 Sequential autonomous slots for blueprint items 1–8, each with continuation logic if a slot overruns/blocks:
