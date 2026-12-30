@@ -25,29 +25,33 @@ class _FakeGate:
 
 
 class MusicGateTests(unittest.TestCase):
-    def test_music_hysteresis_and_speech_priority(self):
+    def test_music_hysteresis_and_sustained_speech_exit(self):
         d = MusicGateDecision()
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "normal")
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "normal")
         r = d.update(0.0, 0.0, 1.0)
         self.assertEqual(r["state"], "bypass")
         self.assertTrue(r["changed"])
-        # plausible speech immediately wins over music
-        r = d.update(0.30, 0.0, 1.0)
-        self.assertEqual(r["state"], "dub")
-        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")  # streak restarted, not bypass yet
-        d.update(0.0, 0.0, 1.0)
-        self.assertEqual(d.state, "dub")
+        # music/vocal holds bypass even with singing present
+        self.assertEqual(d.update(0.0, 0.85, 0.95)["state"], "bypass")
+        # one speech window is not enough to leave bypass (avoids single-window false exits)
+        self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "bypass")
+        # music in between resets the speech streak
         self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "bypass")
-        # neutral must hold twice to leave bypass
-        self.assertEqual(d.update(0.0, 0.0, 0.1)["state"], "bypass")
-        self.assertEqual(d.update(0.0, 0.0, 0.1)["state"], "normal")
+        self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "bypass")
+        # second consecutive speech window exits to dubbing
+        self.assertEqual(d.update(0.30, 0.0, 1.0)["state"], "dub")
+        # re-entry requires 3 consecutive music windows
+        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
+        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "dub")
+        self.assertEqual(d.update(0.0, 0.0, 1.0)["state"], "bypass")
+        # music must drop below 0.50 for 4 consecutive windows to leave bypass
+        for _ in range(3):
+            self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "bypass")
+        self.assertEqual(d.update(0.0, 0.0, 0.30)["state"], "normal")
 
-    def test_vocal_and_mixed_windows_do_not_bypass(self):
+    def test_mixed_speech_windows_do_not_enter_bypass(self):
         d = MusicGateDecision()
-        for _ in range(5):
-            d.update(0.0, 0.40, 1.0)   # singing present -> not clear music
-        self.assertEqual(d.state, "normal")
         for _ in range(5):
             d.update(0.20, 0.0, 1.0)   # too much speech -> not clear music
         self.assertEqual(d.state, "normal")

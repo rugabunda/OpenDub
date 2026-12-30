@@ -2663,7 +2663,7 @@ class DubEngine:
         if now_bypass:
             d = detail or {}
             self.log(
-                f"music gate: clear music detected (speech {d.get('speech_frac', 0) * 100:.0f}% / "
+                f"music gate: music detected (speech {d.get('speech_frac', 0) * 100:.0f}% / "
                 f"singing {d.get('singing_frac', 0) * 100:.0f}% / music {d.get('music_frac', 0) * 100:.0f}%) — "
                 "passing original app audio; TTS and Demucs muted")
         elif was_bypass:
@@ -2711,7 +2711,7 @@ class DubEngine:
                     gate = WindowMusicGate(MUSIC_GATE_MODEL, MUSIC_GATE_CMVN, threads=1)
                     stream = MusicGateStream(gate, window_s=MUSIC_GATE_WINDOW_S, hop_s=MUSIC_GATE_HOP_S)
                     if not model_logged:
-                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s window, 0.25 s hop; conservative clear-music policy)")
+                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s window, 0.25 s hop; holds music through vocals until sustained speech or music drop)")
                         model_logged = True
                 except Exception as e:
                     if not warn_logged:
@@ -9079,8 +9079,8 @@ class OpenDubApp(_TkStub):
                 self._log_swallowed("music passthrough toggle", e)
         if want:
             self._ui_log("music passthrough: on — FireRedVAD runs on CPU (1.5 s window / 0.25 s hop); "
-                         "clear non-vocal music passes original audio through with TTS/Demucs muted; "
-                         "speech and vocals keep normal dubbing (App/loopback modes)")
+                         "music passes original audio through with TTS/Demucs muted and stays engaged through "
+                         "vocals until sustained speech or a real music drop (App/loopback modes)")
         else:
             self._ui_log("music passthrough: off — normal dubbing resumed")
         self._save_cfg()

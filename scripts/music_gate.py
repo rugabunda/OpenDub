@@ -1,12 +1,14 @@
 """FireRedVAD AED music/speech pre-gate for live same-stream passthrough.
 
-Conservative first live policy (opt-in; default off):
+Live policy (opt-in; default off):
   - Run the official FireRedVAD AED ONNX on rolling 1.5 s windows every 0.25 s of 16 kHz mono audio.
   - Window speech: >= 30% of frames have speech >= 0.40.
-  - Window music: >= 60% of frames have music >= 0.50, speech <= 10%, and singing <= 25%
-    (clear non-vocal music only for the first live test; vocal/sung/overlap windows stay normal).
-  - Hysteresis: enter bypass after 3 consecutive music windows; speech interrupts immediately;
-    leave bypass after 2 neutral windows. "normal" and "dub" both mean normal dubbing (no bypass).
+  - Window music entry: >= 60% of frames have music >= 0.50 and speech <= 10% (singing allowed).
+  - Enter bypass after 3 consecutive music windows.
+  - While bypassed, stay while music stays >= 50% of the window (even with singing/vocals).
+    Sustained speech (2 consecutive speech windows) exits to dubbing immediately; otherwise
+    music must drop below 50% for 4 consecutive windows (~1 s) before leaving bypass.
+    "normal" and "dub" both mean normal dubbing (no bypass).
 
 This module is pure CPU inference (tiny 2.3 MB ONNX model) and does not touch audio routing;
 DubEngine owns the passthrough event, TTS skip, and playback gating.
@@ -34,9 +36,10 @@ MUSIC_FRAME_THR = 0.50
 SPEECH_WINDOW_FRAC = 0.30
 MUSIC_WINDOW_FRAC = 0.60
 MUSIC_MAX_SPEECH_FRAC = 0.10
-MUSIC_MAX_SINGING_FRAC = 0.25
+MUSIC_HOLD_FRAC = 0.50
 BYPASS_ENTER_WINDOWS = 3
-BYPASS_EXIT_WINDOWS = 2
+BYPASS_SPEECH_EXIT_WINDOWS = 2
+BYPASS_EXIT_WINDOWS = 4
 
 
 def _mel_scale(freq: float) -> float:
@@ -122,55 +125,63 @@ class MusicGateDecision:
         speech_window_frac: float = SPEECH_WINDOW_FRAC,
         music_window_frac: float = MUSIC_WINDOW_FRAC,
         max_speech_frac: float = MUSIC_MAX_SPEECH_FRAC,
-        max_singing_frac: float = MUSIC_MAX_SINGING_FRAC,
+        hold_music_frac: float = MUSIC_HOLD_FRAC,
         enter_windows: int = BYPASS_ENTER_WINDOWS,
+        speech_exit_windows: int = BYPASS_SPEECH_EXIT_WINDOWS,
         exit_windows: int = BYPASS_EXIT_WINDOWS,
     ):
         self.speech_window_frac = float(speech_window_frac)
         self.music_window_frac = float(music_window_frac)
         self.max_speech_frac = float(max_speech_frac)
-        self.max_singing_frac = float(max_singing_frac)
+        self.hold_music_frac = float(hold_music_frac)
         self.enter_windows = int(enter_windows)
+        self.speech_exit_windows = int(speech_exit_windows)
         self.exit_windows = int(exit_windows)
         self.reset()
 
     def reset(self):
         self.state = "normal"
         self._music_streak = 0
+        self._speech_streak = 0
         self._neutral_streak = 0
 
     def update(self, speech_frac: float, singing_frac: float, music_frac: float) -> dict:
         """Consume one window's frame fractions; return new state + metrics."""
         prev = self.state
         is_speech = speech_frac >= self.speech_window_frac
-        is_music = (
-            music_frac >= self.music_window_frac
-            and speech_frac <= self.max_speech_frac
-            and singing_frac <= self.max_singing_frac
-        )
-        if is_speech:
-            self._music_streak = 0
+        is_music = music_frac >= self.music_window_frac and speech_frac <= self.max_speech_frac
+        if self.state == "bypass":
+            if is_speech:
+                self._neutral_streak = 0
+                self._speech_streak += 1
+                if self._speech_streak >= self.speech_exit_windows:
+                    self.state = "dub"
+                    self._speech_streak = 0
+            elif music_frac >= self.hold_music_frac:
+                # Keep passing music through vocals/singing/mixed windows while music remains active.
+                self._speech_streak = 0
+                self._neutral_streak = 0
+            else:
+                self._speech_streak = 0
+                self._neutral_streak += 1
+                if self._neutral_streak >= self.exit_windows:
+                    self.state = "normal"
+                    self._neutral_streak = 0
+        else:
+            self._speech_streak = 0
             self._neutral_streak = 0
-            self.state = "dub"
-        elif is_music:
-            self._neutral_streak = 0
-            if self.state != "bypass":
+            if is_speech:
+                self.state = "dub"
+                self._music_streak = 0
+            elif is_music:
                 self._music_streak += 1
                 if self._music_streak >= self.enter_windows:
                     self.state = "bypass"
                     self._music_streak = 0
             else:
                 self._music_streak = 0
-        else:
-            self._music_streak = 0
-            if self.state == "bypass":
-                self._neutral_streak += 1
-                if self._neutral_streak >= self.exit_windows:
+                if self.state == "dub":
                     self.state = "normal"
-                    self._neutral_streak = 0
-            else:
-                self._neutral_streak = 0
-                self.state = "normal"
         return {
             "state": self.state,
             "prev_state": prev,
