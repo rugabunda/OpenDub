@@ -126,15 +126,29 @@ class SceneIntegrationTests(unittest.TestCase):
         self.assertIn("fading current TTS out", player_src)
         self.assertIn("scene_suppresses_tts", worker_src)
         self.assertIn("tts_suppressed_scene", worker_src)
-        self.assertIn("not self.scene_router_enabled()", worker_src)
+        self.assertIn("self._should_reset_ramp_on_skip()", worker_src)
 
     def test_collect_cfg_preserves_internal_routing_flags(self):
         src = inspect.getsource(op_mod.OpenDubApp._collect_cfg)
-        for key in ("harmo_stem_bus_v2", "harmo_scene_router", "tts_level_match",
-                    "speech_guided_vad", "incident_bundles"):
+        for key in ("harmo_stem_bus_v2", "harmo_scene_router", "music_gate_early_speech_exit",
+                    "tts_level_match", "speech_guided_vad", "incident_bundles"):
             self.assertIn(f'"{key}"', src)
         dispatch = inspect.getsource(op_mod.DubEngine._bypass_passthrough_worker)
-        self.assertIn('self.cfg.get("harmo_stem_bus_v2", True)', dispatch)
+        self.assertIn('self.cfg.get("harmo_stem_bus_v2", False)', dispatch)
+        gate_src = inspect.getsource(op_mod.DubEngine._music_gate_worker)
+        self.assertIn('self.cfg.get("music_gate_early_speech_exit", False)', gate_src)
+        worker_src = inspect.getsource(op_mod.DubEngine._worker)
+        self.assertIn("self._should_reset_ramp_on_skip()", worker_src)
+
+    def test_skip_ramp_reset_disabled_under_harmochrono_or_guided_vad(self):
+        eng = _engine({"harmochrono_bed": True, "speech_guided_vad": True, "ramp_up_after_music": True})
+        self.assertFalse(eng._should_reset_ramp_on_skip())
+        eng = _engine({"harmochrono_bed": False, "speech_guided_vad": True, "ramp_up_after_music": True})
+        self.assertFalse(eng._should_reset_ramp_on_skip())
+        eng = _engine({"harmochrono_bed": False, "speech_guided_vad": False, "ramp_up_after_music": True})
+        self.assertTrue(eng._should_reset_ramp_on_skip())
+        eng.cfg["ramp_up_after_music"] = False
+        self.assertFalse(eng._should_reset_ramp_on_skip())
 
 
 if __name__ == "__main__":

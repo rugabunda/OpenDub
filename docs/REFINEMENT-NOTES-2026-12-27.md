@@ -923,6 +923,20 @@ Commit **`e3a4d47`** (`dev` only; installed app still `40a09d4`, not synced/rest
 - **Diagnosis:** logs prove unlimited mode was active (`live voice (6.8s)` fresh clone per chunk, no `live spk`/diarization suffix; saved `speaker_voices=true` is disabled by `engine_cfg_for_live_mode` for unlimited). But `scripts/voice_book.py:split_active_speech` had a fixed `floor=0.003` (~−50.5 dBFS); quiet chunks at −53…−55 dBFS returned **no active speech**, so `one_shot` returned None and every quiet turn fell back to `live (last voice)` (7+ consecutive chunks 18:01:39–18:02:25), reusing the previous male clone. Same fixed floor also affected locked-profile `add()`.
 - **Fix:** `split_active_speech` floor is now `0.0003` with level-relative threshold `max(floor, 0.22 * percentile90(rms))`, so quiet speech produces a fresh reference; test `test_split_and_one_shot_work_for_quiet_stream` covers -55 dBFS tone. Full tests **256/256 pass**. Note: unlimited mode is still one fresh clone per chunk; if both speakers alternate inside the same 12 s chunk, the reference covers both (speaker-turn splitting would be a separate feature). Running app remains `685a849` (sync restart needed).
 
+## Stage 3 disabled fallback regression and legacy-path restore (2026-12-30 ~19:56, `dev`)
+
+- **What happened:** after `harmo_scene_router=False` (`3cc512b`), `harmo_stem_bus_v2` stayed `True`, so the app ran the Stage 2 v2 worker without scene router. Log `OpenDub-v0.1.28-20261230-195031.log` (19:54:28–19:56:19) showed:
+  - `music gate duck: on/off` toggling repeatedly during chunk processing/skips because non-scene v2 code used `speech_pending_or_playing()` and `hc_duck=DuckGain(release_s=1.0)` instead of `playing.is_set()`;
+  - `music gate: speech detected — resuming dubbing` repeatedly on sung/music passages (`singing 100% / music 100%` re-entries), dropping original layer and leaving quieter accompaniment stem, because gate worker set `early_speech_exit = bool(harmochrono_bed)` (`True`);
+  - chunk ramp restarting `3.6 (1/5) → 5.4 (2/5) → skip → 3.6 (1/5)` because `_ramp_reset_ev` guard only skipped resets when `scene_router_enabled()` was true.
+- **User verdict:** music quiets between skipped chunks and on every `speech detected — resuming dubbing`; music becomes inaudible; earlier audio was better.
+- **Fix:**
+  - `harmo_stem_bus_v2` default `False` (restore legacy passthrough worker that produced earlier sessions; explicit `true` remains opt-in);
+  - new `music_gate_early_speech_exit` default `False`: once music layer is on, stay through singing/speech spikes while `music_frac >= 0.50`, exit only after 6 speech windows with music <50%;
+  - no `_ramp_reset_ev` on isolated no-speech/non-speech-label skips under HarmoChrono or speech-guided VAD (`_should_reset_ramp_on_skip`; 5 s idle timer still resets after genuine gaps);
+  - v2 non-scene fallback also reverted to `playing.is_set()` duck and default 0.6 s bed release so `harmo_stem_bus_v2=true` no longer pumps on skipped chunks.
+- **Verification:** 278/278 tests pass with `CUDA_VISIBLE_DEVICES=""` before sync; live listening A/B pending after user-approved sync restart.
+
 ## Stage 1 live testing and Stage 3 gate evidence - 2026-12-30 18:06-18:15 (build 3f7bcb6)
 
 - Synced/relaunched 18:05:57 to `3f7bcb6` (session log `OpenDub-v0.1.28-20261230-180603.log`, window PID 54952). Config preserved (`volume/background_volume=100`, `harmochrono_bed/music_passthrough/keep_background=true`, `record_mode=hear`, `threshold=0.003`, `model=medium`, unlimited realtime clone); `tts_level_match`, `speech_guided_vad`, and `incident_bundles` absent from JSON -> defaults true. Demucs model remains absent.

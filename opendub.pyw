@@ -1191,8 +1191,9 @@ DEFAULTS = {
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
     "harmochrono_bed": True,       # background backend: True = HarmoChrono (default) | False = Demucs
-    "harmo_stem_bus_v2": True,     # internal Stage 2 flag: continuous aligned Stem Bus (gates passed; false = legacy)
-    "harmo_scene_router": False,   # Stage 3 two-axis scene routing; disabled until router rewrite (legacy FireRed gate + Stage 2 Stem Bus)
+    "harmo_stem_bus_v2": False,    # internal Stage 2 output path: default legacy streaming worker until v2+gate path is live-verified
+    "harmo_scene_router": False,   # Stage 3 two-axis scene routing; disabled until router rewrite
+    "music_gate_early_speech_exit": False,  # keep original music layer while music >=50% instead of exiting on speech spikes
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -2870,13 +2871,23 @@ class DubEngine:
         ev = getattr(self, "_music_gate_ev", None)
         return bool(ev is not None and ev.is_set())
 
+    def _should_reset_ramp_on_skip(self) -> bool:
+        """Only legacy non-HarmoChrono/non-guided mode resets chunk ramp on isolated skips."""
+        cfg = self.cfg or {}
+        return bool(
+            cfg.get("ramp_up_after_music", True)
+            and not self.scene_router_enabled()
+            and not cfg.get("harmochrono_bed")
+            and not cfg.get("speech_guided_vad", True)
+        )
+
     def scene_router_enabled(self) -> bool:
         """True when HarmoChrono + StemBus + scene routing can drive App-mode audio."""
         try:
             cfg = self.cfg or {}
             if not bool(cfg.get("harmo_scene_router", False)):
                 return False
-            if not bool(cfg.get("harmochrono_bed")) or not bool(cfg.get("harmo_stem_bus_v2", True)):
+            if not bool(cfg.get("harmochrono_bed")) or not bool(cfg.get("harmo_stem_bus_v2", False)):
                 return False
             if not bool(cfg.get("music_passthrough")):
                 return False
@@ -3316,7 +3327,7 @@ class DubEngine:
             if len(chunk) == 0:
                 self.stop_ev.wait(0.02)
                 continue
-            gate.decision.early_speech_exit = bool(self.cfg.get("harmochrono_bed"))
+            gate.decision.early_speech_exit = bool(self.cfg.get("music_gate_early_speech_exit", False))
 
             def _on_frames(abs0, probs):
                 if guide_enabled and abs0 is not None:
@@ -3591,7 +3602,7 @@ class DubEngine:
     def _bypass_passthrough_worker(self, pid, ev):
         if not IS_WIN:
             return
-        if bool(self.cfg.get("harmo_stem_bus_v2", True)):
+        if bool(self.cfg.get("harmo_stem_bus_v2", False)):
             return self._bypass_passthrough_worker_v2(pid, ev)
         cap = None
         out = None
@@ -3918,7 +3929,7 @@ class DubEngine:
         hc_mix = ExponentialGainRamp(0.5)
         hc_mix.set_immediate(0.0)
         hc_mix_target = 0.0
-        hc_duck = DuckGain(release_s=1.0)
+        hc_duck = DuckGain()
         hc_bed_on = False
         hc_win_t = time.monotonic()
         hc_win_n = 0
@@ -4158,7 +4169,7 @@ class DubEngine:
                         gain_target = (float(self.bed_volume) if scene_on
                                        else (self._passthrough_gain() if active else 0.0)) if active else 0.0
                         start_gain = relative_start_gain(gain_target, start_pct) if ramp_enabled else gain_target
-                        speech_hold = self.speech_pending_or_playing()
+                        speech_hold = self.speech_pending_or_playing() if scene_on else bool(self.playing.is_set())
                         layer_env = None
                         if active or layer_gain_env.stage != "idle":
                             layer_env = layer_gain_env.process(ones, STEM_BUS_SR, active, gain_target,
@@ -4986,11 +4997,10 @@ class DubEngine:
             if gd.status != "accepted":
                 self._incident_event("chunk_skip", status=str(gd.status), dur_s=round(dur, 2),
                                      speech_frac=round(seg_speech_frac, 3) if seg_speech_frac is not None else None)
-                if (bool(self.cfg.get("ramp_up_after_music", True))
-                        and not self.scene_router_enabled()
+                if (self._should_reset_ramp_on_skip()
                         and (tr.skipped_low_speech or gd.status in ("empty", "non_speech_label"))):
                     try:
-                        self._ramp_reset_ev.set()   # next speech after music/no-speech resumes short chunks
+                        self._ramp_reset_ev.set()   # legacy non-guided fallback only; 5 s idle timer still resets ramp
                     except Exception:
                         pass
                 continue
@@ -7080,8 +7090,9 @@ class OpenDubApp(_TkStub):
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "raw_bypass": bool(self.v_raw_bypass.get()),
             "harmochrono_bed": bool(self.cfg.get("harmochrono_bed", True)),
-            "harmo_stem_bus_v2": bool(self.cfg.get("harmo_stem_bus_v2", True)),
+            "harmo_stem_bus_v2": bool(self.cfg.get("harmo_stem_bus_v2", False)),
             "harmo_scene_router": bool(self.cfg.get("harmo_scene_router", False)),
+            "music_gate_early_speech_exit": bool(self.cfg.get("music_gate_early_speech_exit", False)),
             "tts_level_match": bool(self.cfg.get("tts_level_match", True)),
             "speech_guided_vad": bool(self.cfg.get("speech_guided_vad", True)),
             "incident_bundles": bool(self.cfg.get("incident_bundles", True)),
