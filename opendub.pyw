@@ -3591,7 +3591,7 @@ class DubEngine:
     def _bypass_passthrough_worker(self, pid, ev):
         if not IS_WIN:
             return
-        if bool(self.cfg.get("harmo_stem_bus_v2")):
+        if bool(self.cfg.get("harmo_stem_bus_v2", True)):
             return self._bypass_passthrough_worker_v2(pid, ev)
         cap = None
         out = None
@@ -7080,6 +7080,14 @@ class OpenDubApp(_TkStub):
             "mt_same_lang_bypass": "bypass" if bool(self.v_mt_same_lang_bypass.get()) else "off",
             "raw_bypass": bool(self.v_raw_bypass.get()),
             "harmochrono_bed": bool(self.cfg.get("harmochrono_bed", True)),
+            "harmo_stem_bus_v2": bool(self.cfg.get("harmo_stem_bus_v2", True)),
+            "harmo_scene_router": bool(self.cfg.get("harmo_scene_router", True)),
+            "tts_level_match": bool(self.cfg.get("tts_level_match", True)),
+            "speech_guided_vad": bool(self.cfg.get("speech_guided_vad", True)),
+            "incident_bundles": bool(self.cfg.get("incident_bundles", True)),
+            "incident_ring_seconds": self.cfg.get("incident_ring_seconds", 60.0),
+            "incident_min_interval_s": self.cfg.get("incident_min_interval_s", 180.0),
+            "incident_keep": self.cfg.get("incident_keep", 10),
             "music_passthrough": bool(self.v_music_passthrough.get()),
             "music_ramp_enabled": (bool(self._music_ramp_pref) if hasattr(self, "_music_ramp_pref")
                                    else bool(self.v_music_ramp.get())),

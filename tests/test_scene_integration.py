@@ -128,6 +128,14 @@ class SceneIntegrationTests(unittest.TestCase):
         self.assertIn("tts_suppressed_scene", worker_src)
         self.assertIn("not self.scene_router_enabled()", worker_src)
 
+    def test_collect_cfg_preserves_internal_routing_flags(self):
+        src = inspect.getsource(op_mod.OpenDubApp._collect_cfg)
+        for key in ("harmo_stem_bus_v2", "harmo_scene_router", "tts_level_match",
+                    "speech_guided_vad", "incident_bundles"):
+            self.assertIn(f'"{key}"', src)
+        dispatch = inspect.getsource(op_mod.DubEngine._bypass_passthrough_worker)
+        self.assertIn('self.cfg.get("harmo_stem_bus_v2", True)', dispatch)
+
 
 if __name__ == "__main__":
     unittest.main()
