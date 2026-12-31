@@ -266,11 +266,38 @@ evidence are required where marked.
 | Stage | Scope | Status |
 |---|---|---|
 | **0** | User-directed philosophy + master plan recorded in docs and `AGENTS.md`; revert points confirmed | `[x]` docs recorded (this revision) |
-| **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[ ]` |
+| **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code + unit tests + real-model quiet speech/noise smoke landed in `e3a4d47`; full offline corpus recall/transcript-F1 gate + live A/B pending |
 | **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[ ]` |
 | **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[ ]` |
 | **4** | Loudness/SNR listening tuning, live soak/A/B, UI label/info-card/README/i18n updates to new behavior | `[ ]` |
 | **5** | **Future separate opt-in track:** melody-preserving lyric/singing dub pilot (not near-term default) | `[ ]` deferred research |
+
+**Stage 1 implementation checkpoint (2026-12-30, commit `e3a4d47`, `dev` only; not synced to installed app):**
+- `scripts/speech_guide.py`: thread-safe sample-indexed 10 ms FireRed frame timeline (`speech`, `singing`, `music`)
+  with segment stats, recent-activity query (returns `None` when no frames -> legacy fallback), and chunk-meta merge.
+- `scripts/music_gate.py`: added a dedicated speech-timing stream (`0.6 s` window / `0.1 s` hop,
+  `analyze_decision=False`) alongside the unchanged `1.5 s / 0.25 s` music gate; rolling windows publish only new
+  absolute-timestamped frames (`FramePublisher`). Onset detection latency is ~0.1 s steady state.
+- `scripts/chunker.py`: optional `speech_guide`; when FireRed speech is active recently, threshold uses the
+  anti-noise floor `~0.0005` (otherwise exact legacy `max(floor, 0.22*lvl)`), keeps `0.75 s` onset pre-roll trimmed
+  of leading silence, preserves `silence`/`maxseg`/ramp/Post Silence, and emits exact `start_sample`/`end_sample`,
+  active/RMS dBFS, and FireRed speech/singing/music stats. Legacy mode unchanged when guide has no data.
+- `opendub.pyw`: shared 16 kHz capture clock; speech-guided chunker; `seg_meta` merges across worker fragments;
+  B8 label speech-veto now uses the exact segment interval speech overlap (`_segment_has_speech`) with metadata /
+  legacy fallback; TTS log now shows applied gain dB, source active dBFS, and final TTS active dBFS; config
+  `speech_guided_vad` (default true) and incident settings; URI incident ring wired in App mode (48 kHz stereo
+  from passthrough worker + 16 kHz mono from capture tap). Incident triggers: `speech_high_no_chunks` (8 s
+  FireRed speech without chunk emission), `raw_layer_on_no_music` (gate bypass while music_frac < 0.50 for 2 s),
+  `raw_layer_during_dub` (unexpected overlap outside gate/handoff; gate-overlap evidence deferred to Stage 3).
+- `scripts/incident_ring.py`: rolling `AudioRing` (lazy allocation), `IncidentRecorder` writing
+  `recordings/incidents/<timestamp>-<reason>/` (`source_stereo.wav`, `source_mono16k.wav`, `events.jsonl`,
+  `metadata.json`) on a background thread with 180 s default rate limit and newest-10 retention.
+- Verification so far: `CUDA_VISIBLE_DEVICES="" python -X utf8 -m unittest discover -s tests` -> **245/245 pass**.
+  CPU real FireRed smoke (installed `fireredvad_aed.onnx`) on two real voice clips normalized to `-52 dBFS`:
+  legacy chunker emitted 5 partial chunks totaling 7.96 s; guided chunker emitted 2 chunks covering
+  `0.48–15.22 s` (8.6 s + 6.0 s, active dBFS `-51.7` / `-53.5`, `speech_frac 0.61/0.59`, `music_frac 0.0`);
+  white-noise `-52 dBFS` negative produced **0** chunks and `speech_frac 0.0`. Still pending: labeled corpus
+  segment recall / Whisper transcript token-F1 gate, pure music/singing negative corpus, and live user A/B.
 
 #### Stage 1 — Quiet-speech segmentation + incident evidence (do first)
 Code scope:
