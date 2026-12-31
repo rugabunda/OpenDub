@@ -267,7 +267,7 @@ evidence are required where marked.
 |---|---|---|
 | **0** | User-directed philosophy + master plan recorded in docs and `AGENTS.md`; revert points confirmed | `[x]` docs recorded (this revision) |
 | **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code in `e3a4d47` + offline gates pass (`scripts/eval_stage1_seg.py`); live user A/B pending |
-| **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[ ]` |
+| **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[~]` core `scripts/stem_bus.py` + fake-separator tests landed (off-by-default flag `harmo_stem_bus_v2`); bypass-worker integration, real lag calibration, GPU hop p95 and idle soak pending |
 | **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[ ]` |
 | **4** | Loudness/SNR listening tuning, live soak/A/B, UI label/info-card/README/i18n updates to new behavior | `[ ]` |
 | **5** | **Future separate opt-in track:** melody-preserving lyric/singing dub pilot (not near-term default) | `[ ]` deferred research |
@@ -338,6 +338,23 @@ Offline pass gates (run with `bench_guard`; GPU Whisper only when app is stopped
 - Live A/B with user: set installed config temporarily to `threshold=0.001` **only if user wants a stopgap
   before sync**; after Stage 1 sync, test same quiet stream and confirm missing speakers are captured and
   incident bundles appear on any residual misses.
+
+**Stage 2 implementation checkpoint 1 (2026-12-30, `dev` only; live app `685a849` untouched):**
+- Added `scripts/stem_bus.py`: `StereoRing` (absolute source-sample indexed, overwritten slots invalidated),
+  `StemBus` (capture writes original immediately; dedicated stem worker runs separator 10 ms hops
+  sample-accurately at `source_index - delay_frames`; queue drop/discontinuity counters; hop timing
+  p50/p95/p99/max; separator reset only at startup/capture discontinuity, never scene changes),
+  `StemMixer` (reads only precomputed aligned rings at one play cursor; matched crossfade gains; on missing/
+  stale data emits fade-to-silence, counts underruns, advances/jumps to timestamp-safe newest block — never
+  replays stale audio), and `estimate_delay_samples`/`calibrate_delay` (FFT cross-correlation lag estimator).
+- Added `tests/test_stem_bus.py` (10 tests): arbitrary capture/mixer block sizes, sample-accurate original+
+  accompaniment crossfade alignment, no reset across scene gain changes, ring wrap validity, stale-audio
+  underrun guard + jump to newest safe block, missing-future fade, original-only path, threaded worker,
+  synthetic delay estimator error ≤1 sample for D = 0/480/2530/4321 frames, StereoRing invalidation.
+- Config `harmo_stem_bus_v2` default `False` added (no UI, no behavior change until worker wiring).
+- Pending Stage 2 gate items: integrate StemBus behind `harmo_stem_bus_v2` in bypass worker while keeping old
+  path; measure real separator lag by cross-correlation (≤1 ms error) and hop p95 <10 ms + zero mixer
+  underruns in idle-GPU 15–30 min soak (requires OpenDub stopped/user-approved idle window; cannot run live).
 
 #### Stage 2 — Continuous aligned Stem Bus (prove timing/audio first, keep current FireRed scene gate)
 Code scope:

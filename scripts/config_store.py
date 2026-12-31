@@ -118,6 +118,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["mt_30b_full_gpu"] = bool(cfg.get("mt_30b_full_gpu", False))
     cfg["raw_bypass"] = bool(cfg.get("raw_bypass", False))
     cfg["harmochrono_bed"] = bool(cfg.get("harmochrono_bed", True))
+    cfg["harmo_stem_bus_v2"] = bool(cfg.get("harmo_stem_bus_v2", False))
     cfg["music_passthrough"] = bool(cfg.get("music_passthrough", False))
     cfg["music_ramp_enabled"] = bool(cfg.get("music_ramp_enabled", False))
     cfg["music_ramp_start_percent"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("music_ramp_start_percent"), 10.0)))))

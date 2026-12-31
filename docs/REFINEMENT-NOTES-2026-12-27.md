@@ -869,3 +869,18 @@ Commit **`e3a4d47`** (`dev` only; installed app still `40a09d4`, not synced/rest
   - Residual: quiet55 attenuated pure negatives show **+0.0615** added segment rate (5/14 clips) from FireRed speech false positives on quiet music/chants — must be handled by Stage 3 scene routing. One `unknown_non_speech` interstitial 0.853→0.880 at normal level.
   - Pre-roll fix: chunker now keeps 0.75 s onset pre-roll (trim only <guided_floor*0.25 digital silence) when a speech guide exists, even if legacy threshold starts the chunk before FireRed's first window. Full tests **245/245 pass** after change.
 - **Pending gate (Stage 1 not complete):** live user A/B after sync approval; not synced to installed app (still `40a09d4`). Stage 2 (continuous aligned Stem Bus) next after live A/B.
+
+## Deferred live polish — chunk ramp restarts after music/no-speech skip, less fluid (2026-12-30, FOR LATER — user said note for later)
+
+- **Live observation (build `685a849`, session log `OpenDub-v0.1.28-20261230-173637.log`, ~17:51:43–17:52:45):**
+  - Music gate resumed dubbing 17:51:43; chunks grew `3.6s (ramp 1/5)` → `4.6s (ramp 2/5)` → `8.1s (ramp 3/5)`.
+  - 17:52:29 a `2.5s (ramp 4/5)` chunk was skipped `no speech detected`; HC windows 17:52:29–17:52:33 were music-only (`vocal -78/-80/-96 dB / accompaniment -53/-55 dB`).
+  - 17:52:37 next chunk restarted at `3.6s (ramp 1/5)` then `5.4s (ramp 2/5)`, `2.3s (ramp 3/5)`, `9.6s (ramp 4/5)`; user: "sounded good at first then it restarted the ramp and wasn't fluid."
+- **Suspected causes:** worker sets `_ramp_reset_ev` when a chunk is skipped (`tr.skipped_low_speech` / `empty`) under `ramp_up_after_music`; also `idle_ramp_reset_s=5s` restarts ramp after short music/no-speech gaps. Both shrink chunk sizes right after a music interlude even under HarmoChrono/speech-guided VAD.
+- **Candidate fix for later:** don't reset chunk ramp on an isolated no-speech skip under HarmoChrono/speech-guided VAD (or require a longer/real non-music gap); revisit Post Silence semantics/wording; add tests. Not changed now (Stage 2 priority).
+
+## HarmoChrono Stage 2 — continuous aligned Stem Bus core (2026-12-30, in progress)
+
+- Added `scripts/stem_bus.py` (`StereoRing`, `StemBus`, `StemMixer`, `estimate_delay_samples`/`calibrate_delay`) and `tests/test_stem_bus.py` (10 tests). All **255/255** tests pass with `CUDA_VISIBLE_DEVICES=""`.
+- Covers sample-indexed stereo rings with overwritten-slot invalidation, capture→stem worker 10 ms hop carry with lag-adjusted writes, no separator resets across scene gain changes, mixer crossfade alignment, underrun fade/no-stale-audio + timestamp-safe jump, threaded worker, and synthetic cross-correlation delay accuracy ≤1 sample (D=0/480/2530/4321).
+- Config flag `harmo_stem_bus_v2` default `False` (internal, no UI). Not yet wired into the bypass worker; real separator lag calibration (≤1 ms), hop p95 <10 ms, and 15–30 min idle-GPU zero-underrun soak remain pending (live app must stay running untouched; soak requires an idle/stopped window).
