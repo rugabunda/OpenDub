@@ -1187,7 +1187,7 @@ DEFAULTS = {
     "mt_same_lang_bypass": "off",  # "off" | "bypass" (passthrough) | "transcript" (passthrough + log transcript)
     "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
     "harmochrono_bed": True,       # background backend: True = HarmoChrono (default) | False = Demucs
-    "harmo_stem_bus_v2": False,    # internal Stage 2 flag: continuous aligned Stem Bus (off by default)
+    "harmo_stem_bus_v2": True,     # internal Stage 2 flag: continuous aligned Stem Bus (gates passed; false = legacy)
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)

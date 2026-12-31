@@ -892,7 +892,16 @@ Commit **`e3a4d47`** (`dev` only; installed app still `40a09d4`, not synced/rest
 - `scripts/bench_stage2_stem_bus.py`: Phase 2 gate harness using `enforce_benchmark_allowed(needs_gpu=True)` (refuses while OpenDub live). Measures calibration lag vs delay-removed `process_array` reference, pays real-time paced soak (default 900 s, 1800 s option), reports hop p50/p95/p99/max, mixer underruns/frames, drops, discontinuities, resets, render errors, GPU memory before/after. Checks calibration error ≤1 ms, hop p95 <10 ms, zero underruns/drops/discontinuities/render errors, one startup reset. `--fake-delay` smoke (CPU/live-safe): 2528 exact, error 0, hop p95 0.258 ms, 0 underruns, all checks pass.
 - Tests **260/260 pass** (`CUDA_VISIBLE_DEVICES=""`), including `tests/test_stem_bus.py` 13 tests and `tests/test_stage2_harness.py`.
 - Pending: real GPU run of harness must happen with OpenDub gracefully closed/idle (not run while live per `bench_guard` and AGENTS). Then promote flag and live A/B sync only with user go.
-- **Useful audio segments to extract after current session closes** (user: "audio segments here very useful"; live `OpenDub-output-20261230-180616.wav` remains 0 bytes until close): saved source incident bundles exist for 18:09:33 and 18:13:48; for output review clip extract padded ranges `18:09:20–18:11:35` (speech TTS overlapping returning music + singing gate), `18:13:45–18:15:35` (minor transition noise + ramp restarts), `18:16:50–18:18:25` (noisy background/gate flap around "what is read") into untracked installed `recordings/` via review script once WAV is finalized.
+- **Stage 2 real GPU gates passed (2026-12-30 18:26–18:41):** user gracefully closed OpenDub; `OpenDub-output-20261230-180616.wav` finalized (106,330,156 bytes, 1107.6 s). Harness run (`stage2-gates-20261230-182603.json`/`.log` in installed `recordings/`) with `sep_base_48k` GPU FP16+CUDA Graph:
+  - calibration lag **2528 frames / 52.667 ms** vs `process_array` reference **2528**; error **0.0 ms**; score measured 0.9884/ref 0.9999.
+  - 30 s quick: 3,000 hops, p50 5.771 / p95 7.257 / p99 8.110 ms, max 36.629, 0 underruns/drops/discontinuities, 1 reset.
+  - **900 s soak** (900.055 s, 90,000 hops, 44,986 mixer blocks): p50 **5.867 ms**, p95 **7.325 ms**, p99 **8.208 ms**, max **11.311 ms**; 0 underruns/frames, 0 dropped blocks, 0 discontinuities, 1 startup reset, 0 render errors. GPU 1054→1126 MiB over process lifetime (+72 MiB warmup/CUDA graph; no stale/underrun); all checks `pass=true`.
+  - `harmo_stem_bus_v2` repo/config default promoted to **true** (legacy false path retained); installed app remains closed on `3f7bcb6`; live v2 A/B requires next user-approved sync restart.
+- **Review clips extracted from finalized What-you-Hear WAV:** installed untracked `recordings/review-stage1-live-20261230/`:
+  - `180920-181135_speech_music_gate.wav` (offset 182.5 s, 138.0 s, RMS -54.4 dBFS, peak 0.011) — TTS cue overlapping returning music + singing gate flip.
+  - `181345-181535_transition_noise_ramp.wav` (offset 447.5 s, 113.0 s, RMS -56.1 dBFS, peak 0.012) — minor transition noise + ramp restarts.
+  - `181650-181825_noisy_gate_flap.wav` (offset 632.5 s, 98.0 s, RMS -55.4 dBFS, peak 0.012) — repeated music/speech gate flapping around "what is read".
+  - `metadata.json` records source WAV, wall/offset times, durations, levels, notes. Review clips are untracked per AGENTS; keep full WAV intact.
 
 ## Live Bypass regression fix — dubbing continues muted in background (2026-12-30)
 

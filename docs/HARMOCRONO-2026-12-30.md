@@ -267,7 +267,7 @@ evidence are required where marked.
 |---|---|---|
 | **0** | User-directed philosophy + master plan recorded in docs and `AGENTS.md`; revert points confirmed | `[x]` docs recorded (this revision) |
 | **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code in `e3a4d47` + offline gates pass (`scripts/eval_stage1_seg.py`); live user A/B pending |
-| **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[~]` core + bypass-worker integration behind off-by-default `harmo_stem_bus_v2`, calibration/soak harness, fake smoke + full tests pass; real GPU lag calibration, hop p95, idle soak pending stopped/idle window |
+| **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[x]` gates passed: real GPU lag error **0.0 ms** (2528 frames), hop p95 **7.33 ms**, **0** underruns/drops in 900 s soak; `harmo_stem_bus_v2` promoted default `true` in repo; live sync/A-B with user approval still pending |
 | **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[ ]` |
 | **4** | Loudness/SNR listening tuning, live soak/A/B, UI label/info-card/README/i18n updates to new behavior | `[ ]` |
 | **5** | **Future separate opt-in track:** melody-preserving lyric/singing dub pilot (not near-term default) | `[ ]` deferred research |
@@ -392,6 +392,13 @@ Offline pass gates (run with `bench_guard`; GPU Whisper only when app is stopped
   source (`recordings/harmochrono-20261230/source_40s/source_40s_48k_stereo.wav` or current capture), confirm
   lag error <=1 ms, hop p95 <10 ms, and zero underruns/drops in 15–30 min soak. Only after these pass should
   `harmo_stem_bus_v2` be promoted (then live A/B sync with user approval).
+
+**Stage 2 real GPU gate results (2026-12-30 18:25–18:41; OpenDub gracefully closed by user; NO GPU work while live):**
+- Harness: `scripts/bench_stage2_stem_bus.py --audio D:\AI\Audio\Zen-Audio\recordings\harmochrono-20261230\source_40s\source_40s_48k_stereo.wav --cache-dir <installed>/models/.cache/harmochrono-hf --soak-seconds 900 --out D:\AI\Audio\Zen-Audio\recordings\stage2-gates-20261230-182603.json`; log `stage2-gates-20261230-182603.log`.
+- Separator: **GPU FP16 + CUDA Graph in 1.8 s**. Measured lag **2528 frames / 52.667 ms**, cross-correlation score `0.9884`; reference (delay-removed `process_array` comparison) also **2528 frames**, score `0.9999`; calibration error **0.0 ms** (<=1 ms pass).
+- 30 s quick soak (18:25, `tmp/stage2_quick.json` deleted after recording): hops 3000, p50 `5.771 ms`, p95 `7.257 ms`, p99 `8.110 ms`, max `36.629 ms`; 0 underruns, 0 drops, 0 discontinuities, 1 reset; GPU 1054 -> 1080 MiB.
+- **900 s soak (`900.055 s`, 90,000 hops, 44,986 mixer blocks):** p50 **5.867 ms**, p95 **7.325 ms**, p99 **8.208 ms**, max **11.311 ms**; `mixer_underruns=0`, `underrun_frames=0`, `dropped_blocks=0`, `discontinuities=0`, `separator_resets=1`, `render_errors=0`. GPU memory 1054 -> 1126 MiB (+72 MiB over process lifetime, including warmup/CUDA graph; no underruns/stale playback; 30 min soak optional). **All checks pass (`pass=true`).**
+- Promotion: repo defaults/config `harmo_stem_bus_v2` changed to `true` (legacy path remains via `false`). Running app was closed and not relaunched; next **sync restart** (user go) is required for live A/B of the v2 worker path. Review clips from finalized `OpenDub-output-20261230-180616.wav` saved under untracked installed `recordings/review-stage1-live-20261230/` (metadata + 3 clips).
 
 #### Stage 2 — Continuous aligned Stem Bus (prove timing/audio first, keep current FireRed scene gate)
 Code scope:

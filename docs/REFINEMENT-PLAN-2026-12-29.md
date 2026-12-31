@@ -56,7 +56,7 @@ Core policy:
 Stage summary (full details/gates in `docs/HARMOCRONO-2026-12-30.md` M4):
 - `[x]` **Stage 0:** master plan and `AGENTS.md` implementation rules recorded; revert point `backup/pre-harmochrono-20261230` retained.
 - `[ ]` **Stage 1 (next):** speech-guided FireRed speech-probability chunking on original PCM, exact segment metadata/veto overlap, rolling incident source-capture bundles. Offline attenuated quiet-speech (-52 to -55 dBFS) recall/F1 + music-negative gates, then live A/B.
-- `[ ]` **Stage 2:** continuous delay-aligned Stem Bus off audio thread (no resets on scene switches); lag/underrun/hop-time/idle-GPU soak gates.
+- `[x]` **Stage 2:** continuous delay-aligned Stem Bus off audio thread (no resets on scene switches); real GPU gates passed 2026-12-30 (lag error 0.0 ms, hop p95 7.33 ms, 0 underruns/drops in 900 s soak); `harmo_stem_bus_v2` default promoted to true in repo; live sync/A-B pending user go.
 - `[ ]` **Stage 3:** two-axis pure scene router + TTS queue mutual exclusion (original music vs dub), offline labeled corpus simulator gates, then live A/B with What you Hear + Verbose.
 - `[ ]` **Stage 4:** listening-verified TTS loudness + speech-to-music balance, Vol/Bg verification, user-facing UI/i18n/README updates after sync approval.
 - `[ ]` **Stage 5 (deferred, ask user first):** melody-preserving singing lyric-dub research pilot.
