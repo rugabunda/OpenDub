@@ -169,6 +169,7 @@ from chunker import (  # noqa: E402
     OverlapState,
 )
 from speech_guide import SpeechGuide, is_speech_active, merge_segment_meta  # noqa: E402
+from live_queue import take_live_cue  # noqa: E402
 from incident_ring import IncidentRecorder, SpeechNoChunkTrigger, SustainedCondition  # noqa: E402
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, record_mode_value,
@@ -1205,6 +1206,8 @@ DEFAULTS = {
     "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
     "tts_level_match": True,       # match generated dub RMS to captured source chunk active RMS
+    "tts_live_catchup": True,      # drop expired/backlogged ready TTS cues so dub follows live source
+    "tts_live_catchup_max_age_s": 20.0,  # ready TTS cues older than this are never played (before Vol)
     "speech_guided_vad": True,     # FireRed speech-probability guided chunking (quiet-speech safe; original PCM to Whisper)
     "incident_bundles": True,      # auto-save rolling source-audio incident bundles under recordings/incidents
     "incident_ring_seconds": 60.0, # rolling source ring length kept for incident bundles
@@ -5224,6 +5227,7 @@ class DubEngine:
             cue_meta = {
                 "scene": self.scene_state() if self.scene_router_enabled() else "",
                 "performance": bool(self.scene_suppresses_tts()),
+                "enqueued_mono": time.monotonic(),
             }
             self.audio_q.put((au, spoken, cue_meta))
             text_guards.note_emitted(norm)
@@ -5651,9 +5655,13 @@ class DubEngine:
                          output_device_index=dev["index"], frames_per_buffer=AUDIO_OUTPUT_BUFFER_FRAMES)
             self._win_out = out
             while not self.stop_ev.is_set():
-                try:
-                    item = self.audio_q.get(timeout=0.04)
-                except queue.Empty:
+                found, item, dropped, max_age = take_live_cue(
+                    self.audio_q, max_age_s=float(self.cfg.get("tts_live_catchup_max_age_s", 20.0)),
+                    enabled=bool(self.cfg.get("tts_live_catchup", True)), timeout=0.04)
+                if dropped:
+                    self.log(f"dropped {dropped} stale TTS cue(s) — catching up to live (oldest {max_age:.1f}s old)")
+                    self._incident_event("tts_catchup_drop", dropped=int(dropped), max_age_s=round(max_age, 1))
+                if not found:
                     if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                         self.recorder.tick()
                     continue
@@ -5756,9 +5764,13 @@ class DubEngine:
             proc = pulse.start_playback(s["name"], self.out_sr, 1, name="OpenDub dub")
             self._linux_player_proc = proc
             while not self.stop_ev.is_set():
-                try:
-                    item = self.audio_q.get(timeout=0.04)
-                except queue.Empty:
+                found, item, dropped, max_age = take_live_cue(
+                    self.audio_q, max_age_s=float(self.cfg.get("tts_live_catchup_max_age_s", 20.0)),
+                    enabled=bool(self.cfg.get("tts_live_catchup", True)), timeout=0.04)
+                if dropped:
+                    self.log(f"dropped {dropped} stale TTS cue(s) — catching up to live (oldest {max_age:.1f}s old)")
+                    self._incident_event("tts_catchup_drop", dropped=int(dropped), max_age_s=round(max_age, 1))
+                if not found:
                     if self.recorder is not None and self.cfg.get("record_mode") != "hear":
                         self.recorder.tick()
                     continue
@@ -7091,6 +7103,8 @@ class OpenDubApp(_TkStub):
             "music_gate_early_speech_exit": bool(self.cfg.get("music_gate_early_speech_exit", False)),
             "music_gate_speech_exit_windows": int(self.cfg.get("music_gate_speech_exit_windows", 10)),
             "tts_level_match": bool(self.cfg.get("tts_level_match", True)),
+            "tts_live_catchup": bool(self.cfg.get("tts_live_catchup", True)),
+            "tts_live_catchup_max_age_s": float(self.cfg.get("tts_live_catchup_max_age_s", 20.0)),
             "speech_guided_vad": bool(self.cfg.get("speech_guided_vad", True)),
             "incident_bundles": bool(self.cfg.get("incident_bundles", True)),
             "incident_ring_seconds": self.cfg.get("incident_ring_seconds", 60.0),

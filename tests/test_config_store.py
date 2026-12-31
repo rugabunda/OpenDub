@@ -39,6 +39,9 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertFalse(cfg["music_gate_early_speech_exit"])
         self.assertEqual(cfg["music_gate_speech_exit_windows"], 10)
         self.assertEqual(normalize_config({"music_gate_speech_exit_windows": 99}, DEFAULTS, UI_LANGS)["music_gate_speech_exit_windows"], 40)
+        self.assertTrue(cfg["tts_live_catchup"])
+        self.assertEqual(cfg["tts_live_catchup_max_age_s"], 20.0)
+        self.assertEqual(normalize_config({"tts_live_catchup_max_age_s": 1}, DEFAULTS, UI_LANGS)["tts_live_catchup_max_age_s"], 3.0)
         cfg2 = normalize_config(["not", "a", "dict"], DEFAULTS, UI_LANGS)
         self.assertEqual(cfg2["silence"], 2.0)
 
