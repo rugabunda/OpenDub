@@ -3098,6 +3098,7 @@ class DubEngine:
                     pass
             self._music_gate_feed(x, abs_end=self._cap_clock)
         chunker.push(x, abs_end=self._cap_clock)
+        self._chunker_in_speech = bool(getattr(chunker, "in_speech", False))
 
     def _music_gate_worker(self):
         """CPU FireRedVAD window gate: music passthrough + speech-guided VAD frame timeline."""
@@ -3209,7 +3210,8 @@ class DubEngine:
                     dub=bool(self.playing.is_set()))
                 if guide_enabled:
                     trig = getattr(self, "_inc_nochunk", None)
-                    if trig is not None and trig.on_window(now_m, speech_frac):
+                    if (trig is not None and trig.on_window(now_m, speech_frac)
+                            and not bool(getattr(self, "_chunker_in_speech", False))):
                         self._incident_flush("speech_high_no_chunks")
                 try:
                     cond = bool(self.music_layer_active() and not self.raw_bypass_active()
