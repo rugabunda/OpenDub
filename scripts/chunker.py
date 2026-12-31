@@ -265,21 +265,22 @@ class _VadChunker:
                 self.run += 1
                 if self.run >= 3:
                     self.in_speech = True
-                    # Guided start keeps the wider onset pre-roll; legacy (or FireRed says
-                    # no speech) keeps the exact historical 0.2 s pre-roll.
-                    use_pre = (list(self.pre) if guided_on
-                               else list(self.pre[-LEGACY_PREROLL_BLOCKS:]))
-                    if guided_on:
-                        # Drop leading pre-roll silence so a steady-state speech onset does not
-                        # prepend the whole pre-roll buffer; keep 3 blocks for soft consonants.
+                    # When a speech guide exists, retain the wider onset pre-roll even if the
+                    # legacy threshold started the chunk before FireRed's first window arrives
+                    # (quiet soft onset).  Trim only digital/very-low leading silence.
+                    if self.speech_guide is not None:
+                        use_pre = list(self.pre)
+                        trim_floor = max(1e-5, self.guided_floor * 0.25)
                         cut = 0
                         while cut < len(use_pre) - 1:
                             b = use_pre[cut]
-                            if float(np.sqrt(np.mean(b ** 2))) >= self.guided_floor:
+                            if float(np.sqrt(np.mean(b ** 2))) >= trim_floor:
                                 break
                             cut += 1
                         if cut > 0:
                             use_pre = use_pre[max(0, cut - 3):]
+                    else:
+                        use_pre = list(self.pre[-LEGACY_PREROLL_BLOCKS:])
                     self.speech = use_pre
                     self._speech_guided = bool(guided_on)
                     self.silent_blocks = 0

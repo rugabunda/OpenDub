@@ -266,7 +266,7 @@ evidence are required where marked.
 | Stage | Scope | Status |
 |---|---|---|
 | **0** | User-directed philosophy + master plan recorded in docs and `AGENTS.md`; revert points confirmed | `[x]` docs recorded (this revision) |
-| **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code + unit tests + real-model quiet speech/noise smoke landed in `e3a4d47`; full offline corpus recall/transcript-F1 gate + live A/B pending |
+| **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code in `e3a4d47` + offline gates pass (`scripts/eval_stage1_seg.py`); live user A/B pending |
 | **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[ ]` |
 | **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[ ]` |
 | **4** | Loudness/SNR listening tuning, live soak/A/B, UI label/info-card/README/i18n updates to new behavior | `[ ]` |
@@ -296,8 +296,25 @@ evidence are required where marked.
   CPU real FireRed smoke (installed `fireredvad_aed.onnx`) on two real voice clips normalized to `-52 dBFS`:
   legacy chunker emitted 5 partial chunks totaling 7.96 s; guided chunker emitted 2 chunks covering
   `0.48–15.22 s` (8.6 s + 6.0 s, active dBFS `-51.7` / `-53.5`, `speech_frac 0.61/0.59`, `music_frac 0.0`);
-  white-noise `-52 dBFS` negative produced **0** chunks and `speech_frac 0.0`. Still pending: labeled corpus
-  segment recall / Whisper transcript token-F1 gate, pure music/singing negative corpus, and live user A/B.
+  white-noise `-52 dBFS` negative produced **0** chunks and `speech_frac 0.0`.
+- **Stage 1 offline gate (2026-12-30, `scripts/eval_stage1_seg.py`)** — artifacts untracked under installed
+  `recordings/stage1-quiet-eval-20261230/` (`stage1_report.json`, `synth/` generated edge-tts clips + references).
+  - Clean generated speech set (8 clips: 3 Arabic edge-tts + 4 English edge-tts + default voice reference, active
+    RMS attenuated to `-52…-55 dBFS`): **active-speech recall 0.9997** (clean control 1.000; legacy quiet 0.3724),
+    clip recall 0.9854, added onset **median 0.06 s / p95 0.12 s**; Whisper `medium` CUDA B8+TextGuard
+    (`CUDA_VISIBLE_DEVICES` unset; no OpenDub running, bench_guard passed): reference token-F1 **clean 0.9247 vs
+    quiet 0.9213 (Δ 0.0034 ≤ 0.02)**, quiet-vs-clean pair F1 0.9489. Pass.
+  - Pure music/singing/non-speech negatives at recorded level (14 clips: 8 manifest `non_speech`, 4 chant, 2
+    music-only): **mean added segment rate 0.0000**, 0 clips guided > legacy (legacy control already segments
+    99% at normal level). Pass.
+  - Broadcast manifest (125 labeled speech clips, same attenuation): quiet guided active-speech recall **0.952**
+    (legacy 0.379); restricted to clips where clean FireRed confirms speech (`clean speech_frac ≥ 0.5`,
+    `music_frac ≤ 0.5`, n=107) recall **0.9852**. Remaining full-manifest misses are clips FireRed AED labels
+    music/uncertain even unattenuated (Stage 3 scene/HC routing scope), not quiet-floor misses.
+  - Residual risk: quiet `-55 dBFS` attenuated music/singing/chants can still produce occasional FireRed speech
+    false positives: pure-negative quiet55 added segment rate +0.0615 (5/14 clips) vs legacy 0.01; must be
+    addressed/covered by Stage 3 scene routing; one `unknown_non_speech` interstitial also rose 0.853→0.880 at
+    normal level (not a pure music/singing clip). Live user A/B still pending (installed app not synced).
 
 #### Stage 1 — Quiet-speech segmentation + incident evidence (do first)
 Code scope:
