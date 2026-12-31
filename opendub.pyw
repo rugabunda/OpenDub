@@ -4191,11 +4191,6 @@ class DubEngine:
                     seg_meta = item[2]
             else:
                 seg = item
-            if self.raw_bypass_active():
-                pending = None
-                pending_meta = None
-                text_guards.clear_gap()
-                continue
             if not is_idle:
                 try:
                     live_maxseg = float(self.cfg.get("maxseg", 9.0) or 9.0)

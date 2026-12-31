@@ -128,6 +128,7 @@ class InfoTipsTests(unittest.TestCase):
         self.assertIn("App mode only", body)
         self.assertIn("Vol %", body)
         self.assertIn("stay loaded", body)
+        self.assertIn("dubbing keeps running in the background while muted", body)
         self.assertIn("muted in place", body)
         self.assertIn("queued dub audio is kept", body)
         for lang in [code for code, _ in ui_i18n.UI_LANGS if code != "en"]:

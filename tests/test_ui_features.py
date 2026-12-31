@@ -260,6 +260,10 @@ class UIFeaturesTests(unittest.TestCase):
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
         self.assertIn('byrow.grid(row=1, column=0', src)
         self.assertIn('recrow.grid(row=2, column=0', src)
+        # Raw Bypass only mutes the player; it must not discard chunks in the worker.
+        worker_src = src[src.index("def _worker(self):"):src.index("    def _bed_active")]
+        self.assertNotIn("if self.raw_bypass_active():", worker_src)
+        self.assertIn("if self.raw_bypass_active() or self.mt_bypass_active():", src)
 
     def test_source_label_speech_veto_retry(self):
         import time as _time
