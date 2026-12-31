@@ -978,3 +978,15 @@ Commit **`e3a4d47`** (`dev` only; installed app still `40a09d4`, not synced/rest
 - **Show structure:** 00:00–02:50 opening documentary feature (speech with intermittent music); 02:50–13:30 promo/commercial/transition block dominated by music/singing (3) interleaved with program promos/voiceovers (2/4/1); 13:30–26:42 closing studio interview (essentially speech-only 1, music ~0–2%); 26:42–26:46.7 brief silence + ~3.2 s music tail.
 - **Key tuning evidence:** median HC accompaniment dB by label — `1` **−79.4 dB**, `2` **−36.8 dB**, `3` **−24.6 dB**, `4` **−30.8 dB**; label `0` still had −28.1 dB median accompaniment at FireRed music dropouts, so HC acc confirms real music presence even when FireRed dips (stage 3 two-axis routing should use sustained acc energy + FireRed music/singing, never FireRed speech as a hard gate). The promo block is the main target for speech-over-music / vocal-voiceover handling; Whisper full-pass recovers voiceovers FireRed `speech` misses.
 - **Verification:** 20 s smoke passed all stages; full ASR 97 s, translation 52 s (231/231), FireRed 15 s (6422 windows), HC ~13 min GPU; final timeline 6428 rows, 0 missing HC dB, 0 missing main translations.
+
+## Deferred tooling plan - offline full-engine replay CLI (2026-12-30, plan only; not started)
+
+- **User direction:** build `scripts/opendub_cli.py` as an **offline full-engine replay tool first**, not live headless yet.
+  - **Reuse `DubEngine` directly:** import `opendub.pyw` via `importlib` like tests — do not write a second pipeline.
+  - **Inputs:** `--wav`, `--config-json` (exported from GUI so all internal flags match `_collect_cfg`), `--realtime` optional speed factor, and `--backend` / `--gate` / `--router` overrides.
+  - **Plumbing only:** inject WAV blocks where `ProcessLoopback` feeds capture; replace PortAudio speakers with a buffer writing `output.wav`; never touch system audio or the silent sink.
+  - **Lifecycle:** start/stop Whisper, MT (`llama-server`), and TTS servers cleanly; write `run.log`, `events.jsonl`, and cue timings.
+  - **Scoring:** compare predicted 0–5 timeline, raw music exposure, skipped speech, and TTS lag against `recordings/clip-baseline-20261230-almyadeen/timeline.csv`.
+  - **Why first:** deterministic, repeatable A/B tests on the exact problem clip without UI, speaker routing, or manual rewinding.
+  - **Later:** add live headless mode (`--pid`, Ctrl-C stop) only if needed.
+- **Status:** deferred plan only; not started. Full details in `docs/HARMOCRONO-2026-12-30.md` M7 and `docs/REFINEMENT-PLAN-2026-12-29.md` deferred backlog. Estimated ~4–8 h agent work for solid offline replay (~2–3 h minimal); live headless adds ~1–2 days.

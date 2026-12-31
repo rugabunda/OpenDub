@@ -599,6 +599,30 @@ No restart required for (1); (2) applies live:
   paths relative to installed root, listening verdicts, and residual limits) to
   `docs/REFINEMENT-NOTES-2026-12-27.md` and update the status table in M4. Never rewrite frozen B0–B8 rows.
 
+### M7. Planned tooling — offline full-engine replay CLI (`scripts/opendub_cli.py`, future)
+
+**Status: deferred — plan only; not started (recorded 2026-12-30).**
+
+Build **`scripts/opendub_cli.py` as an offline full-engine replay tool first**, not live headless yet.
+
+- **Reuse `DubEngine` directly:** import `opendub.pyw` via `importlib` (like tests do) — do not write a
+  second pipeline.
+- **Input:** `--wav`, `--config-json` (exported from the GUI so all internal flags match `_collect_cfg`),
+  `--realtime` (optional speed factor), and `--backend` / `--gate` / `--router` overrides.
+- **Plumbing only:** inject WAV blocks where `ProcessLoopback` feeds capture, and replace PortAudio
+  speakers with a buffer writing `output.wav` (never touch system audio or the silent sink).
+- **Lifecycle:** start/stop Whisper, MT (`llama-server`), and TTS servers cleanly; write `run.log`,
+  `events.jsonl`, and cue timings.
+- **Scoring against the baseline:** compare predicted 0–5 timeline, raw music exposure, skipped speech,
+  and TTS lag against `recordings/clip-baseline-20261230-almyadeen/timeline.csv`.
+- **Why first:** deterministic, repeatable A/B tests on the exact problem clip without UI, speaker routing,
+  or manual rewinding.
+- **Later:** add live headless mode (`--pid`, Ctrl-C stop) only if needed.
+
+Estimated effort recorded for planning: **~4–8 hours of agent work** for a solid offline replay version
+(minimal replay path ~2–3 h); live headless mode adds **~1–2 days**. Do not start this work without user
+confirmation, and keep the existing GUI/live behavior untouched.
+
 ---
 
 ## Full design response (recorded verbatim from the pre-test answer)
