@@ -159,6 +159,8 @@ from chunker import (  # noqa: E402
     chunk_overlap_seconds, effective_overlap_seconds, chunk_ramp_limits, CHUNK_RAMP_IDLE_RESET_S, _VadChunker,
     OverlapState,
 )
+from speech_guide import SpeechGuide, is_speech_active, merge_segment_meta  # noqa: E402
+from incident_ring import IncidentRecorder, SpeechNoChunkTrigger, SustainedCondition  # noqa: E402
 from config_store import (  # noqa: E402
     _as_float, live_auto_reset_seconds, live_auto_reset_due, normalize_config, record_mode_value,
     same_lang_bypass_enabled, same_lang_bypass_mode, should_bypass_mt, target_uses_mt,
@@ -182,7 +184,10 @@ from music_gate import (  # noqa: E402
     WindowMusicGate, MusicGateStream, ExponentialGainRamp, RampedLayerGain, DuckGain, MUSIC_DUCK_GAIN,
     relative_start_gain,
 )
-from music_gate import DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S  # noqa: E402
+from music_gate import (  # noqa: E402
+    DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S,
+    SPEECH_GUIDE_WINDOW_S, SPEECH_GUIDE_HOP_S,
+)
 from voice_book import (  # noqa: E402
     LIVE_VOICE_MAX_S, LIVE_VOICE_HARD_MAX_S, LIVE_VOICE_MIN_S, LIVE_VOICE_GAP_MS, LIVE_VOICE_FADE_MS,
     split_active_speech, normalize_voice_ref, _fade_piece, join_voice_pieces, wav16_b64, LiveVoiceBook,
@@ -1186,6 +1191,11 @@ DEFAULTS = {
     "mt_30b_full_gpu": False,   # 30B on CUDA: offload all experts to GPU when VRAM fits (ignores cache)
     "tts_quant": DEFAULT_TTS_QUANT,  # Qwen3-TTS quant key (Q8_0 default | IQ4_XS | Q4_K_M); selectable in Setup / Models
     "tts_level_match": True,       # match generated dub RMS to captured source chunk active RMS
+    "speech_guided_vad": True,     # FireRed speech-probability guided chunking (quiet-speech safe; original PCM to Whisper)
+    "incident_bundles": True,      # auto-save rolling source-audio incident bundles under recordings/incidents
+    "incident_ring_seconds": 60.0, # rolling source ring length kept for incident bundles
+    "incident_min_interval_s": 180.0,  # minimum seconds between automatic incident bundles
+    "incident_keep": 10,           # newest incident bundles retained
     "threshold": 0.003,        # VAD floor (effective threshold auto-scales with speech level)
     "silence": 2.0,            # silence gap (s) that ends a chunk
     "maxseg": 9.0,             # max chunk length (s)
@@ -2641,9 +2651,27 @@ class DubEngine:
         self._music_gate_ev = threading.Event()  # FireRedVAD clear-music passthrough active
         self._music_gate_lock = threading.Lock()
         self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
+        self._gate_abs_end = 0                          # absolute 16 kHz sample end of _gate_in
+        self._cap_clock = 0                             # shared absolute 16 kHz capture sample clock
         self._gate_state = "off"
         self._gate_last_speech_frac = 0.0
         self._gate_last_t = 0.0
+        self._speech_guide = SpeechGuide()              # FireRed frame speech/singing/music timeline
+        self._inc_nochunk = SpeechNoChunkTrigger(8.0, 0.30)
+        self._inc_raw_nomusic = SustainedCondition(2.0)
+        self._inc_raw_dub = SustainedCondition(0.5)
+        self._incidents = None
+        if bool(cfg.get("incident_bundles", True)):
+            try:
+                self._incidents = IncidentRecorder(
+                    RECORDINGS_DIR / "incidents", log=self.log,
+                    ring_seconds=float(cfg.get("incident_ring_seconds", 60.0) or 60.0),
+                    min_interval_s=float(cfg.get("incident_min_interval_s", 180.0) or 180.0),
+                    keep=int(cfg.get("incident_keep", 10) or 10),
+                    metadata_fn=self._incident_metadata)
+            except Exception as e:
+                self.log(f"incident recorder unavailable: {_short_err(e)}")
+                self._incidents = None
         self._hear_mode_ev = threading.Event()   # What you Hear: capture selected playback device loopback
         self._win_hear_rec = None                # active PortAudio loopback stream for What you Hear
         self._bypass_pass_lock = threading.Lock()
@@ -2931,6 +2959,7 @@ class DubEngine:
         if new_state == old:
             return
         self._gate_state = new_state
+        self._incident_event("music_gate_transition", old=old, new=new_state, detail=detail)
         ev = getattr(self, "_music_gate_ev", None)
         was_bypass = old == "bypass"
         now_bypass = new_state == "bypass"
@@ -2962,18 +2991,82 @@ class DubEngine:
             else:
                 self.log("music gate: music ended — resuming normal dubbing")
 
+    def _incident_metadata(self):
+        cfg = getattr(self, "cfg", None) or {}
+        meta = {
+            "app_version": app_version(),
+            "model": cfg.get("model"),
+            "target_lang": cfg.get("target_lang"),
+            "capture_mode": cfg.get("capture_mode"),
+            "background_backend": "harmochrono" if cfg.get("harmochrono_bed") else "demucs",
+            "music_passthrough": bool(cfg.get("music_passthrough")),
+            "keep_background": bool(cfg.get("keep_background")),
+            "speech_guided_vad": bool(cfg.get("speech_guided_vad", True)),
+            "threshold": cfg.get("threshold"),
+            "silence": cfg.get("silence"),
+            "maxseg": cfg.get("maxseg"),
+        }
+        try:
+            b = ROOT / ".opendub-build.json"
+            if b.is_file():
+                info = json.loads(b.read_text(encoding="utf-8"))
+                for k in ("commit", "branch", "synced_at"):
+                    if info.get(k):
+                        meta[f"build_{k}"] = info[k]
+        except Exception:
+            pass
+        return meta
+
+    def _incident_event(self, kind, **fields):
+        inc = getattr(self, "_incidents", None)
+        if inc is None:
+            return
+        try:
+            inc.record_event(kind, **fields)
+        except Exception:
+            pass
+
+    def _incident_flush(self, reason):
+        inc = getattr(self, "_incidents", None)
+        if inc is None:
+            return None
+        try:
+            return inc.flush(reason)
+        except Exception as e:
+            try:
+                self.log(f"incident bundle error: {_short_err(e)}")
+            except Exception:
+                pass
+            return None
+
     def _recent_gate_speech(self) -> bool:
-        """True when FireRedVAD recently reported significant speech (label skips need a veto)."""
+        """True when FireRedVAD recently reported significant speech (fallback label veto)."""
         try:
             return (time.monotonic() - float(getattr(self, "_gate_last_t", 0.0)) <= 2.0
                     and float(getattr(self, "_gate_last_speech_frac", 0.0)) >= 0.30)
         except Exception:
             return False
 
-    def _music_gate_feed(self, x16):
-        """Capture tap for the FireRedVAD pre-gate (bounded ~4 s buffer; no-op unless enabled)."""
+    def _segment_has_speech(self, seg_meta=None, speech_frac=None) -> bool:
+        """B8 label speech-veto from the exact segment interval's FireRed speech overlap.
+
+        Uses the guide speech fraction over the segment range when available; otherwise
+        falls back to the segment metadata's own fraction, then the legacy recent-window check.
+        """
         try:
-            if not self.cfg.get("music_passthrough"):
+            if speech_frac is not None:
+                return float(speech_frac) >= 0.30
+            if seg_meta and seg_meta.get("speech_frac") is not None:
+                return float(seg_meta.get("speech_frac")) >= 0.30
+        except Exception:
+            pass
+        return self._recent_gate_speech()
+
+    def _music_gate_feed(self, x16, abs_end=None):
+        """Capture tap for FireRedVAD (music gate + speech-guided VAD; bounded ~4 s buffer)."""
+        try:
+            cfg = self.cfg
+            if not (cfg.get("music_passthrough") or cfg.get("speech_guided_vad", True)):
                 return
             if (self._target or {}).get("mode") != "app":
                 return
@@ -2983,35 +3076,73 @@ class DubEngine:
                 cap = 4 * 16000
                 if len(self._gate_in) > cap:
                     self._gate_in = self._gate_in[-cap:]
+                if abs_end is not None:
+                    self._gate_abs_end = int(abs_end)
+                else:
+                    self._gate_abs_end = int(getattr(self, "_gate_abs_end", 0)) + len(x)
         except Exception:
             pass
 
+    def _capture_push(self, chunker, x16):
+        """Advance the shared 16 kHz capture clock, feed incident/gate taps, then push VAD."""
+        x = np.asarray(x16, dtype=np.float32).reshape(-1)
+        if len(x) == 0:
+            return
+        self._cap_clock = int(getattr(self, "_cap_clock", 0)) + len(x)
+        if (self._target or {}).get("mode") == "app":
+            inc = getattr(self, "_incidents", None)
+            if inc is not None:
+                try:
+                    inc.push_mono16k(x)
+                except Exception:
+                    pass
+            self._music_gate_feed(x, abs_end=self._cap_clock)
+        chunker.push(x, abs_end=self._cap_clock)
+
     def _music_gate_worker(self):
-        """CPU FireRedVAD window gate: sets _music_gate_ev while music stays active."""
+        """CPU FireRedVAD window gate: music passthrough + speech-guided VAD frame timeline."""
         gate = None
         stream = None
+        speech_stream = None
         model_logged = False
         warn_logged = False
+        guide_was_enabled = False
+        music_stream_active = False
         while not self.stop_ev.is_set():
             mode = (self._target or {}).get("mode")
-            enabled = (bool(self.cfg.get("music_passthrough")) and mode == "app"
-                       and not self.raw_bypass_active())
+            bypass = self.raw_bypass_active()
+            music_enabled = (bool(self.cfg.get("music_passthrough")) and mode == "app" and not bypass)
+            guide_enabled = (bool(self.cfg.get("speech_guided_vad", True)) and mode == "app" and not bypass)
+            enabled = music_enabled or guide_enabled
             if not enabled:
                 self._finish_music_handoff()
                 with self._music_gate_lock:
                     self._gate_in = np.zeros(0, dtype=np.float32)
-                if stream is not None:
+                if stream is not None and music_stream_active:
                     stream.reset()
+                music_stream_active = False
+                if speech_stream is not None:
+                    speech_stream.reset()
+                if guide_was_enabled:
+                    try:
+                        self._speech_guide.reset()
+                    except Exception:
+                        pass
+                    guide_was_enabled = False
                 if getattr(self, "_gate_state", "off") != "off" or self.music_gate_active():
                     self._set_music_gate_state("off", quiet=True)
                 self.stop_ev.wait(0.08)
                 continue
+            guide_was_enabled = guide_enabled
             if gate is None:
                 try:
                     gate = WindowMusicGate(MUSIC_GATE_MODEL, MUSIC_GATE_CMVN, threads=1)
                     stream = MusicGateStream(gate, window_s=MUSIC_GATE_WINDOW_S, hop_s=MUSIC_GATE_HOP_S)
+                    speech_stream = MusicGateStream(gate, window_s=SPEECH_GUIDE_WINDOW_S,
+                                                    hop_s=SPEECH_GUIDE_HOP_S, analyze_decision=False)
                     if not model_logged:
-                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s window, 0.25 s hop; App mode; original music layers under continuous dub)")
+                        self.log("music gate: FireRedVAD ready (CPU; 1.5 s music window / 0.25 s hop; "
+                                 "0.6 s speech-guided VAD window / 0.1 s hop; App mode)")
                         model_logged = True
                 except Exception as e:
                     if not warn_logged:
@@ -3019,29 +3150,89 @@ class DubEngine:
                         warn_logged = True
                     self.stop_ev.wait(0.8)
                     continue
+            if music_enabled and not music_stream_active:
+                stream.reset()
+                music_stream_active = True
+                if getattr(self, "_gate_state", "off") == "off":
+                    self._gate_state = "normal"
+            elif not music_enabled and music_stream_active:
+                stream.reset()
+                music_stream_active = False
             with self._music_gate_lock:
                 chunk = self._gate_in
+                abs_end = int(getattr(self, "_gate_abs_end", 0) or 0)
                 self._gate_in = np.zeros(0, dtype=np.float32)
             if len(chunk) == 0:
                 self.stop_ev.wait(0.02)
                 continue
             gate.decision.early_speech_exit = bool(self.cfg.get("harmochrono_bed"))
+
+            def _on_frames(abs0, probs):
+                if guide_enabled and abs0 is not None:
+                    try:
+                        self._speech_guide.publish(abs0, probs)
+                    except Exception:
+                        pass
+
             try:
-                results = stream.feed(chunk)
+                speech_results = []
+                if guide_enabled and speech_stream is not None:
+                    speech_results = speech_stream.feed(chunk, frame_cb=_on_frames,
+                                                        abs_end=abs_end if abs_end > 0 else None)
+                if music_enabled:
+                    results = stream.feed(chunk, abs_end=abs_end if abs_end > 0 else None)
+                else:
+                    results = speech_results
             except Exception as e:
                 self.log(f"music gate error: {_short_err(e)}")
-                stream.reset()
+                if stream is not None:
+                    stream.reset()
+                if speech_stream is not None:
+                    speech_stream.reset()
+                try:
+                    self._speech_guide.reset()
+                except Exception:
+                    pass
                 self._set_music_gate_state("off", quiet=True)
                 self.stop_ev.wait(0.3)
                 continue
             for res in results:
-                self._gate_last_speech_frac = float(res.get("speech_frac", 0.0) or 0.0)
-                self._gate_last_t = time.monotonic()
-                self.log(
-                    f"music gate window: speech {res.get('speech_frac', 0) * 100:.0f}% / "
-                    f"singing {res.get('singing_frac', 0) * 100:.0f}% / "
-                    f"music {res.get('music_frac', 0) * 100:.0f}% -> {res.get('state')}"
-                    f" | dub {'playing' if self.playing.is_set() else 'idle'}")
+                now_m = time.monotonic()
+                speech_frac = float(res.get("speech_frac", 0.0) or 0.0)
+                self._gate_last_speech_frac = speech_frac
+                self._gate_last_t = now_m
+                self._incident_event(
+                    "gate_window", state=res.get("state"),
+                    speech=round(speech_frac, 3),
+                    singing=round(float(res.get("singing_frac", 0.0) or 0.0), 3),
+                    music=round(float(res.get("music_frac", 0.0) or 0.0), 3),
+                    dub=bool(self.playing.is_set()))
+                if guide_enabled:
+                    trig = getattr(self, "_inc_nochunk", None)
+                    if trig is not None and trig.on_window(now_m, speech_frac):
+                        self._incident_flush("speech_high_no_chunks")
+                try:
+                    cond = bool(self.music_layer_active() and not self.raw_bypass_active()
+                                and not self.mt_bypass_active()
+                                and float(res.get("music_frac", 0.0) or 0.0) < 0.50
+                                and getattr(self, "_gate_state", "off") == "bypass")
+                    trig2 = getattr(self, "_inc_raw_nomusic", None)
+                    if cond and trig2 is not None and trig2.update(cond, now_m):
+                        self._incident_flush("raw_layer_on_no_music")
+                    elif not cond and trig2 is not None:
+                        trig2.update(False, now_m)
+                except Exception:
+                    pass
+                if music_enabled or bool(self.cfg.get("verbose_log")):
+                    self.log(
+                        f"music gate window: speech {speech_frac * 100:.0f}% / "
+                        f"singing {res.get('singing_frac', 0) * 100:.0f}% / "
+                        f"music {res.get('music_frac', 0) * 100:.0f}% -> {res.get('state')}"
+                        f" | dub {'playing' if self.playing.is_set() else 'idle'}")
+                if not music_enabled:
+                    if getattr(self, "_gate_state", "off") != "off":
+                        self._set_music_gate_state("off", quiet=True)
+                    continue
                 new = res.get("state")
                 old = getattr(self, "_gate_state", "off")
                 if new == old:
@@ -3301,6 +3492,12 @@ class DubEngine:
                 if raw.shape[1] == 1:
                     raw = np.repeat(raw, 2, axis=1)
                 raw = raw[:, :2]
+                inc = getattr(self, "_incidents", None)
+                if inc is not None:
+                    try:
+                        inc.push_stereo(raw)
+                    except Exception:
+                        pass
 
                 hc_on = bool(self.cfg.get("harmochrono_bed"))
                 active = self.music_layer_active()
@@ -3450,6 +3647,23 @@ class DubEngine:
                         mixed = hc_bed_out.astype(np.float32)
                     out.write(mixed.tobytes())
 
+                if inc is not None:
+                    try:
+                        now_mon = time.monotonic()
+                        # Unexpected overlap only for now: under the current rough music gate the
+                        # raw layer deliberately sits under dub (Stage 3 makes them exclusive).
+                        cond = bool(self.music_layer_active() and self.playing.is_set()
+                                    and not (self.music_gate_active() or self.music_handoff_active())
+                                    and not self.raw_bypass_active() and not self.mt_bypass_active())
+                        trig = getattr(self, "_inc_raw_dub", None)
+                        if trig is not None:
+                            if cond and trig.update(True, now_mon):
+                                self._incident_flush("raw_layer_during_dub")
+                            elif not cond:
+                                trig.update(False, now_mon)
+                    except Exception:
+                        pass
+
                 if hc_on and hc_acc is not None and len(hc_acc):
                     try:
                         a64 = hc_acc.astype(np.float64)
@@ -3462,12 +3676,18 @@ class DubEngine:
                         if now - hc_win_t >= 2.0 and hc_win_n > 0:
                             def _db(en):
                                 return round(20.0 * math.log10(max(math.sqrt(en / max(1, hc_win_n)), 1e-6)), 1)
+                            voc_db = _db(hc_win_voc_energy)
+                            acc_db = _db(hc_win_acc_energy)
                             self.log(
-                                f"harmochrono window: vocal {_db(hc_win_voc_energy)} dB / "
-                                f"accompaniment {_db(hc_win_acc_energy)} dB | "
+                                f"harmochrono window: vocal {voc_db} dB / "
+                                f"accompaniment {acc_db} dB | "
                                 f"layer {'on' if self.music_layer_active() else 'off'} | "
                                 f"bed {'on' if hc_bed_on else 'off'} | "
                                 f"dub {'playing' if self.playing.is_set() else 'idle'}")
+                            self._incident_event(
+                                "harmochrono_window", vocal_db=voc_db, accompaniment_db=acc_db,
+                                layer=bool(self.music_layer_active()), bed=bool(hc_bed_on),
+                                dub=bool(self.playing.is_set()))
                             hc_win_t = now
                             hc_win_n = 0
                             hc_win_acc_energy = 0.0
@@ -3797,6 +4017,7 @@ class DubEngine:
         # log file; the UI log only displays them when Verbose is enabled (can be toggled later).
         lang_state = LanguageState(cfg.get("lang") or "ar", verbose=True)  # shared locked/unlocked Auto logic
         pending = None      # held short fragment waiting for merge
+        pending_meta = None # merged exact-range/FireRed metadata for held fragments
         pending_t = 0.0
         MERGE_MIN = 2.2     # fragments shorter than this (s of audio) are held and merged with the next chunk
         IDLE_FLUSH = 0.9    # ... flushed after this much quiet
@@ -3955,15 +4176,21 @@ class DubEngine:
                 break
             if item is _GAP:
                 pending = None           # stale chunks were dropped: never splice non-contiguous audio
+                pending_meta = None
                 text_guards.clear_gap()  # clears overlap + recent emitted (B7 duplicate memory kept)
                 continue
             seg_is_max_cut = False
-            if isinstance(item, tuple) and len(item) == 2:
-                seg, seg_is_max_cut = item
+            seg_meta = None
+            if isinstance(item, tuple) and len(item) >= 2:
+                seg = item[0]
+                seg_is_max_cut = item[1]
+                if len(item) >= 3 and isinstance(item[2], dict):
+                    seg_meta = item[2]
             else:
                 seg = item
             if self.raw_bypass_active():
                 pending = None
+                pending_meta = None
                 text_guards.clear_gap()
                 continue
             if not is_idle:
@@ -3975,6 +4202,7 @@ class DubEngine:
             now = time.time()
             if not is_idle:
                 pending = seg if pending is None else np.concatenate([pending, seg])
+                pending_meta = merge_segment_meta(pending_meta, seg_meta)
                 pending_t = now
             dur = len(pending) / 16000.0
             flush = (((not is_idle) and dur >= MERGE_MIN) or dur >= HOLD_CAP
@@ -3983,6 +4211,8 @@ class DubEngine:
                 continue
             audio = pending
             pending = None
+            seg_meta = pending_meta
+            pending_meta = None
             base_audio = audio
             with self._overlap_cfg_lock:
                 ov_ver = self._overlap_cfg_version
@@ -3995,6 +4225,25 @@ class DubEngine:
                 audio = np.concatenate([overlap_tail, audio])
                 overlap_s = len(overlap_tail) / 16000.0
             dur = len(audio) / 16000.0
+            # Exact-segment FireRed speech overlap for the B8 source-label speech veto:
+            # prefer the guide timeline over [segment start, end] (including overlap tail),
+            # else the merged chunk metadata fraction, else legacy recent-window fallback.
+            seg_speech_frac = None
+            try:
+                if seg_meta and seg_meta.get("start_sample") is not None and seg_meta.get("end_sample") is not None:
+                    s0 = int(seg_meta["start_sample"]) - (len(overlap_tail) if overlap_tail is not None else 0)
+                    s1 = int(seg_meta["end_sample"])
+                    guide = getattr(self, "_speech_guide", None)
+                    if guide is not None:
+                        st = guide.stats(s0, s1)
+                        if int(st.get("frames") or 0) > 0:
+                            seg_speech_frac = float(st.get("speech_frac") or 0.0)
+                            seg_meta = dict(seg_meta)
+                            seg_meta.update(st)
+                    if seg_speech_frac is None and seg_meta.get("speech_frac") is not None:
+                        seg_speech_frac = float(seg_meta.get("speech_frac"))
+            except Exception:
+                seg_speech_frac = None
             t1 = time.time()
             with self._target_lock:                 # target/route may be switched live -> read per chunk
                 target_code = self._target_code
@@ -4049,7 +4298,7 @@ class DubEngine:
             # A credit/music/CTA label during detected speech can be a Whisper hallucination over a
             # speech+music chunk (e.g. credit while gate speech ~100%). Veto the whole-chunk label
             # skip by retrying without VAD in case the speech was clipped out by VAD filtering.
-            if text and source_label_kind(text) and self._recent_gate_speech():
+            if text and source_label_kind(text) and self._segment_has_speech(seg_meta, seg_speech_frac):
                 try:
                     from dataclasses import replace as _dc_replace
                     alt_policy = _dc_replace(whisper_policy, vad_filter=False, retry_vad_filter=False,
@@ -4077,6 +4326,8 @@ class DubEngine:
             for line in gd.logs:
                 self.log(line)
             if gd.status != "accepted":
+                self._incident_event("chunk_skip", status=str(gd.status), dur_s=round(dur, 2),
+                                     speech_frac=round(seg_speech_frac, 3) if seg_speech_frac is not None else None)
                 if (bool(self.cfg.get("ramp_up_after_music", True))
                         and (tr.skipped_low_speech or gd.status in ("empty", "non_speech_label"))):
                     try:
@@ -4262,23 +4513,36 @@ class DubEngine:
                 self.log(f"TTS decode error: {e}")
                 continue
             level_note = ""
-            if bool(cfg.get("tts_level_match", True)):
-                try:
-                    from audio_level import tts_level_gain
+            gain_db = 0.0
+            src_db = None
+            tts_db = None
+            try:
+                from audio_level import active_rms, tts_level_gain
+                if bool(cfg.get("tts_level_match", True)):
                     gain, src_r, tts_r = tts_level_gain(au, audio, self.out_sr, 16000)
                     peak = float(np.max(np.abs(au))) if au.size else 0.0
                     if peak > 0.0 and peak * gain > 0.98:
                         gain = 0.98 / peak
                     if abs(gain - 1.0) > 0.02:
                         au = (au * np.float32(gain)).astype(np.float32)
-                    level_note = (f" · level {20 * math.log10(max(gain, 1e-6)):+.1f} dB"
-                                  f" (src {20 * math.log10(max(src_r, 1e-6)):.0f} dBFS)")
-                except Exception:
-                    level_note = ""
+                    gain_db = 20.0 * math.log10(max(gain, 1e-6))
+                    src_db = 20.0 * math.log10(max(src_r, 1e-6))
+                tts_r_after = active_rms(au, self.out_sr) if au.size else 0.0
+                tts_db = 20.0 * math.log10(max(tts_r_after, 1e-6))
+                parts = [f"level {gain_db:+.1f} dB"]
+                if src_db is not None:
+                    parts.append(f"src {src_db:.0f} dBFS")
+                parts.append(f"tts {tts_db:.0f} dBFS")
+                level_note = " · " + ", ".join(parts)
+            except Exception:
+                level_note = ""
             if self.stop_ev.is_set():
                 break                    # stopped while TTS was generating: never enqueue after Stop
             self.audio_q.put((au, spoken))
             text_guards.note_emitted(norm)
+            self._incident_event("tts_queued", dur_s=round(dur, 2), gain_db=round(gain_db, 1),
+                                 src_dbfs=round(src_db, 1) if src_db is not None else None,
+                                 tts_dbfs=round(tts_db, 1) if tts_db is not None else None)
             mt_part = f" → mt {mt_t:.1f}s" if use_mt else ""
             self.log(f"in {dur:.1f}s → text {t2 - t1:.1f}s{mt_part}{spk_part} → tts {t3 - t2b:.1f}s{level_note} | {spoken}")
 
@@ -4918,15 +5182,18 @@ class DubEngine:
         after_music = bool(cfg.get("ramp_up_after_music", True))
         idle_reset = (CHUNK_RAMP_IDLE_RESET_S
                       if (cfg.get("ramp_up", True) and after_music) else 0.0)
+        guide = (getattr(self, "_speech_guide", None)
+                 if bool(cfg.get("speech_guided_vad", True)) else None)
         ch = _VadChunker(float(cfg["threshold"]), float(cfg["silence"]), float(cfg["maxseg"]),
                          float(cfg.get("minseg", 0.8)), self.on_rms,
                          emit=self._enqueue_chunk, log=self.log, ramp=ramp,
-                         ramp_reset_ev=self._ramp_reset_ev, idle_ramp_reset_s=idle_reset)
+                         ramp_reset_ev=self._ramp_reset_ev, idle_ramp_reset_s=idle_reset,
+                         speech_guide=guide)
         with self._chunk_cfg_lock:
             self._chunk_seen_version = self._chunk_cfg_version
         return ch
 
-    def _enqueue_chunk(self, seg, max_cut=False):
+    def _enqueue_chunk(self, seg, max_cut=False, meta=None):
         # Bounded queue: when whisper/TTS are slower than realtime (CPU-only, heavy load), drop the
         # oldest waiting chunks so the dub keeps following the live audio instead of lagging minutes behind.
         try:
@@ -4940,7 +5207,21 @@ class DubEngine:
         except Exception:
             pass
         try:
-            self.chunks_q.put((seg, bool(max_cut)))
+            self.chunks_q.put((seg, bool(max_cut), meta or {}))
+        except Exception:
+            pass
+        try:
+            trig = getattr(self, "_inc_nochunk", None)
+            if trig is not None:
+                trig.on_chunk()
+        except Exception:
+            pass
+        try:
+            summary = {k: meta.get(k) for k in (
+                "start_sample", "end_sample", "dur_s", "rms_dbfs", "active_rms_dbfs",
+                "speech_frac", "speech_mean", "singing_frac", "music_frac", "guided")
+                if meta and meta.get(k) is not None}
+            self._incident_event("chunk_emit", max_cut=bool(max_cut), **summary)
         except Exception:
             pass
 
@@ -4973,9 +5254,8 @@ class DubEngine:
                     chunker.reset()      # don't capture our own dub (system-loopback mode)
                     continue
                 self._bg_feed(x16)
-                self._music_gate_feed(x16)
                 self._sync_chunker_cfg(chunker)
-                chunker.push(x16)
+                self._capture_push(chunker, x16)
         except Exception as e:
             if not self.stop_ev.is_set():
                 self.log(f"capture error: {e}")
@@ -5040,7 +5320,7 @@ class DubEngine:
                         chunker.reset()
                         continue
                     self._sync_chunker_cfg(chunker)
-                    chunker.push(blocks[i:i + 320])
+                    self._capture_push(chunker, blocks[i:i + 320])
         except Exception as e:
             if not self.stop_ev.is_set():
                 self.log(f"microphone capture error: {e}")
@@ -5085,9 +5365,9 @@ class DubEngine:
                 pending = pending[n:]
                 for i in range(0, n, 320):
                     self._sync_chunker_cfg(chunker)
-                    self._bg_feed(blocks[i:i + 320])
-                    self._music_gate_feed(blocks[i:i + 320])
-                    chunker.push(blocks[i:i + 320])
+                    blk = blocks[i:i + 320]
+                    self._bg_feed(blk)
+                    self._capture_push(chunker, blk)
             cap.stop()
         except Exception as e:
             if not self.stop_ev.is_set():
@@ -5126,9 +5406,9 @@ class DubEngine:
                         chunker.reset()      # skip our own dub (system loopback) or speaker bleed (mic guard)
                         continue
                     self._sync_chunker_cfg(chunker)
-                    self._bg_feed(x[i:i + 320])
-                    self._music_gate_feed(x[i:i + 320])
-                    chunker.push(x[i:i + 320])
+                    blk = x[i:i + 320]
+                    self._bg_feed(blk)
+                    self._capture_push(chunker, blk)
         except Exception as e:
             if not self.stop_ev.is_set():
                 self.log(f"capture error: {e}")

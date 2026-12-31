@@ -34,6 +34,8 @@ EPS = float(np.finfo(np.float32).eps)
 
 DEFAULT_WINDOW_S = 1.5
 DEFAULT_HOP_S = 0.25
+SPEECH_GUIDE_WINDOW_S = 0.6   # shorter speech-timing window (stage 1): lower onset latency
+SPEECH_GUIDE_HOP_S = 0.10
 SPEECH_FRAME_THR = 0.40
 SINGING_FRAME_THR = 0.45
 MUSIC_FRAME_THR = 0.50
@@ -444,6 +446,23 @@ class MusicGateDecision:
         }
 
 
+class FramePublisher:
+    """Selects only the newly arrived 10 ms frame predictions from each rolling window."""
+
+    def __init__(self):
+        self.published_end = 0
+
+    def reset(self):
+        self.published_end = 0
+
+    def select(self, window_start: int, nframes: int):
+        j0 = max(0, int(math.ceil((self.published_end - int(window_start)) / float(FRAME_SHIFT))))
+        if j0 >= int(nframes):
+            return None
+        self.published_end = int(window_start) + int(nframes) * FRAME_SHIFT
+        return j0
+
+
 class WindowMusicGate:
     """FireRedVAD AED analyzer for a single 1.5 s window (16 kHz normalized mono float input)."""
 
@@ -470,8 +489,8 @@ class WindowMusicGate:
     def reset(self):
         self.decision.reset()
 
-    def evaluate_window(self, samples) -> dict:
-        """Analyze one window of 16 kHz mono audio (normalized float [-1,1] or int16) and advance state."""
+    def infer_window(self, samples):
+        """Return FireRed per-10 ms frame probabilities (frames x 3) or None when too short."""
         x = np.asarray(samples).reshape(-1)
         if x.dtype == np.int16:
             ii = x
@@ -479,42 +498,64 @@ class WindowMusicGate:
             ii = np.clip(np.round(x.astype(np.float32) * 32768.0), -32768, 32767).astype(np.int16)
         feat = kaldi_fbank_int16(ii, self.means, self.istd)
         if feat.shape[0] < 5:
+            return None
+        return self._sess.run(None, {self._input: feat[None].astype(np.float32)})[0][0]
+
+    def result_from_probs(self, probs) -> dict:
+        speech_frac = float((probs[:, 0] >= SPEECH_FRAME_THR).mean())
+        singing_frac = float((probs[:, 1] >= SINGING_FRAME_THR).mean())
+        music_frac = float((probs[:, 2] >= MUSIC_FRAME_THR).mean())
+        return self.decision.update(speech_frac, singing_frac, music_frac)
+
+    def evaluate_window(self, samples) -> dict:
+        """Analyze one window of 16 kHz mono audio (normalized float [-1,1] or int16) and advance state."""
+        probs = self.infer_window(samples)
+        if probs is None:
             d = self.decision
             return {
                 "state": d.state, "prev_state": d.state, "changed": False,
                 "speech_frac": 0.0, "singing_frac": 0.0, "music_frac": 0.0,
                 "is_speech": False, "is_music": False,
             }
-        probs = self._sess.run(None, {self._input: feat[None].astype(np.float32)})[0][0]
-        speech_frac = float((probs[:, 0] >= SPEECH_FRAME_THR).mean())
-        singing_frac = float((probs[:, 1] >= SINGING_FRAME_THR).mean())
-        music_frac = float((probs[:, 2] >= MUSIC_FRAME_THR).mean())
-        return self.decision.update(speech_frac, singing_frac, music_frac)
+        return self.result_from_probs(probs)
 
 
 class MusicGateStream:
-    """Feeds arbitrary blocked 16 kHz mono samples and emits one decision every hop after W seconds."""
+    """Feeds arbitrary blocked 16 kHz mono samples and emits one decision every hop after W seconds.
 
-    def __init__(self, gate: WindowMusicGate, window_s: float = DEFAULT_WINDOW_S, hop_s: float = DEFAULT_HOP_S):
+    When the gate has frame-level inference (`infer_window` + `result_from_probs`), each new
+    10 ms-frame prediction is forwarded to `frame_cb(abs_start_sample, probs_block)` using the
+    optional `abs_end` absolute capture-sample index for the fed block.
+    """
+
+    def __init__(self, gate: WindowMusicGate, window_s: float = DEFAULT_WINDOW_S, hop_s: float = DEFAULT_HOP_S,
+                 analyze_decision: bool = True):
         self.gate = gate
+        self.analyze_decision = bool(analyze_decision)
         self.win_n = int(round(window_s * SAMPLE_RATE))
         self.hop_n = int(round(hop_s * SAMPLE_RATE))
+        self._frames = FramePublisher()
         self.reset()
 
     def reset(self):
-        self.gate.reset()
+        if self.analyze_decision:
+            self.gate.reset()
         self._hist = np.zeros(0, dtype=np.float32)
         self._hist_base = 0
         self._recv = 0
         self._next_eval_at = self.win_n
+        self._frames.reset()
 
-    def feed(self, samples) -> list[dict]:
+    def feed(self, samples, frame_cb=None, abs_end=None) -> list[dict]:
         x = np.asarray(samples, dtype=np.float32).reshape(-1)
         if len(x) == 0:
             return []
+        recv_before = self._recv
+        chunk_abs_start = (int(abs_end) - len(x)) if abs_end is not None else None
         self._recv += len(x)
         self._hist = np.concatenate([self._hist, x]) if len(self._hist) else x.copy()
         results = []
+        can_frames = hasattr(self.gate, "infer_window") and hasattr(self.gate, "result_from_probs")
         while self._recv >= self._next_eval_at:
             end = self._next_eval_at
             start = end - self.win_n
@@ -523,7 +564,38 @@ class MusicGateStream:
             if i0 < 0 or i1 > len(self._hist):
                 break
             win = self._hist[i0:i1]
-            results.append(self.gate.evaluate_window(win))
+            res = None
+            if can_frames:
+                probs = self.gate.infer_window(win)
+                if probs is not None:
+                    if self.analyze_decision:
+                        res = self.gate.result_from_probs(probs)
+                    else:
+                        sf = float((probs[:, 0] >= SPEECH_FRAME_THR).mean())
+                        sg = float((probs[:, 1] >= SINGING_FRAME_THR).mean())
+                        mu = float((probs[:, 2] >= MUSIC_FRAME_THR).mean())
+                        st = getattr(self.gate, "state", "off")
+                        res = {"state": st, "prev_state": st, "changed": False,
+                               "speech_frac": sf, "singing_frac": sg, "music_frac": mu,
+                               "is_speech": sf >= SPEECH_WINDOW_FRAC,
+                               "is_music": mu >= MUSIC_WINDOW_FRAC and sf <= MUSIC_MAX_SPEECH_FRAC}
+                    if frame_cb is not None and getattr(probs, "ndim", 1) == 2:
+                        try:
+                            j0 = self._frames.select(start, int(probs.shape[0]))
+                            if j0 is not None:
+                                abs0 = None
+                                if chunk_abs_start is not None:
+                                    local = start + j0 * FRAME_SHIFT
+                                    abs0 = chunk_abs_start + (local - recv_before)
+                                frame_cb(abs0, probs[j0:])
+                        except Exception:
+                            pass
+                elif self.analyze_decision:
+                    res = self.gate.evaluate_window(win)
+            else:
+                res = self.gate.evaluate_window(win)
+            if res is not None:
+                results.append(res)
             self._next_eval_at += self.hop_n
         keep_from = max(0, self._next_eval_at - self.win_n)
         if keep_from > self._hist_base:

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from music_gate import (  # noqa: E402
     ExponentialGainRamp, RampedLayerGain, DuckGain, MusicGateDecision, MusicGateStream,
-    kaldi_fbank_int16, DEFAULT_WINDOW_S, DEFAULT_HOP_S, MUSIC_MAX_SPEECH_FRAC,
+    FramePublisher, kaldi_fbank_int16, DEFAULT_WINDOW_S, DEFAULT_HOP_S, MUSIC_MAX_SPEECH_FRAC,
     BYPASS_ENTER_WINDOWS, MUSIC_DUCK_GAIN,
 )
 
@@ -251,6 +251,62 @@ class MusicGateTests(unittest.TestCase):
         y3 = d.process(ones(60), sr, False)
         self.assertAlmostEqual(float(y3[-1, 0]), 1.0, places=4)
         self.assertFalse(d.ducking)
+
+    def test_frame_publisher_deduplicates_rolling_windows(self):
+        fp = FramePublisher()
+        # 1.5 s window has 148 frames of 10 ms.
+        self.assertEqual(fp.select(0, 148), 0)
+        self.assertEqual(fp.published_end, 148 * 160)
+        # Next 0.25 s hop window starts at 4000: only the 25 new frames remain.
+        j0 = fp.select(4000, 148)
+        self.assertEqual(j0, 123)
+        self.assertEqual(fp.published_end, 4000 + 148 * 160)
+        self.assertIsNone(fp.select(4000, 148))     # no new frames in a repeat eval
+        fps = FramePublisher()
+        self.assertEqual(fps.select(8000, 148), 0)
+
+    def test_stream_publishes_absolute_frame_timeline(self):
+        class _FrameGate:
+            def __init__(self):
+                self.callbacks = []
+                self.windows = []
+
+            def reset(self):
+                pass
+
+            def infer_window(self, win):
+                self.windows.append(len(win))
+                probs = np.zeros((148, 3), dtype=np.float32)
+                probs[:, 0] = 0.9
+                probs[:, 1] = 0.1
+                probs[:, 2] = 0.1
+                return probs
+
+            def result_from_probs(self, probs):
+                return {"state": "normal", "prev_state": "normal", "changed": False,
+                        "speech_frac": 1.0, "singing_frac": 0.0, "music_frac": 0.0,
+                        "is_speech": True, "is_music": False}
+
+            def evaluate_window(self, win):
+                raise AssertionError("frame-capable gate should use infer_window")
+
+        sr = 16000
+        gate = _FrameGate()
+        stream = MusicGateStream(gate, window_s=DEFAULT_WINDOW_S, hop_s=DEFAULT_HOP_S)
+        calls = []
+
+        def cb(abs0, probs):
+            calls.append((abs0, probs.shape[0], float(probs[0, 0])))
+
+        # Feed 1.0 s then 1.6 s tagged with absolute end 41600.
+        self.assertEqual(stream.feed(np.zeros(16000, dtype=np.float32), frame_cb=cb, abs_end=16000), [])
+        res = stream.feed(np.full(25600, 0.25, dtype=np.float32), frame_cb=cb, abs_end=41600)
+        self.assertEqual(len(res), 5)
+        self.assertEqual([c[1] for c in calls], [148, 25, 25, 25, 25])
+        self.assertEqual(calls[0][0], 0)
+        self.assertEqual([c[0] for c in calls[1:]], [23680, 27680, 31680, 35680])
+        self.assertTrue(all(abs(c[2] - 0.9) < 1e-6 for c in calls))
+        self.assertEqual(len(gate.windows), 5)
 
     def test_fbank_shape_and_determinism(self):
         audio = (np.sin(np.arange(8000) * 0.05) * 16000).astype(np.int16)

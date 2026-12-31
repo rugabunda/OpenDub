@@ -156,7 +156,7 @@ def collect_raw_chunks(capture_dir: Path, cfg: dict | None = None,
     raw: list[dict] = []
     pos = [0]
 
-    def emit(seg, max_cut):
+    def emit(seg, max_cut, meta=None):
         end = pos[0]
         n = len(seg)
         rms = float(np.sqrt(np.mean(np.square(seg)))) if n else 0.0

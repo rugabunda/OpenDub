@@ -77,6 +77,22 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(hear["record_mode"], "hear")
         self.assertTrue(hear["record_output"])
         self.assertEqual(normalize_config({"record_mode": "bogus"}, DEFAULTS, UI_LANGS)["record_mode"], "off")
+
+    def test_stage1_speech_guide_and_incident_config(self):
+        cfg = normalize_config({}, DEFAULTS, UI_LANGS)
+        self.assertTrue(cfg["speech_guided_vad"])
+        self.assertTrue(cfg["incident_bundles"])
+        self.assertEqual(cfg["incident_ring_seconds"], 60.0)
+        self.assertEqual(cfg["incident_min_interval_s"], 180.0)
+        self.assertEqual(cfg["incident_keep"], 10)
+        bad = normalize_config({"speech_guided_vad": 0, "incident_bundles": 0,
+                                "incident_ring_seconds": 9999, "incident_min_interval_s": -5,
+                                "incident_keep": 0}, DEFAULTS, UI_LANGS)
+        self.assertFalse(bad["speech_guided_vad"])
+        self.assertFalse(bad["incident_bundles"])
+        self.assertEqual(bad["incident_ring_seconds"], 180.0)
+        self.assertEqual(bad["incident_min_interval_s"], 5.0)
+        self.assertEqual(bad["incident_keep"], 1)
         self.assertEqual(normalize_config({"record_mode": " What you Hear "}, DEFAULTS, UI_LANGS)["record_mode"], "hear")
         self.assertTrue(normalize_config({}, DEFAULTS, UI_LANGS)["english_via_mt"])
         self.assertFalse(normalize_config({"english_via_mt": 0}, DEFAULTS, UI_LANGS)["english_via_mt"])

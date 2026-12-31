@@ -272,10 +272,19 @@ class UIFeaturesTests(unittest.TestCase):
         eng._gate_last_speech_frac = 1.0
         eng._gate_last_t = _time.monotonic() - 5.0
         self.assertFalse(op_mod.DubEngine._recent_gate_speech(eng))
+        # Exact segment speech-overlap veto: guide fraction wins, metadata fraction next,
+        # legacy recent-window fallback only when neither exists.
+        self.assertTrue(op_mod.DubEngine._segment_has_speech(eng, None, 0.60))
+        self.assertFalse(op_mod.DubEngine._segment_has_speech(eng, None, 0.10))
+        self.assertTrue(op_mod.DubEngine._segment_has_speech(eng, {"speech_frac": 0.50}, None))
+        self.assertFalse(op_mod.DubEngine._segment_has_speech(eng, {"speech_frac": 0.05}, None))
+        eng._gate_last_t = _time.monotonic()
+        self.assertTrue(op_mod.DubEngine._segment_has_speech(eng, None, None))
         src = (ROOT / "opendub.pyw").read_text(encoding="utf-8")
-        self.assertIn("source_label_kind(text) and self._recent_gate_speech()", src)
+        self.assertIn("source_label_kind(text) and self._segment_has_speech(seg_meta, seg_speech_frac)", src)
         self.assertIn("no-VAD retry recovered speech", src)
-        self.assertIn("_gate_last_speech_frac = float(res.get", src)
+        self.assertIn("self._gate_last_speech_frac = speech_frac", src)
+        self.assertIn("def _segment_has_speech", src)
 
     def test_music_handoff_hold_timeout_and_layer_gain(self):
         eng = op_mod.DubEngine.__new__(op_mod.DubEngine)

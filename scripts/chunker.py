@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from audio_level import active_rms
+from speech_guide import GUIDE_LOOKBACK_S, is_speech_active
+
 CHUNK_OVERLAP_S = 0.3   # default overlap: prepend this much of a max-cut chunk to the next chunk
 CHUNK_OVERLAP_MIN = 0.1
 CHUNK_OVERLAP_MAX = 0.85
@@ -103,15 +106,29 @@ def chunk_ramp_limits(maxseg, silence=2.0, overlap=CHUNK_OVERLAP_S):
     return tuple(limits)
 
 
+GUIDED_FLOOR = 0.0005          # anti-noise amplitude floor when FireRed confirms speech (~-66 dBFS)
+GUIDE_PREROLL_S = 0.75         # retain onset audio while the FireRed speech window catches up
+LEGACY_PREROLL_BLOCKS = 10     # legacy 0.2 s pre-roll when no speech guide is active
+
+
 class _VadChunker:
     """20 ms-block voice-activity chunker with an adaptive threshold.
 
-    The effective threshold is max(floor, 0.22 * recent speech level); the level envelope
-    attacks fast (0.25) and decays slowly (0.995/block), so quiet/gentle voices still
-    register while loud sources don't trigger on their background."""
+    Legacy mode (no FireRed speech guide data): the effective threshold is
+    max(floor, 0.22 * recent speech level); the level envelope attacks fast (0.25) and
+    decays slowly (0.995/block), so quiet/gentle voices still register while loud sources
+    don't trigger on their background.
+
+    Speech-guided mode: when FireRedVAD reports active speech within the last ~0.6 s, the
+    threshold drops to the anti-noise floor (~0.0005) and a larger pre-roll recovers the
+    chunk onset while the 0.25 s FireRed hop catches up.  Whisper still receives the
+    original PCM.  Emitted chunks carry exact sample range + FireRed speech/singing/music
+    statistics when guide frames are available."""
 
     def __init__(self, threshold, silence, maxseg, minseg, on_rms, emit, log=None, ramp=(),
-                 ramp_reset_ev=None, idle_ramp_reset_s=CHUNK_RAMP_IDLE_RESET_S):
+                 ramp_reset_ev=None, idle_ramp_reset_s=CHUNK_RAMP_IDLE_RESET_S,
+                 speech_guide=None, guided_floor=GUIDED_FLOOR,
+                 guide_lookback_s=GUIDE_LOOKBACK_S, guide_preroll_s=GUIDE_PREROLL_S):
         self.threshold = float(threshold)
         self.silence = float(silence)
         self.maxseg = float(maxseg)
@@ -123,6 +140,11 @@ class _VadChunker:
         self.ramp_limits = (self.ramp + (self.maxseg,)) if self.ramp else ()
         self.ramp_reset_ev = ramp_reset_ev
         self.idle_ramp_reset_s = max(0.0, float(idle_ramp_reset_s))
+        self.speech_guide = speech_guide
+        self.guided_floor = max(0.0002, float(guided_floor))
+        self.guide_lookback_s = max(0.0, float(guide_lookback_s))
+        self.guide_preroll_samples = max(320, int(round(float(guide_preroll_s) * 16000.0)))
+        self._pos = 0
         self.reset()
 
     def reset(self):
@@ -136,6 +158,7 @@ class _VadChunker:
         self.ramp_restart_pending = False
         self.quiet_s = 0.0
         self.run_quiet_s = 0.0
+        self._speech_guided = False
 
     def update_config(self, maxseg=None, ramp=None, silence=None, threshold=None,
                       idle_ramp_reset_s=None):
@@ -156,7 +179,52 @@ class _VadChunker:
             else:
                 self.ramp_idx = 0
 
-    def push(self, x16):
+    def _guide_active(self, end_sample):
+        g = self.speech_guide
+        if g is None:
+            return False
+        try:
+            return bool(g.active(end_sample, lookback_s=self.guide_lookback_s))
+        except Exception:
+            return False
+
+    def _trim_pre(self):
+        if not self.pre:
+            return
+        total = sum(len(x) for x in self.pre)
+        while len(self.pre) > 1 and total > self.guide_preroll_samples:
+            total -= len(self.pre.pop(0))
+
+    def _segment_meta(self, seg, guided=False):
+        end = int(self._pos)
+        start = int(end - len(seg))
+        meta = {
+            "start_sample": start,
+            "end_sample": end,
+            "dur_s": round(len(seg) / 16000.0, 4),
+            "rms_dbfs": round(20.0 * float(np.log10(max(float(np.sqrt(np.mean(seg ** 2))), 1e-9))), 1),
+            "active_rms_dbfs": round(20.0 * float(np.log10(max(active_rms(seg, 16000), 1e-9))), 1),
+            "guided": bool(guided),
+        }
+        g = self.speech_guide
+        if g is not None:
+            try:
+                st = g.stats(start, end)
+                if int(st.get("frames") or 0) > 0:
+                    st = dict(st)
+                    st["guide_frames"] = int(st.pop("frames", 0))
+                    meta.update(st)
+            except Exception:
+                pass
+        return meta
+
+    def _emit_chunk(self, seg, cut_max, meta):
+        try:
+            self.emit(seg, cut_max, meta)
+        except TypeError:
+            self.emit(seg, cut_max)
+
+    def push(self, x16, abs_end=None):
         ev = getattr(self, "ramp_reset_ev", None)
         if ev is not None and ev.is_set():
             ev.clear()
@@ -164,11 +232,20 @@ class _VadChunker:
                 self.ramp_restart_pending = True
             else:
                 self.ramp_idx = 0
+        if abs_end is None:
+            self._pos += len(x16)
+        else:
+            self._pos = int(abs_end)
         rms = float(np.sqrt(np.mean(x16 ** 2)))
         lvl = self.lvl
         lvl = rms if lvl <= 0.0 else (lvl + (rms - lvl) * 0.25 if rms > lvl else lvl * 0.995)
         self.lvl = lvl
-        thr = max(self.threshold, lvl * 0.22)
+        guided_on = self._guide_active(self._pos)
+        if guided_on:
+            # FireRed confirms speech: amplitude is only an anti-noise sanity floor.
+            thr = min(self.guided_floor, max(0.0002, self.threshold))
+        else:
+            thr = max(self.threshold, lvl * 0.22)
         block_s = len(x16) / 16000.0
         if rms > thr:
             if self.run == 0:
@@ -180,13 +257,31 @@ class _VadChunker:
             self.on_rms(min(1.0, rms / 0.25))
         if not self.in_speech:
             self.pre.append(x16)
-            if len(self.pre) > 10:
+            if self.speech_guide is not None:
+                self._trim_pre()
+            elif len(self.pre) > LEGACY_PREROLL_BLOCKS:
                 self.pre.pop(0)
             if rms > thr:
                 self.run += 1
                 if self.run >= 3:
                     self.in_speech = True
-                    self.speech = list(self.pre)
+                    # Guided start keeps the wider onset pre-roll; legacy (or FireRed says
+                    # no speech) keeps the exact historical 0.2 s pre-roll.
+                    use_pre = (list(self.pre) if guided_on
+                               else list(self.pre[-LEGACY_PREROLL_BLOCKS:]))
+                    if guided_on:
+                        # Drop leading pre-roll silence so a steady-state speech onset does not
+                        # prepend the whole pre-roll buffer; keep 3 blocks for soft consonants.
+                        cut = 0
+                        while cut < len(use_pre) - 1:
+                            b = use_pre[cut]
+                            if float(np.sqrt(np.mean(b ** 2))) >= self.guided_floor:
+                                break
+                            cut += 1
+                        if cut > 0:
+                            use_pre = use_pre[max(0, cut - 3):]
+                    self.speech = use_pre
+                    self._speech_guided = bool(guided_on)
                     self.silent_blocks = 0
                     quiet_before = self.run_quiet_s
                     self.run_quiet_s = 0.0
@@ -199,6 +294,8 @@ class _VadChunker:
                 self.run = 0
         else:
             self.speech.append(x16)
+            if guided_on:
+                self._speech_guided = True
             self.silent_blocks = self.silent_blocks + 1 if rms < thr else 0
             dur = sum(len(s) for s in self.speech) / 16000.0
             limit = (self.ramp_limits[min(self.ramp_idx, len(self.ramp_limits) - 1)]
@@ -207,12 +304,14 @@ class _VadChunker:
             cut_max = (not cut_silence) and dur >= limit
             if cut_silence or cut_max:
                 seg = np.concatenate(self.speech).astype(np.float32)
+                guided_seg = bool(getattr(self, "_speech_guided", False))
                 self.speech, self.in_speech, self.silent_blocks, self.run, self.pre = [], False, 0, 0, []
+                self._speech_guided = False
                 if dur >= 0.12:      # emit short interjections too; the worker merges fragments < MERGE_MIN
                     note = ""
                     if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
                         note = f" (ramp {self.ramp_idx + 1}/{len(self.ramp_limits)})"
-                    self.emit(seg, cut_max)
+                    self._emit_chunk(seg, cut_max, self._segment_meta(seg, guided_seg))
                     if self.log:
                         self.log(f"chunk {dur:.1f}s{note}")
                     if self.ramp_limits and self.ramp_idx < len(self.ramp_limits) - 1:
