@@ -32,6 +32,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertTrue(cfg["ramp_up_after_music"])
         self.assertFalse(normalize_config({"ramp_up_after_music": 0}, DEFAULTS, UI_LANGS)["ramp_up_after_music"])
         self.assertTrue(cfg["use_overlap"])
+        self.assertTrue(cfg["harmo_scene_router"])
+        self.assertFalse(normalize_config({"harmo_scene_router": False}, DEFAULTS, UI_LANGS)["harmo_scene_router"])
         cfg2 = normalize_config(["not", "a", "dict"], DEFAULTS, UI_LANGS)
         self.assertEqual(cfg2["silence"], 2.0)
 

@@ -51,6 +51,9 @@ STEM_BUS_PREFILL_SECONDS = 0.30
 STEM_BUS_RING_SECONDS = 3.0
 STEM_BUS_RETRY_SECONDS = 5.0
 STEM_BUS_NOMINAL_DELAY_FRAMES = 2528   # HarmoChrono sep_base_48k: 1568 pad + 2*480 lookahead
+SPEECH_MUSIC_DUCK_GAIN = 0.16          # speech_over_music original bed: hold at -16 dB while speech active/queued
+SPEECH_MUSIC_DUCK_ATTACK_S = 0.12
+SPEECH_MUSIC_DUCK_RELEASE_S = 1.0
 
 if IS_WSL and not os.environ.get("HF_HOME"):
     # WSL convenience: reuse the Windows Hugging Face cache instead of downloading models again
@@ -190,6 +193,7 @@ from music_gate import (  # noqa: E402
     WindowMusicGate, MusicGateStream, ExponentialGainRamp, RampedLayerGain, DuckGain, MUSIC_DUCK_GAIN,
     relative_start_gain,
 )
+from music_scene import MusicSceneRouter  # noqa: E402
 from music_gate import (  # noqa: E402
     DEFAULT_WINDOW_S as MUSIC_GATE_WINDOW_S, DEFAULT_HOP_S as MUSIC_GATE_HOP_S,
     SPEECH_GUIDE_WINDOW_S, SPEECH_GUIDE_HOP_S,
@@ -1188,6 +1192,7 @@ DEFAULTS = {
     "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
     "harmochrono_bed": True,       # background backend: True = HarmoChrono (default) | False = Demucs
     "harmo_stem_bus_v2": True,     # internal Stage 2 flag: continuous aligned Stem Bus (gates passed; false = legacy)
+    "harmo_scene_router": True,    # Stage 3 two-axis scene routing (speech_only / speech_over_music / music_performance)
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -2655,14 +2660,22 @@ class DubEngine:
         self._bg_ready_ev = threading.Event()    # Demucs separator loaded and ready for bed handoff
         self._music_handoff_ev = threading.Event()  # keep original layer while waiting for fresh Demucs bed
         self._music_handoff_deadline = 0.0
-        self._music_gate_ev = threading.Event()  # FireRedVAD clear-music passthrough active
+        self._music_gate_ev = threading.Event()  # original-music layer active (legacy gate or Stage 3 scene)
         self._music_gate_lock = threading.Lock()
         self._gate_in = np.zeros(0, dtype=np.float32)   # captured 16 kHz mono samples for the gate worker
         self._gate_abs_end = 0                          # absolute 16 kHz sample end of _gate_in
         self._cap_clock = 0                             # shared absolute 16 kHz capture sample clock
         self._gate_state = "off"
         self._gate_last_speech_frac = 0.0
+        self._gate_last_singing_frac = 0.0
+        self._gate_last_music_frac = 0.0
         self._gate_last_t = 0.0
+        self._speech_pending_ev = threading.Event()     # worker is processing a chunk / speech queued
+        self._scene_lock = threading.Lock()
+        self._scene_state = "speech_only"
+        self._scene_decision = {}
+        self._scene_t = 0.0
+        self._scene_router = MusicSceneRouter()
         self._speech_guide = SpeechGuide()              # FireRed frame speech/singing/music timeline
         self._inc_nochunk = SpeechNoChunkTrigger(8.0, 0.30)
         self._inc_raw_nomusic = SustainedCondition(2.0)
@@ -2853,9 +2866,133 @@ class DubEngine:
             self._apply_bypass_audio_route(self.audio_bypass_active())
 
     def music_gate_active(self) -> bool:
-        """True while the FireRedVAD pre-gate is passing clear non-vocal music through."""
+        """True while the original-music layer is active (legacy gate or Stage 3 scene)."""
         ev = getattr(self, "_music_gate_ev", None)
         return bool(ev is not None and ev.is_set())
+
+    def scene_router_enabled(self) -> bool:
+        """True when HarmoChrono + StemBus + scene routing can drive App-mode audio."""
+        try:
+            cfg = self.cfg or {}
+            if not bool(cfg.get("harmo_scene_router", True)):
+                return False
+            if not bool(cfg.get("harmochrono_bed")) or not bool(cfg.get("harmo_stem_bus_v2", True)):
+                return False
+            if not bool(cfg.get("music_passthrough")):
+                return False
+            if (self._target or {}).get("mode") != "app":
+                return False
+            if self.raw_bypass_active() or self.mt_bypass_active():
+                return False
+            return True
+        except Exception:
+            return False
+
+    def scene_state(self) -> str:
+        lock = getattr(self, "_scene_lock", None)
+        if lock is None:
+            return str(getattr(self, "_scene_state", "speech_only"))
+        with lock:
+            return str(getattr(self, "_scene_state", "speech_only"))
+
+    def scene_decision_fresh(self, max_age: float = 1.5) -> bool:
+        lock = getattr(self, "_scene_lock", None)
+        if lock is None:
+            t = float(getattr(self, "_scene_t", 0.0) or 0.0)
+        else:
+            with lock:
+                t = float(getattr(self, "_scene_t", 0.0) or 0.0)
+        return bool(t > 0.0 and (time.monotonic() - t) <= float(max_age))
+
+    def scene_music_performance(self) -> bool:
+        return bool(self.scene_router_enabled() and self.scene_decision_fresh()
+                    and self.scene_state() == "music_performance")
+
+    def scene_speech_over_music(self) -> bool:
+        return bool(self.scene_router_enabled() and self.scene_decision_fresh()
+                    and self.scene_state() == "speech_over_music")
+
+    def scene_suppresses_tts(self) -> bool:
+        """Spoken TTS is suppressed while a music/singing performance scene is active."""
+        return self.scene_music_performance()
+
+    def speech_pending_or_playing(self) -> bool:
+        """True while speech is playing, queued, or being processed by the dub worker.
+
+        Used for hold-ducking so background beds do not surge between sentences.
+        """
+        try:
+            if self.playing.is_set() or self._speech_pending_ev.is_set():
+                return True
+            if not self.chunks_q.empty() or not self.audio_q.empty():
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _reset_scene_router(self):
+        try:
+            self._speech_pending_ev.clear()
+        except Exception:
+            pass
+        try:
+            self._scene_router.reset()
+        except Exception:
+            pass
+        lock = getattr(self, "_scene_lock", None)
+        if lock is not None:
+            with lock:
+                self._scene_state = "speech_only"
+                self._scene_decision = {}
+                self._scene_t = 0.0
+        else:
+            self._scene_state = "speech_only"
+            self._scene_decision = {}
+            self._scene_t = 0.0
+
+    def _publish_scene_decision(self, decision):
+        """Publish a MusicSceneRouter decision and align the original-layer event."""
+        try:
+            d = dict(decision or {})
+            new = str(d.get("scene") or "speech_only")
+            old = self.scene_state()
+            now = time.monotonic()
+            lock = getattr(self, "_scene_lock", None)
+            if lock is not None:
+                with lock:
+                    self._scene_state = new
+                    self._scene_decision = d
+                    self._scene_t = now
+            else:
+                self._scene_state = new
+                self._scene_decision = d
+                self._scene_t = now
+            layer_on = bool(new in ("music_performance", "speech_over_music")
+                            and (self.cfg or {}).get("music_passthrough"))
+            ev = getattr(self, "_music_gate_ev", None)
+            if ev is not None:
+                if layer_on:
+                    ev.set()
+                else:
+                    ev.clear()
+            if new != old:
+                m = d.get("metrics") or {}
+                sp = float(m.get("speech_frac", 0.0) or 0.0) * 100.0
+                si = float(m.get("singing_frac", 0.0) or 0.0) * 100.0
+                mu = float(m.get("music_frac", 0.0) or 0.0) * 100.0
+                self.log(
+                    f"music scene: {old} -> {new} | speech {sp:.0f}% / singing {si:.0f}% / "
+                    f"music {mu:.0f}% | stem vocal {float(m.get('vocal_db', -120.0)):.1f} dB / "
+                    f"accompaniment {float(m.get('accompaniment_db', -120.0)):.1f} dB | "
+                    f"{d.get('reason', '')}")
+                self._incident_event(
+                    "music_scene_transition", old=old, new=new,
+                    reason=d.get("reason"), speech=round(sp / 100.0, 3),
+                    singing=round(si / 100.0, 3), music=round(mu / 100.0, 3),
+                    vocal_db=m.get("vocal_db"), accompaniment_db=m.get("accompaniment_db"),
+                    dwell_s=d.get("dwell_s"))
+        except Exception:
+            pass
 
     def raw_bypass_active(self) -> bool:
         """True while the raw selected-app bypass is on (App mode; original audio at Vol %, no effects)."""
@@ -2876,6 +3013,10 @@ class DubEngine:
             hev = getattr(self, "_music_handoff_ev", None)
             if hev is not None:
                 hev.clear()
+            self._reset_scene_router()
+            gev = getattr(self, "_music_gate_ev", None)
+            if gev is not None:
+                gev.clear()
         elif ev is not None:
             ev.clear()
         self._apply_bypass_audio_route(self.audio_bypass_active())
@@ -2953,6 +3094,7 @@ class DubEngine:
             self._gate_in = np.zeros(0, dtype=np.float32)
         if not enabled:
             self._set_music_gate_state("off", quiet=True)
+            self._reset_scene_router()
             if IS_WIN and not self.audio_bypass_active() and not self.cfg.get("harmochrono_bed"):
                 self._stop_bypass_passthrough()
         else:
@@ -3139,6 +3281,7 @@ class DubEngine:
                     guide_was_enabled = False
                 if getattr(self, "_gate_state", "off") != "off" or self.music_gate_active():
                     self._set_music_gate_state("off", quiet=True)
+                self._reset_scene_router()
                 self.stop_ev.wait(0.08)
                 continue
             guide_was_enabled = guide_enabled
@@ -3208,6 +3351,8 @@ class DubEngine:
                 now_m = time.monotonic()
                 speech_frac = float(res.get("speech_frac", 0.0) or 0.0)
                 self._gate_last_speech_frac = speech_frac
+                self._gate_last_singing_frac = float(res.get("singing_frac", 0.0) or 0.0)
+                self._gate_last_music_frac = float(res.get("music_frac", 0.0) or 0.0)
                 self._gate_last_t = now_m
                 self._incident_event(
                     "gate_window", state=res.get("state"),
@@ -3238,6 +3383,10 @@ class DubEngine:
                         f"singing {res.get('singing_frac', 0) * 100:.0f}% / "
                         f"music {res.get('music_frac', 0) * 100:.0f}% -> {res.get('state')}"
                         f" | dub {'playing' if self.playing.is_set() else 'idle'}")
+                if self.scene_router_enabled():
+                    # Stage 3 owns scene transitions; FireRed still feeds speech-guided VAD
+                    # and its latest speech/singing/music fractions to the scene router.
+                    continue
                 if not music_enabled:
                     if getattr(self, "_gate_state", "off") != "off":
                         self._set_music_gate_state("off", quiet=True)
@@ -3762,15 +3911,25 @@ class DubEngine:
         layer_gain_env = RampedLayerGain(1.5, 0.08, 1.0)
         duck_gain_env = DuckGain()
         duck_prev_env = False
+        scene_duck_env = DuckGain(duck_gain=SPEECH_MUSIC_DUCK_GAIN,
+                                  attack_s=SPEECH_MUSIC_DUCK_ATTACK_S,
+                                  release_s=SPEECH_MUSIC_DUCK_RELEASE_S)
+        scene_duck_prev = False
         hc_mix = ExponentialGainRamp(0.5)
         hc_mix.set_immediate(0.0)
         hc_mix_target = 0.0
-        hc_duck = DuckGain()
+        hc_duck = DuckGain(release_s=1.0)
         hc_bed_on = False
         hc_win_t = time.monotonic()
         hc_win_n = 0
         hc_win_acc_energy = 0.0
         hc_win_voc_energy = 0.0
+        scene_win_t = time.monotonic()
+        scene_win_n = 0
+        scene_acc_energy = 0.0
+        scene_voc_energy = 0.0
+        scene_router = getattr(self, "_scene_router", None)
+        last_bus_stats = None
 
         def _write_raw_layer(raw, hc_on, active, sr_out, ch_out):
             nonlocal duck_prev_raw
@@ -3993,27 +4152,56 @@ class DubEngine:
                             ramp_enabled, start_pct, hold_s, ramp_s = False, 10.0, 15.0, 2.0
                         layer_gain_env.fade_out_s = 0.5
                         layer_gain_env.ramp_up_s = ramp_s
-                        gain_target = self._passthrough_gain() if active else 0.0
+                        scene_on = bool(self.scene_router_enabled() and self.scene_decision_fresh())
+                        scene_perf = bool(scene_on and self.scene_state() == "music_performance")
+                        scene_som = bool(scene_on and self.scene_state() == "speech_over_music")
+                        gain_target = (float(self.bed_volume) if scene_on
+                                       else (self._passthrough_gain() if active else 0.0)) if active else 0.0
                         start_gain = relative_start_gain(gain_target, start_pct) if ramp_enabled else gain_target
+                        speech_hold = self.speech_pending_or_playing()
                         layer_env = None
                         if active or layer_gain_env.stage != "idle":
                             layer_env = layer_gain_env.process(ones, STEM_BUS_SR, active, gain_target,
                                                                ramp_enabled, start_gain, hold_s)
-                            duck_active = bool(active and (self.music_gate_active() or self.music_handoff_active())
-                                               and not self.mt_bypass_active()
-                                               and not self.raw_bypass_active() and self.playing.is_set())
-                            if duck_active != duck_prev_env:
-                                duck_prev_env = duck_active
-                                self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
-                                         f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
+                            if layer_env is not None and len(layer_env) < n:
+                                pad = np.zeros((n - len(layer_env), 2), dtype=np.float32)
+                                layer_env = np.concatenate([layer_env, pad], axis=0)
                             if layer_env is not None:
-                                if len(layer_env) < n:
-                                    pad = np.zeros((n - len(layer_env), 2), dtype=np.float32)
-                                    layer_env = np.concatenate([layer_env, pad], axis=0)
-                                layer_env = duck_gain_env.process(layer_env, STEM_BUS_SR, duck_active)
+                                if scene_on:
+                                    if scene_som:
+                                        duck_active = bool(active and speech_hold
+                                                           and not self.raw_bypass_active()
+                                                           and not self.mt_bypass_active())
+                                        layer_env = scene_duck_env.process(layer_env, STEM_BUS_SR, duck_active)
+                                        if duck_active != scene_duck_prev:
+                                            scene_duck_prev = duck_active
+                                            self.log(
+                                                f"speech-over-music duck: {'on' if duck_active else 'off'} — "
+                                                f"original bed held at "
+                                                f"{int(round(SPEECH_MUSIC_DUCK_GAIN * 100))}% of Bg while speech "
+                                                "plays/queues")
+                                    else:
+                                        # music_performance (no spoken TTS) or speech_only layer fade-out:
+                                        # release any prior hold-duck; no overlap restriction needed.
+                                        layer_env = scene_duck_env.process(layer_env, STEM_BUS_SR, False)
+                                        if scene_duck_prev:
+                                            scene_duck_prev = False
+                                            self.log("speech-over-music duck: off — music performance scene")
+                                else:
+                                    duck_active = bool(active
+                                                       and (self.music_gate_active() or self.music_handoff_active())
+                                                       and not self.mt_bypass_active()
+                                                       and not self.raw_bypass_active() and speech_hold)
+                                    layer_env = duck_gain_env.process(layer_env, STEM_BUS_SR, duck_active)
+                                    if duck_active != duck_prev_env:
+                                        duck_prev_env = duck_active
+                                        self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
+                                                 f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
                             elif layer_gain_env.stage == "idle" and not active:
                                 duck_gain_env.reset()
                                 duck_prev_env = False
+                                scene_duck_env.reset()
+                                scene_duck_prev = False
                         layer_gain_scalar = layer_env if layer_env is not None else 0.0
 
                         hc_bed_env = None
@@ -4021,7 +4209,7 @@ class DubEngine:
                             env = hc_mix.apply(ones)
                             if env is not None:
                                 env = env * np.float32(self.bed_volume)
-                                bed_duck_active = bool(self.playing.is_set() and not self.raw_bypass_active()
+                                bed_duck_active = bool(speech_hold and not self.raw_bypass_active()
                                                        and not self.mt_bypass_active())
                                 hc_bed_env = hc_duck.process(env, STEM_BUS_SR, bed_duck_active)
                         hc_bed_on = hc_bed_env is not None
@@ -4042,14 +4230,42 @@ class DubEngine:
                         try:
                             acc_d, acc_v = bus.accompaniment.read(cursor0, n)
                             voc_d, voc_v = bus.vocals.read(cursor0, n)
-                            if bool(acc_v.all()):
-                                a64 = acc_d.astype(np.float64)
-                                hc_win_acc_energy += float(np.sum(a64 * a64))
-                            if bool(voc_v.all()):
-                                v64 = voc_d.astype(np.float64)
-                                hc_win_voc_energy += float(np.sum(v64 * v64))
+                            a64 = acc_d.astype(np.float64) if bool(acc_v.all()) else None
+                            v64 = voc_d.astype(np.float64) if bool(voc_v.all()) else None
+                            if a64 is not None:
+                                ae = float(np.sum(a64 * a64))
+                                hc_win_acc_energy += ae
+                                scene_acc_energy += ae
+                            if v64 is not None:
+                                ve = float(np.sum(v64 * v64))
+                                hc_win_voc_energy += ve
+                                scene_voc_energy += ve
+                            if a64 is not None and v64 is not None:
+                                scene_win_n += n
                             hc_win_n += n
                             now = time.monotonic()
+                            # Stage 3 scene router: ~0.25 s stem-energy windows + latest FireRed metrics.
+                            if now - scene_win_t >= 0.25:
+                                if (scene_win_n > 0 and scene_router is not None
+                                        and self.scene_router_enabled()):
+                                    try:
+                                        vdb = 20.0 * math.log10(max(
+                                            math.sqrt(scene_voc_energy / max(1, scene_win_n)), 1e-6))
+                                        adb = 20.0 * math.log10(max(
+                                            math.sqrt(scene_acc_energy / max(1, scene_win_n)), 1e-6))
+                                        fire_fresh = (now - float(getattr(self, "_gate_last_t", 0.0) or 0.0)) <= 1.5
+                                        sp = float(getattr(self, "_gate_last_speech_frac", 0.0) or 0.0) if fire_fresh else 0.0
+                                        si = float(getattr(self, "_gate_last_singing_frac", 0.0) or 0.0) if fire_fresh else 0.0
+                                        mu = float(getattr(self, "_gate_last_music_frac", 0.0) or 0.0) if fire_fresh else 0.0
+                                        dec = scene_router.update(now, vdb, adb, sp, si, mu)
+                                        self._publish_scene_decision(
+                                            dec.as_dict() if hasattr(dec, "as_dict") else dec)
+                                    except Exception:
+                                        pass
+                                scene_win_t = now
+                                scene_win_n = 0
+                                scene_acc_energy = 0.0
+                                scene_voc_energy = 0.0
                             if now - hc_win_t >= 2.0 and hc_win_n > 0:
                                 def _db(en):
                                     return round(20.0 * math.log10(
@@ -4062,14 +4278,39 @@ class DubEngine:
                                     f"layer {'on' if self.music_layer_active() else 'off'} | "
                                     f"bed {'on' if hc_bed_on else 'off'} | "
                                     f"dub {'playing' if self.playing.is_set() else 'idle'}")
+                                try:
+                                    bst = bus.stats
+                                except Exception:
+                                    bst = {}
                                 self._incident_event(
                                     "harmochrono_window", vocal_db=voc_db, accompaniment_db=acc_db,
                                     layer=bool(self.music_layer_active()), bed=bool(hc_bed_on),
-                                    dub=bool(self.playing.is_set()))
+                                    dub=bool(self.playing.is_set()), scene=self.scene_state(),
+                                    underruns=int(mixer.underruns),
+                                    dropped_blocks=int(bst.get("dropped_blocks", 0) or 0),
+                                    discontinuities=int(bst.get("discontinuities", 0) or 0),
+                                    hop_ms_p95=bst.get("hop_ms_p95"))
                                 hc_win_t = now
                                 hc_win_n = 0
                                 hc_win_acc_energy = 0.0
                                 hc_win_voc_energy = 0.0
+                            try:
+                                bst = bus.stats
+                                triple = (int(mixer.underruns), int(bst.get("dropped_blocks", 0) or 0),
+                                          int(bst.get("discontinuities", 0) or 0))
+                                if triple != last_bus_stats:
+                                    last_bus_stats = triple
+                                    if any(triple):
+                                        self.log(
+                                            "harmochrono Stem Bus v2 warning: "
+                                            f"underruns={triple[0]} dropped={triple[1]} "
+                                            f"discontinuities={triple[2]} hops={bst.get('hops', 0)}")
+                                        self._incident_event(
+                                            "stem_bus_stats", underruns=triple[0],
+                                            dropped_blocks=triple[1], discontinuities=triple[2],
+                                            hops=bst.get("hops", 0), hop_ms_p95=bst.get("hop_ms_p95"))
+                            except Exception:
+                                pass
                         except Exception:
                             pass
 
@@ -4168,6 +4409,7 @@ class DubEngine:
                 pass
         pass_thread = getattr(self, "_bypass_pass_thread", None)
         self._music_gate_ev.clear()
+        self._reset_scene_router()
         self._stop_bypass_passthrough(join=False)
         self.stop_ev.set()
         self._retarget_ev.set()      # wake the capture thread if it is waiting between targets
@@ -4261,6 +4503,7 @@ class DubEngine:
         with self._music_gate_lock:
             self._gate_in = np.zeros(0, dtype=np.float32)
         self._set_music_gate_state("off", quiet=True)
+        self._reset_scene_router()
         self._retarget_ev.set()
         if new["mode"] == "app":
             if self.audio_bypass_active():
@@ -4532,7 +4775,25 @@ class DubEngine:
             self.log("realtime clone: live voice from captured speech"
                      + (" per speaker (diarization)" if self.cfg.get("speaker_voices") else ""))
         t_last_clear = time.monotonic()
+        prev_scene_perf = False
         while not self.stop_ev.is_set():
+            try:
+                self._speech_pending_ev.clear()
+                if pending is not None:
+                    self._speech_pending_ev.set()
+            except Exception:
+                pass
+            try:
+                if self.scene_router_enabled():
+                    perf_now = self.scene_music_performance()
+                    if prev_scene_perf and not perf_now:
+                        text_guards.clear_gap()
+                        self.log("music scene left performance — speech overlap guard reset")
+                    prev_scene_perf = perf_now
+                else:
+                    prev_scene_perf = False
+            except Exception:
+                prev_scene_perf = False
             do_clear = False
             clear_note = ""
             if self._clear_voices_ev.is_set():
@@ -4602,6 +4863,10 @@ class DubEngine:
                      or (is_idle and (now - pending_t) >= IDLE_FLUSH))
             if not flush:
                 continue
+            try:
+                self._speech_pending_ev.set()
+            except Exception:
+                pass
             audio = pending
             pending = None
             seg_meta = pending_meta
@@ -4722,6 +4987,7 @@ class DubEngine:
                 self._incident_event("chunk_skip", status=str(gd.status), dur_s=round(dur, 2),
                                      speech_frac=round(seg_speech_frac, 3) if seg_speech_frac is not None else None)
                 if (bool(self.cfg.get("ramp_up_after_music", True))
+                        and not self.scene_router_enabled()
                         and (tr.skipped_low_speech or gd.status in ("empty", "non_speech_label"))):
                     try:
                         self._ramp_reset_ev.set()   # next speech after music/no-speech resumes short chunks
@@ -4734,6 +5000,12 @@ class DubEngine:
                 # Whisper already transcribes for language detection; show it while bypassed
                 # (no TTS/voice clone, no MT).
                 self.log(f"bypass transcript | {text}")
+                continue
+            if self.scene_suppresses_tts():
+                self.log(f"music performance — spoken dub suppressed | {text[:80]}")
+                self._incident_event("tts_suppressed_scene", reason="music_performance",
+                                     dur_s=round(dur, 2))
+                text_guards.clear_gap()
                 continue
             spoken = text
             mt_t = 0.0
@@ -4749,6 +5021,12 @@ class DubEngine:
                 if not spoken:
                     continue
                 mt_t = time.time() - t_mt
+            if self.scene_suppresses_tts():
+                self.log(f"music performance — spoken dub suppressed | {spoken[:80]}")
+                self._incident_event("tts_suppressed_scene", reason="music_performance_mt",
+                                     dur_s=round(dur, 2))
+                text_guards.clear_gap()
+                continue
             # ---- optional voice choice: speaker diarization (per speaker) / gender matching / realtime clone ----
             use_diar = bool(self.cfg.get("speaker_voices"))
             use_gender = bool(self.cfg.get("gender_match"))
@@ -4931,7 +5209,17 @@ class DubEngine:
                 level_note = ""
             if self.stop_ev.is_set():
                 break                    # stopped while TTS was generating: never enqueue after Stop
-            self.audio_q.put((au, spoken))
+            if self.scene_suppresses_tts():
+                self.log(f"music performance — spoken dub suppressed | {spoken[:80]}")
+                self._incident_event("tts_suppressed_scene", reason="music_performance_tts",
+                                     dur_s=round(dur, 2))
+                text_guards.clear_gap()
+                continue
+            cue_meta = {
+                "scene": self.scene_state() if self.scene_router_enabled() else "",
+                "performance": bool(self.scene_suppresses_tts()),
+            }
+            self.audio_q.put((au, spoken, cue_meta))
             text_guards.note_emitted(norm)
             self._incident_event("tts_queued", dur_s=round(dur, 2), gain_db=round(gain_db, 1),
                                  src_dbfs=round(src_db, 1) if src_db is not None else None,
@@ -5367,10 +5655,16 @@ class DubEngine:
                     break
                 # Bypass mutes the dub in place (keeps cue position/timeline). If Bypass is turned
                 # off before the cue ends, playback resumes exactly where it would have been.
-                if isinstance(item, tuple) and len(item) == 2:
-                    au, text = item
+                cue_meta = {}
+                if isinstance(item, tuple) and len(item) >= 2:
+                    au, text = item[0], item[1]
+                    if len(item) >= 3 and isinstance(item[2], dict):
+                        cue_meta = item[2]
                 else:
                     au, text = item, ""
+                if self.scene_suppresses_tts() or bool(cue_meta.get("performance")):
+                    self.log(f"music performance — queued TTS skipped | {str(text)[:60]}")
+                    continue
                 sp = float(getattr(self, "speed", 1.0))
                 if abs(sp - 1.0) > 1e-6:
                     try:
@@ -5383,7 +5677,16 @@ class DubEngine:
                 try:
                     st = np.repeat(au[:, None], self._out_ch, axis=1).astype(np.float32)
                     pos = 0
+                    faded_perf = False
                     while pos < len(st) and not self.stop_ev.is_set():
+                        if not faded_perf and self.scene_suppresses_tts():
+                            remaining = st[pos:]
+                            fade_n = min(len(remaining), max(1, int(round(0.22 * self.out_sr))))
+                            ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None]
+                            st = np.concatenate(
+                                [st[:pos], (remaining[:fade_n] * ramp).astype(np.float32)], axis=0)
+                            faded_perf = True
+                            self.log(f"music performance — fading current TTS out | {str(text)[:60]}")
                         blk = st[pos:pos + 2048]
                         if self.raw_bypass_active() or self.mt_bypass_active():
                             blk = np.zeros_like(blk)     # muted, still paced through the device
@@ -5456,10 +5759,16 @@ class DubEngine:
                 if item is None:
                     break
                 # Bypass mutes the dub in place; the cue keeps its position and resumes when off.
-                if isinstance(item, tuple) and len(item) == 2:
-                    au, text = item
+                cue_meta = {}
+                if isinstance(item, tuple) and len(item) >= 2:
+                    au, text = item[0], item[1]
+                    if len(item) >= 3 and isinstance(item[2], dict):
+                        cue_meta = item[2]
                 else:
                     au, text = item, ""
+                if self.scene_suppresses_tts() or bool(cue_meta.get("performance")):
+                    self.log(f"music performance — queued TTS skipped | {str(text)[:60]}")
+                    continue
                 sp = float(getattr(self, "speed", 1.0))
                 if abs(sp - 1.0) > 1e-6:
                     try:
@@ -5472,9 +5781,18 @@ class DubEngine:
                 try:
                     step = max(1, self.out_sr // 5)          # 0.2 s blocks -> live volume changes apply mid-utterance
                     t_next = time.time()
+                    faded_perf = False
                     for k in range(0, len(au), step):
-                        if self.stop_ev.is_set():
+                        if self.stop_ev.is_set() or k >= len(au):
                             break
+                        if not faded_perf and self.scene_suppresses_tts():
+                            fade_n = min(len(au) - k, max(1, int(round(0.22 * self.out_sr))))
+                            if fade_n > 0:
+                                ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+                                au = np.concatenate([au[:k], (au[k:k + fade_n] * ramp).astype(np.float32)])
+                            step = max(1, self.out_sr // 5)
+                            faded_perf = True
+                            self.log(f"music performance — fading current TTS out | {str(text)[:60]}")
                         blk = au[k:k + step]
                         if self.raw_bypass_active() or self.mt_bypass_active():
                             blk = np.zeros_like(blk)         # muted, timeline continues

@@ -49,11 +49,16 @@ Therefore:
    underneath continuous dub. (Same-language Bypass and manual Bypass remain explicit user overrides.)
 3. **Dub speech, not singing, in the near-term product.** Spoken narration, news, interviews, phone speech,
    and presenters are translated normally with Whisper + Hy-MT3 + Qwen3-TTS.
-4. **Preserve musical atmosphere under speech.** When spoken speech happens over music, the listener should
-   still feel the music (groove/instrumental arrangement) while understanding the speech. Use the continuous
-   HarmoChrono accompaniment stem as the musical bed (it keeps instrumental character and avoids competing
-   raw sung vocals). On speech over pure instrumental music, accompaniment is already nearly the original
-   background. Do not pass a second raw vocal track underneath TTS.
+4. **Preserve musical feel under spoken speech — revised 2026-12-30 from live testing.** For spoken speech
+   over loud music / news transition beds, playing only the voice-stripped HarmoChrono accompaniment sounded
+   thin and "bad" to the user; the segment the user called "WOW" (`18:51:12`) was actually the **original stereo
+   music layer under English dub**. Policy for Stage 3 onward: in **`speech_over_music`**, use the
+   delay-aligned **original stereo mix** as the bed under translated speech at Bg, **deeply held-ducked**
+   (~`0.16` ≈ −16 dB while speech is playing OR pending/queued, with ~1 s release tail) so original speech
+   does not compete and the bed never surges between sentences. An optional original/stem blend ratio may be
+   tuned in Stage 4 if raw speech bleed is objectionable, but default is original mix (not stripped stem).
+   **`speech_only` / phone / no positive music evidence** never passes raw original — accompaniment only
+   (naturally near-silent on a no-music call). `music_performance` plays original music alone with no TTS.
 5. **Uncertainty fallback has two parts:**
    - Preserve original music **only when there is positive evidence of music/performance** (real
      accompaniment energy plus FireRed music/singing evidence, and no sustained spoken-speech evidence).
@@ -85,13 +90,15 @@ Derived routing states (HarmoChrono backend selected, App mode, no manual overri
 | Scene | What the listener hears | Whisper / MT / TTS behavior | Original vs stem background |
 |---|---|---|---|
 | **`speech_only`** (phone call, pure speech, spoken recitation without music bed) | Translated speech (at Vol); music/background toggle controls only stem bed, which is naturally near-silent on a no-music call | Speech-guided VAD segments spoken speech; Whisper on **original PCM**; B8 → MT → TTS | **Never raw original background.** Accompaniment stem only (near-zero on zero-music input). Raising Bg must never bring back original phone voices. |
-| **`speech_over_music`** (announcer/presenter over music, even if background contains singing) | Translated speech clearly in front + continuous musical bed underneath | Same normal speech pipeline on original PCM | HarmoChrono **accompaniment stem** (instrumental feel, no raw lyric competition), scaled by Bg and ducked smoothly. No raw original vocal layer. |
+| **`speech_over_music`** (spoken announcer/presenter over music or loud transition bed) | Translated speech clearly in front + full-sounding music bed underneath | Same normal speech pipeline on original PCM; hold duck across playing + queued/pending speech (~1 s release) | Delay-aligned **original stereo mix** at Bg, **deeply held-ducked (~16% ≈ −16 dB) while speech is playing/pending/queued**; original speech competition is the accepted tradeoff and can be blended later if needed. Never true song/singing performance (that is `music_performance`). |
 | **`music_performance`** (song/music-only/singing/performance; user wants original feel) | **Original stereo performance with lyrics/vocals at Bg** (primary content) | **No spoken TTS over the song.** Suppress new lyric/music TTS; drop/fade pending lyric TTS before or during entry; speech detector keeps listening for real speech | **Delay-aligned original stereo audio** (same source clock as stems), not accompaniment, so melody/lyrics/style remain intact. |
 | **`transition` / uncertain non-music** | Brief smooth transition into the above, never an unbounded extra mode | Keep servers loaded; no 10–15 s reloads | Crossfade at matching source timestamps (~0.3–0.5 s candidate; tune offline). Non-music uncertainty resolves to speech path with accompaniment only. |
 
 **Mutual exclusion rule:** outside a deliberately bounded, measured crossfade, **`music_performance`
-(original song) and audible TTS never play together**. Speech over music uses TTS + accompaniment (which
-does not contain the original lead vocal), so there is no original-vocal + TTS overlap.
+(original song) and audible TTS never play together**. `speech_over_music` intentionally plays the aligned
+original stereo bed under TTS, but only under the deep **held duck** (`~0.16`) while speech is playing,
+queued, or pending TTS generation; ducking must release only after a ~1 s tail so the bed never surges
+between sentences. `speech_only`/phone audio never passes raw original background.
 
 **Section-level stability, not per-window flapping:**
 - A song should not switch to spoken dub on one loud vocal or one FireRed speech spike.
@@ -268,7 +275,7 @@ evidence are required where marked.
 | **0** | User-directed philosophy + master plan recorded in docs and `AGENTS.md`; revert points confirmed | `[x]` docs recorded (this revision) |
 | **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code in `e3a4d47` + offline gates pass (`scripts/eval_stage1_seg.py`); live user A/B pending |
 | **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[x]` gates passed: real GPU lag error **0.0 ms** (2528 frames), hop p95 **7.33 ms**, **0** underruns/drops in 900 s soak; `harmo_stem_bus_v2` promoted default `true` in repo; live sync/A-B with user approval still pending |
-| **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[ ]` |
+| **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[~]` implemented 2026-12-30 under revised `speech_over_music` original-bed policy (`scripts/music_scene.py`, engine/TTS/scene wiring, unit/synthetic simulator **276** tests); labeled real-capture corpus gate + live sync/A-B pending |
 | **4** | Loudness/SNR listening tuning, live soak/A/B, UI label/info-card/README/i18n updates to new behavior | `[ ]` |
 | **5** | **Future separate opt-in track:** melody-preserving lyric/singing dub pilot (not near-term default) | `[ ]` deferred research |
 
@@ -415,6 +422,73 @@ Offline & live gates:
 - Performance: HC step p95 **<10 ms/hop** sustained, no growth in VRAM across repeated crossfades, output
   write continuity with **0 buffer underruns** in a 15–30 min idle-GPU soak (OpenDub stopped for GPU tests
   per safety rule). Record RAM/VRAM and hop p50/p95/p99 in `docs/REFINEMENT-NOTES-2026-12-27.md`.
+
+**Stage 3 revised plan checkpoint (2026-12-30, user-directed after 18:51–18:54 live test):**
+- **Live evidence driving the revision:** 18:51:12 `music gate: music detected ...` + TTS cue was the user's
+  "WOW" moment — raw/original music under English dub with full production. 18:51:32–18:53:19 was a song with
+  FireRed `singing 100% / music 100%` flipping to `speech detected` every 2–7 s, producing lyric fragments
+  (`Basterra Cases`, `Fensina`, `Fensrof`), no-speech skips, and ramp resets (`3.6→5.4→3.6`). 18:53:23–18:54:15
+  was loud news music (`layer off | bed on`, stem bed `-23…-34 dB`, TTS `-21…-24 dB`, duck releasing on `dub idle`
+  gaps) which made stripped accompaniment sound bad/loud.
+- **Policy now:** `music_performance` = original stereo projection alone, **no spoken TTS**; `speech_over_music`
+  = **original stereo mix under dub**, deeply hold-ducked (`0.16`, attack ~0.12 s, release ~1.0 s) while speech is
+  playing **or pending/queued**, no stem bed; `speech_only`/phone = accompaniment stem only (no raw original).
+- **Stage 3 implementation steps:** add pure `scripts/music_scene.py` router (two-axis stem energy + FireRed
+  hysteresis/min dwell), publish scene transitions from v2 worker (`harmo_scene_router` default true), suppress/
+  fade queued TTS for `music_performance` with per-cue scene metadata and clear overlap gap on exit, held duck
+  for both layer/bed while speech is playing or pending, disable isolated skip ramp resets under scene router
+  + speech-guided VAD, and log/incident-count v2 bus underruns/drops/discontinuities. Keep legacy Demucs /
+  `music_passthrough` off paths unchanged.
+- **Stage 3 starting thresholds (tune with offline corpus before promotion):** enter `music_performance` after
+  ~1.0 s sustained performance evidence (real accompaniment stem + FireRed music/singing high, speech low);
+  minimum dwell ~2.0 s; exit only after ~1.0 s sustained speech evidence with low singing/performance support,
+  or ~1.5 s music-bed absence; never per-window flips on brief speech spikes.
+
+**Stage 3 implementation checkpoint (2026-12-30, `dev` only; live app `7ed2943` untouched):**
+- **New pure router `scripts/music_scene.py`:** `MusicSceneRouter` / `SceneDecision` two-axis state machine
+  using stem active dB + latest FireRed speech/singing/music fractions, with time hysteresis and min dwell:
+  entries for `music_performance` after `1.25 s` sustained performance evidence (accompaniment >= `-68 dBFS`
+  and singing >= `0.50` or music >= `0.70` with speech <= `0.35`); stays through brief speech spikes; exits
+  only after >=`1.0 s` sustained speech (`speech >= 0.55`, `singing < 0.30`, vocal stem present) once minimum
+  dwell `2.0 s` has passed, or after `1.5 s` music-bed absence; `speech_over_music` uses accompaniment-real
+  + FireRed music/singing with `0.75 s` bed-release hysteresis; uncertainty/no real accompaniment ->
+  `speech_only`. Every decision carries reason/dwell/streak/metrics.
+- **Engine/audio wiring (`opendub.pyw`):**
+  - config `harmo_scene_router` default `True`; active only with HarmoChrono + `harmo_stem_bus_v2` +
+    `music_passthrough` + App mode + no manual/same-language bypass.
+  - v2 StemBus worker updates the router every `0.25 s` from valid aligned stem windows + latest FireRed
+    metrics (`_gate_last_speech_frac/singing/music`, freshness `1.5 s`) and publishes transitions:
+    `music scene: old -> new | speech/singing/music % | stem vocal/accompaniment dB | reason`; incident event
+    `music_scene_transition`; original-layer event is true for `music_performance` + `speech_over_music`, false
+    for `speech_only`. Gate worker still computes FireRed windows/speech-guided VAD but stops driving legacy
+    music-flip transitions while scene routing owns the scene.
+  - `speech_over_music`: original stereo layer at Bg with scene hold-duck **`0.16` (~-16 dB)**, attack
+    `0.12 s`, release `1.0 s`, active while speech is **playing or pending/queued**; `music_performance`:
+    original layer at Bg, no TTS, scene duck released; `speech_only`: accompaniment bed only (no raw original),
+    bed hold-duck now also spans playing + pending/queued speech with `1.0 s` release. Legacy Demucs /
+    `music_passthrough=false` paths unchanged.
+  - `music_performance` TTS mutual exclusion: worker suppresses MT/TTS at three checkpoints (post-text-guard,
+    post-MT, pre-enqueue), clears overlap guard while suppressing and on leaving performance; audio queue cues
+    carry `{scene, performance}` metadata; Windows/Linux players skip `performance` cues, skip live cues while
+    performance active, and fade any currently playing cue over `~0.22 s` when entering performance. Speech
+    after leaving performance is not cleared because suppression requires a fresh performance scene.
+  - Hardening: isolated no-speech skip ramp reset disabled when scene router active (avoid `3.6→5.4→3.6`
+    churn); v2 bus stats now logged as warnings on change (`harmochrono Stem Bus v2 warning: underruns=… dropped=…
+    discontinuities=…`) and recorded in `harmochrono_window` incident fields; pending-speech event + queue
+    non-empty/playing checks cover the hold-duck window.
+- **Tests:** `tests/test_music_scene.py` (10 router/simulator tests; includes speech-bleed guard requiring
+  accompaniment near vocal level, not merely above floor), `tests/test_scene_integration.py` (6 engine/player
+  assertions/regressions); full suite **276/276 pass** with `CUDA_VISIBLE_DEVICES=""`.
+- **Synthetic offline simulator:** `scripts/eval_stage3_scene.py` -> installed untracked
+  `recordings/stage3-scene-sim-20261230.json`; all 8 deterministic scenarios pass: phone steady raw original
+  **0.0 s**, performance TTS allowed **0.0 s**, music preservation **1.0**, song-to-phone transition raw overlap
+  `0.75 s` inside the documented `1.25 s` grace (transition latency `0.75 s`), brief music gaps no flips. This is
+  a synthetic router check, **not** the labeled real-capture corpus gate.
+- **Pending before Stage 3 completion:** offline labeled real-capture corpus evaluation (phone/no-music, songs/
+  chants, speech+music, transitions; user labels ear-visible; no human Arabic transcription needed) and live
+  user A/B after the next approved sync/restart. Watch especially (a) speech-over-music original bed bleed vs
+  ducking, (b) whether FireRed labels sung vocals as speech with low singing and prematurely exits performance,
+  (c) scene switch/swell timing and UI/i18n wording (Stage 4 docs).
 
 #### Stage 3 — Two-axis scene router (offline corpus first, then live A/B)
 Dataset requirements (store manifest + labels under installed untracked `recordings/`; keep only small

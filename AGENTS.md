@@ -81,9 +81,13 @@ commands, commits, metrics, listening verdicts, and residual limits. Unit tests 
   - **Speech-only / phone call / non-music without positive music evidence:** play translated speech + HarmoChrono
     **accompaniment** only (naturally near-silent on a no-music call). **Never play raw original background.**
     Raising Bg must never restore original phone voices.
-  - **Speech over music:** play translated speech + HarmoChrono accompaniment bed (musical atmosphere without
-    competing raw sung vocals), scaled by Bg and ducked smoothly across playing **and queued** speech. Do not
-    run a raw vocal track under TTS.
+  - **Speech over music (revised 2026-12-30 from live testing):** play translated speech over the delay-aligned
+    **original stereo mix** at Bg, **deeply hold-ducked** (~0.16 ≈ −16 dB) while speech is **playing or
+    pending/queued**, with ~1 s release tail, so musical feel is preserved without gaps surging or original
+    speech competing. This replaced the earlier "accompaniment stem only" rule after the user confirmed
+    original-music-under-dub sounded best and stripped stems sounded thin. An optional original/stem blend may be
+    tuned later, but default is original mix. **Never do this in `speech_only`/phone/no-music** — those use the
+    accompaniment stem only (near silent) and no raw original background.
   - **Mutual exclusion:** outside a short measured crossfade, `music_performance` (original song) and audible
     TTS never overlap. Same-language Bypass and manual raw Bypass are explicit user overrides and stay unchanged.
   - **Uncertainty fallback:** original music requires *positive* music/performance evidence (real accompaniment
@@ -113,10 +117,12 @@ commands, commits, metrics, listening verdicts, and residual limits. Unit tests 
   label speech-veto from the exact segment interval's speech overlap, not a global last-2 s window. No generic
   runtime phrase blocklists beyond B8's narrow frozen whole-string source-label guard. Handle `text_guards`
   overlap resets and duplicate memory deliberately on music↔speech transitions, with tests.
-- **Loudness:** do not scale TTS 1:1 to raw mixture RMS (music contaminates it and quiet sources pull TTS down to
-  ~-52 dBFS). Use consistent perceptual TTS normalization plus bounded source-level follow, and hold-duck across
-  playing + queued speech with release tail so background never surges between sentences. Log applied gain dB and
-  resulting TTS/bed active dBFS.
+- **Loudness / balance:** do not scale TTS 1:1 to raw mixture RMS (music contaminates it and quiet/loud sources
+  pull TTS off target). Use consistent perceptual TTS normalization plus bounded source-level follow; hold-duck
+  across **playing + pending/queued speech** with release tail so background never surges between sentences
+  (`speech_over_music` original bed ~0.16; speech-only accompaniment bed held similarly). Log applied gain dB and
+  resulting TTS/bed active dBFS. Do not reset chunk ramp on isolated no-speech skips under
+  HarmoChrono/speech-guided/scene routing (avoid `3.6→5.4→3.6` churn); log v2 Stem Bus underruns/drops/discontinuities.
 - **Evidence on failures:** keep rolling source capture ring and auto-save rate-limited incident bundles
   (`source_stereo.wav`, `source_mono16k.wav`, `events.jsonl`, `metadata.json`) into untracked installed
   `recordings/incidents/...` on quiet-speech-without-chunks, raw-layer-without-music, or raw-layer-overlap events.
