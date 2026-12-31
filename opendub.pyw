@@ -1194,6 +1194,7 @@ DEFAULTS = {
     "harmo_stem_bus_v2": False,    # internal Stage 2 output path: default legacy streaming worker until v2+gate path is live-verified
     "harmo_scene_router": False,   # Stage 3 two-axis scene routing; disabled until router rewrite
     "music_gate_early_speech_exit": False,  # keep original music layer while music >=50% instead of exiting on speech spikes
+    "music_gate_speech_exit_windows": 10,  # consecutive speech windows (0.25 s hop) with music <50% before exiting music layer
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -2872,14 +2873,8 @@ class DubEngine:
         return bool(ev is not None and ev.is_set())
 
     def _should_reset_ramp_on_skip(self) -> bool:
-        """Only legacy non-HarmoChrono/non-guided mode resets chunk ramp on isolated skips."""
-        cfg = self.cfg or {}
-        return bool(
-            cfg.get("ramp_up_after_music", True)
-            and not self.scene_router_enabled()
-            and not cfg.get("harmochrono_bed")
-            and not cfg.get("speech_guided_vad", True)
-        )
+        """Post Silence (ramp_up_after_music) restarts chunk ramp on no-speech skips."""
+        return bool((self.cfg or {}).get("ramp_up_after_music", True))
 
     def scene_router_enabled(self) -> bool:
         """True when HarmoChrono + StemBus + scene routing can drive App-mode audio."""
@@ -3328,6 +3323,7 @@ class DubEngine:
                 self.stop_ev.wait(0.02)
                 continue
             gate.decision.early_speech_exit = bool(self.cfg.get("music_gate_early_speech_exit", False))
+            gate.decision.speech_exit_windows = int(max(1, min(40, int(self.cfg.get("music_gate_speech_exit_windows", 10)))))
 
             def _on_frames(abs0, probs):
                 if guide_enabled and abs0 is not None:
@@ -5000,7 +4996,7 @@ class DubEngine:
                 if (self._should_reset_ramp_on_skip()
                         and (tr.skipped_low_speech or gd.status in ("empty", "non_speech_label"))):
                     try:
-                        self._ramp_reset_ev.set()   # legacy non-guided fallback only; 5 s idle timer still resets ramp
+                        self._ramp_reset_ev.set()   # Post Silence: restart short-chunk ramp after no-speech skip
                     except Exception:
                         pass
                 continue
@@ -7093,6 +7089,7 @@ class OpenDubApp(_TkStub):
             "harmo_stem_bus_v2": bool(self.cfg.get("harmo_stem_bus_v2", False)),
             "harmo_scene_router": bool(self.cfg.get("harmo_scene_router", False)),
             "music_gate_early_speech_exit": bool(self.cfg.get("music_gate_early_speech_exit", False)),
+            "music_gate_speech_exit_windows": int(self.cfg.get("music_gate_speech_exit_windows", 10)),
             "tts_level_match": bool(self.cfg.get("tts_level_match", True)),
             "speech_guided_vad": bool(self.cfg.get("speech_guided_vad", True)),
             "incident_bundles": bool(self.cfg.get("incident_bundles", True)),

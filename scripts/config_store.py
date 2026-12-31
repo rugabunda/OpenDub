@@ -121,6 +121,7 @@ def normalize_config(raw, defaults: dict, ui_lang_codes=()) -> dict:
     cfg["harmo_stem_bus_v2"] = bool(cfg.get("harmo_stem_bus_v2", False))
     cfg["harmo_scene_router"] = bool(cfg.get("harmo_scene_router", False))
     cfg["music_gate_early_speech_exit"] = bool(cfg.get("music_gate_early_speech_exit", False))
+    cfg["music_gate_speech_exit_windows"] = int(max(1, min(40, round(_as_float(cfg.get("music_gate_speech_exit_windows"), 10)))))
     cfg["music_passthrough"] = bool(cfg.get("music_passthrough", False))
     cfg["music_ramp_enabled"] = bool(cfg.get("music_ramp_enabled", False))
     cfg["music_ramp_start_percent"] = int(round(max(0.0, min(100.0, _as_float(cfg.get("music_ramp_start_percent"), 10.0)))))

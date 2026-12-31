@@ -78,6 +78,19 @@ class HarmoChronoGateTests(unittest.TestCase):
             r = d.update(0.8, 0.0, 0.9)   # loud music + speech: Demucs policy holds layer
         self.assertEqual(r["state"], "bypass")
 
+    def test_speech_exit_windows_10_bridges_short_music_drop(self):
+        d = MusicGateDecision(early_speech_exit=False, speech_exit_windows=10)
+        for _ in range(5):
+            r = d.update(0.0, 0.5, 1.0)
+        self.assertEqual(r["state"], "bypass")
+        for _ in range(7):
+            r = d.update(0.8, 0.0, 0.3)   # ~1.75 s music dip: 6-window default would exit, 10 holds
+            self.assertEqual(r["state"], "bypass")
+        r = d.update(0.8, 0.0, 0.3)
+        r = d.update(0.8, 0.0, 0.3)
+        r = d.update(0.8, 0.0, 0.3)       # 10th window (~2.5 s): exits to dub
+        self.assertEqual(r["state"], "dub")
+
     def test_early_speech_exit_harmochrono_mode_hands_back_to_bed(self):
         d = MusicGateDecision(early_speech_exit=True)
         for _ in range(5):

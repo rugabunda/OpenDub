@@ -37,6 +37,8 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertFalse(normalize_config({"harmo_scene_router": False}, DEFAULTS, UI_LANGS)["harmo_scene_router"])
         self.assertFalse(cfg["harmo_stem_bus_v2"])
         self.assertFalse(cfg["music_gate_early_speech_exit"])
+        self.assertEqual(cfg["music_gate_speech_exit_windows"], 10)
+        self.assertEqual(normalize_config({"music_gate_speech_exit_windows": 99}, DEFAULTS, UI_LANGS)["music_gate_speech_exit_windows"], 40)
         cfg2 = normalize_config(["not", "a", "dict"], DEFAULTS, UI_LANGS)
         self.assertEqual(cfg2["silence"], 2.0)
 

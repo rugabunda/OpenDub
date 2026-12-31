@@ -937,6 +937,21 @@ Commit **`e3a4d47`** (`dev` only; installed app still `40a09d4`, not synced/rest
   - v2 non-scene fallback also reverted to `playing.is_set()` duck and default 0.6 s bed release so `harmo_stem_bus_v2=true` no longer pumps on skipped chunks.
 - **Verification:** 278/278 tests pass with `CUDA_VISIBLE_DEVICES=""` before sync; live listening A/B pending after user-approved sync restart.
 
+## Post-Silence / FireRed speech-masking analysis after legacy-path restore (2026-12-30 ~20:16, `3b9c9f4` live)
+
+- **User verdict on `3b9c9f4`:** much better than last several runs; 20:02:28–20:02:32 sounds good; 20:11:31–20:14:19 section worked "very, very well" (mostly because English **same-language bypass** streamed original audio directly); one subtle hiccup 20:16:21–20:16:28. Remaining complaints: missed speech at 20:03:42–20:04:06 and 20:08:52–20:09:13 that previous runs caught, and Post Silence ramp-up not happening (all chunks 12.0 s).
+- **Incident `chunk_emit` metadata evidence (`recordings/incidents/20261230-200433-*`, `-200818-*`, `-201121-*`, `-201520-*`):**
+  - 20:03:42 / 20:03:54 / 20:04:06 skipped chunks had FireRed `speech_frac` **0.276 / 0.148 / 0.297**, `singing_frac` **0.72 / 0.74 / 0.61**, `music_frac` **0.88 / 1.0 / 0.95** — singing/music-dominant chunks, not clean speech. 20:04:18 with `speech_frac` 0.433 did dub.
+  - 20:08:52 (`speech_frac` 0.054, music 0.55) and 20:08:59 (`speech_frac` 0.0, music 0.31) skipped; 20:09:12 (`speech_frac` 0.57) dubbed.
+  - The "few words near end" (20:13:19) were `"I don't want to die with you And if there is a fierce fight I will kill you"` from a chunk with **singing 86% / music 95% / speech 16%**; B8 rejected retry segments `low_confidence` (`accepted_transcript` `avg_logprob` floor; `scripts/text_guard.py:60-87`). B8 frozen — not changed.
+  - 20:13:42–20:14:07 pure music (`speech_frac=0.0`, `music_frac=0.97`) still emitted 12.0 s chunks because chunker RMS floor is `0.0005` while FireRed speech guide is active and music RMS ~-28 dBFS stays above it.
+  - 20:16:28 hiccup: music gate briefly exited on speech (`early_speech_exit=False`, music <50% + 6 windows) then immediately re-entered at 20:16:31 (`singing 100% / music 100%`), fading original music out/in with no TTS until 20:16:34.
+- **User insight (2026-12-30):** FireRed `speech` is unreliable for speech layered over music+singing (`speech 0% / singing 23% / music 100%`), while `singing`/`music` are accurate. Therefore chunking must **not** hard-gate on FireRed speech presence — keep amplitude-based start/thresholds and Silero VAD/Whisper for layered speech.
+- **Minimal changes made on `dev`:**
+  - Restore **Post Silence** (`ramp_up_after_music`) skip reset on no-speech skips (`_should_reset_ramp_on_skip` returns `ramp_up_after_music` for all backends; skip-reset condition unchanged). `3b9c9f4` had disabled this, breaking half of Post Silence.
+  - `music_gate_speech_exit_windows` config default **10** (~2.5 s at 0.25 s hop, up from 6 / ~1.5 s) applied to gate decision in `_music_gate_worker` (class default unchanged); bridges short 1.5–2 s music dips like 20:16:28 while still exiting to dub on sustained speech with music <50%. `music_gate_early_speech_exit` stays `false`.
+- **Not changed:** frozen B8 policy, chunker amplitude thresholds, legacy passthrough audio path, scene router (`false`), Stem Bus v2 (`false`).
+
 ## Stage 1 live testing and Stage 3 gate evidence - 2026-12-30 18:06-18:15 (build 3f7bcb6)
 
 - Synced/relaunched 18:05:57 to `3f7bcb6` (session log `OpenDub-v0.1.28-20261230-180603.log`, window PID 54952). Config preserved (`volume/background_volume=100`, `harmochrono_bed/music_passthrough/keep_background=true`, `record_mode=hear`, `threshold=0.003`, `model=medium`, unlimited realtime clone); `tts_level_match`, `speech_guided_vad`, and `incident_bundles` absent from JSON -> defaults true. Demucs model remains absent.
