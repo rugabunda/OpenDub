@@ -434,7 +434,7 @@ Offline & live gates:
   = **original stereo mix under dub**, deeply hold-ducked (`0.16`, attack ~0.12 s, release ~1.0 s) while speech is
   playing **or pending/queued**, no stem bed; `speech_only`/phone = accompaniment stem only (no raw original).
 - **Stage 3 implementation steps:** add pure `scripts/music_scene.py` router (two-axis stem energy + FireRed
-  hysteresis/min dwell), publish scene transitions from v2 worker (`harmo_scene_router` default true), suppress/
+  hysteresis/min dwell), publish scene transitions from v2 worker (`harmo_scene_router` default **false** since 2026-12-30 evening after live flapping; opt-in until rewrite), suppress/
   fade queued TTS for `music_performance` with per-cue scene metadata and clear overlap gap on exit, held duck
   for both layer/bed while speech is playing or pending, disable isolated skip ramp resets under scene router
   + speech-guided VAD, and log/incident-count v2 bus underruns/drops/discontinuities. Keep legacy Demucs /
@@ -443,6 +443,18 @@ Offline & live gates:
   ~1.0 s sustained performance evidence (real accompaniment stem + FireRed music/singing high, speech low);
   minimum dwell ~2.0 s; exit only after ~1.0 s sustained speech evidence with low singing/performance support,
   or ~1.5 s music-bed absence; never per-window flips on brief speech spikes.
+
+**Stage 3 disabled checkpoint (2026-12-30 19:45, user chose stable fallback):**
+- Live test on `03ba06d` (log `OpenDub-v0.1.28-20261230-193303.log`, 19:40:57–19:42:35) showed the scene router flapping
+  `speech_only ↔ speech_over_music ↔ music_performance` every 0.25–1.5 s, cutting original music and fading real TTS.
+  Root causes: zero entry dwell for `speech_over_music`, 0.75 s release shorter than FireRed music dropouts, strict
+  `accompaniment >= vocal - 18 dB` guard failing at `-41.3` vs `-41.2` (19:42:04) while music was still present,
+  and `music_performance` exiting directly to `speech_only` on brief speech windows.
+- **Action:** `harmo_scene_router` default changed to **`False`** in DEFAULTS/config_store/`scene_router_enabled`/
+  `_collect_cfg` (explicit `true` still opt-in for tests/dev); Stage 2 `harmo_stem_bus_v2` + legacy FireRed gate
+  remains active. Log lies (`duck: off — music performance scene`) and legacy `music gate window` log spam remain
+  to fix in the router rewrite. Router rewrite must add sustained/EMA bed evidence, relaxed accompaniment presence,
+  entry dwell + hold, and performance exit to `speech_over_music` whenever accompaniment/music remains.
 
 **Stage 3 implementation checkpoint (2026-12-30, `dev` only; live app `7ed2943` untouched):**
 - **New pure router `scripts/music_scene.py`:** `MusicSceneRouter` / `SceneDecision` two-axis state machine
@@ -454,7 +466,7 @@ Offline & live gates:
   + FireRed music/singing with `0.75 s` bed-release hysteresis; uncertainty/no real accompaniment ->
   `speech_only`. Every decision carries reason/dwell/streak/metrics.
 - **Engine/audio wiring (`opendub.pyw`):**
-  - config `harmo_scene_router` default `True`; active only with HarmoChrono + `harmo_stem_bus_v2` +
+  - config `harmo_scene_router` default **`False`** (disabled after 2026-12-30 19:37–19:42 live flapping; Stage 2 Stem Bus + legacy FireRed gate is the default until the router rewrite passes live tests); active only with HarmoChrono + `harmo_stem_bus_v2` +
     `music_passthrough` + App mode + no manual/same-language bypass.
   - v2 StemBus worker updates the router every `0.25 s` from valid aligned stem windows + latest FireRed
     metrics (`_gate_last_speech_frac/singing/music`, freshness `1.5 s`) and publishes transitions:

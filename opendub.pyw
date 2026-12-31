@@ -1192,7 +1192,7 @@ DEFAULTS = {
     "raw_bypass": False,           # App mode: hear selected app directly at Vol % with all processing muted (loaded)
     "harmochrono_bed": True,       # background backend: True = HarmoChrono (default) | False = Demucs
     "harmo_stem_bus_v2": True,     # internal Stage 2 flag: continuous aligned Stem Bus (gates passed; false = legacy)
-    "harmo_scene_router": True,    # Stage 3 two-axis scene routing (speech_only / speech_over_music / music_performance)
+    "harmo_scene_router": False,   # Stage 3 two-axis scene routing; disabled until router rewrite (legacy FireRed gate + Stage 2 Stem Bus)
     "music_passthrough": False,    # App/loopback live pre-gate: pass through clear non-vocal music (FireRedVAD)
     "music_ramp_enabled": False,   # Pass through music: hold at start % then ramp up to live Bg
     "music_ramp_start_percent": 10, # absolute output % for the hold stage (0-100)
@@ -2874,7 +2874,7 @@ class DubEngine:
         """True when HarmoChrono + StemBus + scene routing can drive App-mode audio."""
         try:
             cfg = self.cfg or {}
-            if not bool(cfg.get("harmo_scene_router", True)):
+            if not bool(cfg.get("harmo_scene_router", False)):
                 return False
             if not bool(cfg.get("harmochrono_bed")) or not bool(cfg.get("harmo_stem_bus_v2", True)):
                 return False
@@ -7081,7 +7081,7 @@ class OpenDubApp(_TkStub):
             "raw_bypass": bool(self.v_raw_bypass.get()),
             "harmochrono_bed": bool(self.cfg.get("harmochrono_bed", True)),
             "harmo_stem_bus_v2": bool(self.cfg.get("harmo_stem_bus_v2", True)),
-            "harmo_scene_router": bool(self.cfg.get("harmo_scene_router", True)),
+            "harmo_scene_router": bool(self.cfg.get("harmo_scene_router", False)),
             "tts_level_match": bool(self.cfg.get("tts_level_match", True)),
             "speech_guided_vad": bool(self.cfg.get("speech_guided_vad", True)),
             "incident_bundles": bool(self.cfg.get("incident_bundles", True)),
