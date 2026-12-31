@@ -267,7 +267,7 @@ evidence are required where marked.
 |---|---|---|
 | **0** | User-directed philosophy + master plan recorded in docs and `AGENTS.md`; revert points confirmed | `[x]` docs recorded (this revision) |
 | **1** | Speech-guided quiet-speech segmentation, exact segment metadata/veto overlap, incident ring bundles, clear level logging | `[~]` code in `e3a4d47` + offline gates pass (`scripts/eval_stage1_seg.py`); live user A/B pending |
-| **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[~]` core `scripts/stem_bus.py` + fake-separator tests landed (off-by-default flag `harmo_stem_bus_v2`); bypass-worker integration, real lag calibration, GPU hop p95 and idle soak pending |
+| **2** | Continuous sample-aligned HarmoChrono Stem Bus off audio thread (parallel harness first; no scene change yet) | `[~]` core + bypass-worker integration behind off-by-default `harmo_stem_bus_v2`, calibration/soak harness, fake smoke + full tests pass; real GPU lag calibration, hop p95, idle soak pending stopped/idle window |
 | **3** | Two-axis scene router + mutual exclusion of original music and TTS + TTS queue/scene transition handling | `[ ]` |
 | **4** | Loudness/SNR listening tuning, live soak/A/B, UI label/info-card/README/i18n updates to new behavior | `[ ]` |
 | **5** | **Future separate opt-in track:** melody-preserving lyric/singing dub pilot (not near-term default) | `[ ]` deferred research |
@@ -355,6 +355,43 @@ Offline pass gates (run with `bench_guard`; GPU Whisper only when app is stopped
 - Pending Stage 2 gate items: integrate StemBus behind `harmo_stem_bus_v2` in bypass worker while keeping old
   path; measure real separator lag by cross-correlation (≤1 ms error) and hop p95 <10 ms + zero mixer
   underruns in idle-GPU 15–30 min soak (requires OpenDub stopped/user-approved idle window; cannot run live).
+
+**Stage 2 implementation checkpoint 2 (2026-12-30, `dev` only; live app `3f7bcb6` untouched by GPU work):**
+- `scripts/stem_bus.py`: added `measure_separator_delay` (streams a short clip through the real separator,
+  cross-correlates sum(vocals+accompaniment) against original, resets separator before/after, marks
+  `used_calibration` only for score >=0.10) and `start_live_stem_bus` (measured lag with nominal
+  `algebraic_delay_samples`/2528-frame fallback, starts threaded `StemBus` + `StemMixer`, returns calibration
+  info). `StemMixer.render` now accepts scalar or per-frame `[n]`/`[n,2]` gains so existing layer/bed/duck
+  envelopes apply to prepopulated aligned rings with one cursor.
+- `opendub.pyw`: `_bypass_passthrough_worker` dispatches to new `_bypass_passthrough_worker_v2` only when
+  `harmo_stem_bus_v2` is true; otherwise legacy worker is byte-for-byte path unchanged. v2 behavior:
+  - collects a 1.0 s capture calibration clip, starts calibrated threaded StemBus (3 s rings) once per
+    session/backend enable, then pre-fills 0.30 s before writing output; feed is continuous while HarmoChrono
+    is enabled (including raw/music layer and bypass), so separator never stops/resets on scene transitions;
+  - output thread has no ONNX/separator calls: reads aligned rings at one cursor, computes layer_gain +
+    duck_gain and `hc_mix` + `hc_duck` **envelope arrays** at 48 kHz, renders `original*orig_env +
+    accompaniment*bed_env` in one `StemMixer.render`, then resamples/downmixes to device format;
+  - keeps same FireRed gate/duck conditions/log/incident triggers; `hc_duck` still active while `playing`;
+    raw-layer direct fallback runs when HarmoChrono is not used (Demucs/keep-background off) or separator
+    unavailable after lazy-load failure (retry 5 s); on scene changes separator state persists; mixer underrun
+    fades/counts/jumps instead of stale audio;
+  - still internal alone (`harmo_stem_bus_v2` default `False`, no UI).
+- `scripts/bench_stage2_stem_bus.py`: guarded Stage 2 gate harness. Real mode calls
+  `enforce_benchmark_allowed(needs_gpu=True)` before loading `sep_base_48k`; measures cross-correlation lag
+  against delay-removed `process_array` reference, runs paced 48 kHz StemBus/mixer soak (default 900 s;
+  use 1800 s for 30 min), reports calibration lag/error, hop p50/p95/p99/max, mixer underruns/frames, dropped
+  blocks, discontinuities, resets, render errors, GPU memory before/after, JSON to `--out`. Checks:
+  calibration error <=1 ms, hop p95 <10 ms, zero underruns/drops/discontinuities/render errors, single
+  startup reset. Fake-separator smoke mode (`--fake-delay 2528 --soak-seconds 2`) is CPU-only/live-safe;
+  result: lag 2528 exact (error 0), hop p95 0.258 ms, 0 underruns, all checks pass.
+- Tests: `tests/test_stem_bus.py` now 13 tests (per-frame envelope crossfade, live calibration/fallback,
+  delay measurement); `tests/test_stage2_harness.py` adds fake soak regression. Full suite **260/260 pass**
+  (`CUDA_VISIBLE_DEVICES=""`).
+- Pending real Stage 2 gates (must run after gracefully closing live OpenDub; `bench_guard` refuses GPU while
+  any OpenDub process/lock exists): load real `sep_base_48k` GPU FP16+CUDA Graph, run harness on real stereo
+  source (`recordings/harmochrono-20261230/source_40s/source_40s_48k_stereo.wav` or current capture), confirm
+  lag error <=1 ms, hop p95 <10 ms, and zero underruns/drops in 15–30 min soak. Only after these pass should
+  `harmo_stem_bus_v2` be promoted (then live A/B sync with user approval).
 
 #### Stage 2 — Continuous aligned Stem Bus (prove timing/audio first, keep current FireRed scene gate)
 Code scope:

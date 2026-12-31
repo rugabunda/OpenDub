@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from stem_bus import (  # noqa: E402
     HOP, SAMPLE_RATE, StereoRing, StemBus, StemMixer, calibrate_delay, estimate_delay_samples,
+    measure_separator_delay, start_live_stem_bus,
 )
 
 
@@ -234,6 +235,65 @@ class StemBusTests(unittest.TestCase):
         data2, valid3 = ring.read(32, 32)
         self.assertTrue(bool(valid3.all()))
         np.testing.assert_allclose(data2, 2.0)
+
+    def test_per_frame_gain_envelopes_align_original_and_accompaniment(self):
+        sep = _DelaySep(delay_frames=480)
+        bus = StemBus(sep, delay_frames=480, capacity_frames=48000)
+        src = _source(24000)
+        _feed_blocks(bus, src, [480], pump_every=4)
+        mixer = StemMixer(bus, 0)
+        n = 480
+        fade = np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None]
+        out = mixer.render(n, original_gain=fade, accompaniment_gain=(1.0 - fade))
+        expected = src[:n] * (fade + (1.0 - fade) * 0.75)
+        np.testing.assert_allclose(out, expected, atol=1e-6)
+        # Per-frame gain broadcast over 2 channels plus scalar mix works too.
+        fade2 = np.linspace(0.0, 1.0, n, dtype=np.float32)
+        out2 = mixer.render(n, original_gain=fade2, accompaniment_gain=0.5)
+        expected2 = src[n:2 * n] * (fade2[:, None] + 0.5 * 0.75)
+        np.testing.assert_allclose(out2, expected2, atol=1e-6)
+        self.assertEqual(mixer.underruns, 0)
+
+    def test_measure_separator_delay_and_live_bus_calibration(self):
+        sep = _DelaySep(delay_frames=2528)
+        src = _source(48000)
+        res = measure_separator_delay(sep, src, max_lag_frames=9600)
+        self.assertLessEqual(abs(res["lag_samples"] - 2528), 1)
+        self.assertTrue(res["used_calibration"])
+        self.assertEqual(res["hops"], len(src) // HOP)
+        self.assertEqual(sep.resets, 2)          # reset before and after measurement
+        bus, mixer, info = start_live_stem_bus(
+            sep, src, fallback_delay_frames=2528, capacity_frames=48000,
+            max_lag_frames=9600)
+        try:
+            self.assertLessEqual(abs(info["delay_frames"] - 2528), 1)
+            self.assertTrue(info["used_calibration"])
+            self.assertGreaterEqual(sep.resets, 5)   # two measure reset pairs + StemBus startup
+        finally:
+            bus.stop(timeout=1.0)
+        # Replay with the measured delay on a synchronous bus: index 0 is source time 0.
+        sep2 = _DelaySep(delay_frames=2528)
+        sync_bus = StemBus(sep2, delay_frames=info["delay_frames"], capacity_frames=48000)
+        _feed_blocks(sync_bus, src, [480], pump_every=8)
+        sync_mixer = StemMixer(sync_bus, 0)
+        out = sync_mixer.render(480, accompaniment_gain=1.0)
+        self.assertEqual(sync_mixer.underruns, 0)
+        np.testing.assert_allclose(out, src[:480] * 0.75, atol=0.1)
+
+    def test_live_bus_falls_back_to_nominal_delay_on_silence(self):
+        class _NomSep(_DelaySep):
+            algorithmic_delay_samples = 2528
+
+        sep = _NomSep(delay_frames=2528)
+        bus, mixer, info = start_live_stem_bus(
+            sep, np.zeros((48000, 2), dtype=np.float32), fallback_delay_frames=2528,
+            capacity_frames=48000)
+        try:
+            self.assertFalse(info["used_calibration"])
+            self.assertEqual(info["delay_frames"], 2528)
+            self.assertEqual(info["nominal_delay_frames"], 2528)
+        finally:
+            bus.stop(timeout=1.0)
 
 
 if __name__ == "__main__":

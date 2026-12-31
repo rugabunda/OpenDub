@@ -153,6 +153,79 @@ def calibrate_delay(original, vocals, accompaniment, max_lag_frames: int = DEFAU
     return estimate_delay_samples(original, v[:n] + a[:n], max_lag_frames=max_lag_frames)
 
 
+def measure_separator_delay(separator, samples, max_lag_frames: int = DEFAULT_MAX_LAG_FRAMES,
+                            reset: bool = True):
+    """Run a short offline separator stream and measure its causal delay by cross-correlation.
+
+    Returns `estimate_delay_samples` metrics plus `hops` and `used_calibration` (True when the
+    correlation score is high enough to trust the measured lag over the nominal delay).
+    The separator is reset before and after so live processing starts from clean state.
+    """
+    x = _stereo(samples)
+    n_hops = len(x) // HOP
+    if n_hops < 4 or separator is None:
+        return {"lag_samples": 0, "lag_ms": 0.0, "score": 0.0, "hops": 0,
+                "used_calibration": False}
+    if reset and hasattr(separator, "reset"):
+        try:
+            separator.reset()
+        except Exception:
+            pass
+    vocs = []
+    accs = []
+    for i in range(n_hops):
+        hop = x[i * HOP:(i + 1) * HOP]
+        v, a = separator.step_10ms(hop)
+        vocs.append(_stereo(v, expected_frames=HOP))
+        accs.append(_stereo(a, expected_frames=HOP))
+    if reset and hasattr(separator, "reset"):
+        try:
+            separator.reset()
+        except Exception:
+            pass
+    v = np.concatenate(vocs, axis=0)
+    a = np.concatenate(accs, axis=0)
+    res = calibrate_delay(x[:len(v)], v, a, max_lag_frames=max_lag_frames)
+    res["hops"] = int(n_hops)
+    res["used_calibration"] = bool(float(res.get("score", 0.0)) >= 0.10)
+    return res
+
+
+def start_live_stem_bus(separator, calibration_samples, *, fallback_delay_frames: int = 2528,
+                        capacity_frames: int = DEFAULT_CAPACITY_FRAMES,
+                        max_lag_frames: int = DEFAULT_MAX_LAG_FRAMES, log=None):
+    """Calibrate separator lag, start a threaded StemBus + StemMixer, and return (bus, mixer, info).
+
+    Falls back to `algebraic_delay_samples` on the separator (or `fallback_delay_frames`) when
+    cross-correlation score is too low, so a quiet/uninformative startup clip cannot poison alignment.
+    """
+    nominal = int(getattr(separator, "algorithmic_delay_samples", fallback_delay_frames)
+                  or fallback_delay_frames)
+    try:
+        res = measure_separator_delay(separator, calibration_samples, max_lag_frames=max_lag_frames)
+    except Exception as e:
+        res = {"lag_samples": nominal, "lag_ms": round(nominal * 1000.0 / SAMPLE_RATE, 3),
+               "score": 0.0, "hops": 0, "used_calibration": False, "error": str(e)[:120]}
+    use_cal = bool(res.get("used_calibration"))
+    delay = int(res.get("lag_samples", nominal)) if use_cal else nominal
+    delay = max(0, min(int(DEFAULT_MAX_LAG_FRAMES), delay))
+    bus = StemBus(separator, delay_frames=delay, capacity_frames=capacity_frames,
+                  threaded=True, log=log)
+    bus.start()
+    mixer = StemMixer(bus, start_frame=0)
+    info = {
+        "delay_frames": delay,
+        "delay_ms": round(delay * 1000.0 / SAMPLE_RATE, 3),
+        "measured_lag_samples": int(res.get("lag_samples", 0)),
+        "measured_lag_ms": float(res.get("lag_ms", 0.0)),
+        "score": float(res.get("score", 0.0)),
+        "used_calibration": use_cal,
+        "nominal_delay_frames": nominal,
+        "hops": int(res.get("hops", 0)),
+    }
+    return bus, mixer, info
+
+
 class StemBus:
     """Continuous capture -> separator worker -> aligned rings.
 
@@ -352,18 +425,45 @@ class StemMixer:
             self.underruns = 0
             self.underrun_frames = 0
 
-    def render(self, n_frames: int, original_gain: float = 0.0,
-               accompaniment_gain: float = 0.0, vocal_gain: float = 0.0) -> np.ndarray:
+    @staticmethod
+    def _gain_array(gain, n: int):
+        """Normalize a scalar or per-frame gain to a [n, 1] float32 array; None when silent."""
+        arr = np.asarray(gain, dtype=np.float32)
+        if arr.ndim == 0:
+            g = float(arr)
+            if abs(g) <= 1e-9:
+                return None
+            return np.float32(g)
+        if arr.ndim == 1:
+            arr = arr[:, None]
+        elif arr.ndim != 2:
+            raise ValueError("gain must be a scalar or an array with shape [n] or [n, ch]")
+        if len(arr) != n:
+            raise ValueError(f"gain length {len(arr)} does not match render frames {n}")
+        if not np.any(np.abs(arr) > 1e-9):
+            return None
+        if arr.shape[1] == 2:
+            return arr.astype(np.float32, copy=False)
+        return arr[:, :1].astype(np.float32, copy=False)
+
+    def render(self, n_frames: int, original_gain=0.0,
+               accompaniment_gain=0.0, vocal_gain=0.0) -> np.ndarray:
+        """Render n_frames at the play cursor.
+
+        Gains may be scalars or Per-frame arrays ([n] / [n, 2]) so the caller can apply smooth
+        layer crossfades and ducking envelopes to aligned streams. Never emits stale audio: a
+        missing/stale read fades to silence, counts an underrun, and jumps to a safe cursor.
+        """
         n = int(n_frames)
         if n <= 0:
             return np.zeros((0, 2), dtype=np.float32)
         with self._lock:
-            gains = [
-                ("original", float(original_gain), self.bus.original),
-                ("accompaniment", float(accompaniment_gain), self.bus.accompaniment),
-                ("vocals", float(vocal_gain), self.bus.vocals),
+            entries = [
+                ("original", self._gain_array(original_gain, n), self.bus.original),
+                ("accompaniment", self._gain_array(accompaniment_gain, n), self.bus.accompaniment),
+                ("vocals", self._gain_array(vocal_gain, n), self.bus.vocals),
             ]
-            needed = [(g, r) for (_name, g, r) in gains if abs(g) > 1e-9]
+            needed = [(g, r) for (_name, g, r) in entries if g is not None]
             if not needed:
                 out = np.zeros((n, 2), dtype=np.float32)
                 self.cursor += n
@@ -391,7 +491,10 @@ class StemMixer:
                 return out
             out = np.zeros((n, 2), dtype=np.float32)
             for gain, data in reads:
-                out += data * np.float32(gain)
+                if isinstance(gain, np.ndarray) and gain.shape == (n, 2):
+                    out += data * gain
+                else:
+                    out += data * np.float32(gain)
             self._last = out[-1].copy()
             self.cursor += n
             self.blocks += 1

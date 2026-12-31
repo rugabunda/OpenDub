@@ -45,6 +45,12 @@ def _is_wsl() -> bool:
 IS_WSL = _is_wsl()
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # hide helper consoles (nvidia-smi, netstat, pip, ...)
 AUDIO_OUTPUT_BUFFER_FRAMES = 4096   # ~85 ms at 48 kHz: absorbs GIL/CPU jitter from chunk VAD/Whisper
+STEM_BUS_SR = 48000
+STEM_BUS_CALIBRATION_SECONDS = 1.0
+STEM_BUS_PREFILL_SECONDS = 0.30
+STEM_BUS_RING_SECONDS = 3.0
+STEM_BUS_RETRY_SECONDS = 5.0
+STEM_BUS_NOMINAL_DELAY_FRAMES = 2528   # HarmoChrono sep_base_48k: 1568 pad + 2*480 lookahead
 
 if IS_WSL and not os.environ.get("HF_HOME"):
     # WSL convenience: reuse the Windows Hugging Face cache instead of downloading models again
@@ -3436,6 +3442,8 @@ class DubEngine:
     def _bypass_passthrough_worker(self, pid, ev):
         if not IS_WIN:
             return
+        if bool(self.cfg.get("harmo_stem_bus_v2")):
+            return self._bypass_passthrough_worker_v2(pid, ev)
         cap = None
         out = None
         hc_sep = None
@@ -3701,6 +3709,393 @@ class DubEngine:
             if not ev.is_set() and not self.stop_ev.is_set():
                 self.log(f"audio bypass: passthrough unavailable: {_short_err(e)}")
         finally:
+            if cap is not None:
+                try:
+                    cap.stop()
+                except Exception:
+                    pass
+            if out is not None:
+                try:
+                    out.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    out.close()
+                except Exception:
+                    pass
+            if getattr(self, "_win_pass_out", None) is out:
+                self._win_pass_out = None
+
+    def _bypass_passthrough_worker_v2(self, pid, ev):
+        """Stage 2 aligned StemBus path behind internal `harmo_stem_bus_v2`.
+
+        Continuous 48 kHz HarmoChrono separation runs on the StemBus worker thread; this
+        output thread only reads precomputed aligned rings (no separator calls) and applies
+        the same layer/bed fades and duck envelopes. Scene state changes never stop/reset the
+        separator. Capture playback starts after calibration + prefill; if HarmoChrono is not
+        in use (Demucs backend / keep-background off / unavailable) the direct raw layer path
+        remains identical in intent to the legacy worker.
+        """
+        if not IS_WIN:
+            return
+        sr = ch = 0
+        cap = out = None
+        hc_sep = None
+        hc_label = ""
+        hc_retry_t = 0.0
+        bus = None
+        mixer = None
+        bus_ready = False
+        bus_play = False
+        calib_blocks = []
+        calib_frames = 0
+        capture_pos = 0
+        delay_frames = STEM_BUS_NOMINAL_DELAY_FRAMES
+        prefill_frames = max(480, int(round(STEM_BUS_PREFILL_SECONDS * STEM_BUS_SR)))
+        calib_need = max(4800, int(round(STEM_BUS_CALIBRATION_SECONDS * STEM_BUS_SR)))
+        ring_frames = max(STEM_BUS_SR * 2, int(round(STEM_BUS_RING_SECONDS * STEM_BUS_SR)))
+
+        layer_gain_raw = RampedLayerGain(1.5, 0.08, 1.0)
+        duck_gain_raw = DuckGain()
+        duck_prev_raw = False
+
+        layer_gain_env = RampedLayerGain(1.5, 0.08, 1.0)
+        duck_gain_env = DuckGain()
+        duck_prev_env = False
+        hc_mix = ExponentialGainRamp(0.5)
+        hc_mix.set_immediate(0.0)
+        hc_mix_target = 0.0
+        hc_duck = DuckGain()
+        hc_bed_on = False
+        hc_win_t = time.monotonic()
+        hc_win_n = 0
+        hc_win_acc_energy = 0.0
+        hc_win_voc_energy = 0.0
+
+        def _write_raw_layer(raw, hc_on, active, sr_out, ch_out):
+            nonlocal duck_prev_raw
+            layer_gain_raw.fade_out_s = 0.5 if hc_on else 1.5
+            layer_out = None
+            duck_active = False
+            if active or layer_gain_raw.stage != "idle":
+                try:
+                    ramp_enabled = (bool(self.cfg.get("music_passthrough"))
+                                    and bool(self.cfg.get("music_ramp_enabled"))
+                                    and not hc_on
+                                    and self.music_gate_active() and not self.mt_bypass_active()
+                                    and not self.raw_bypass_active())
+                    start_pct = max(0.0, min(100.0, float(self.cfg.get("music_ramp_start_percent", 10))))
+                    hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
+                    ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
+                except Exception:
+                    ramp_enabled, start_pct, hold_s, ramp_s = False, 10.0, 15.0, 2.0
+                layer_gain_raw.ramp_up_s = ramp_s
+                gain_target = self._passthrough_gain() if active else 0.0
+                start_gain = relative_start_gain(gain_target, start_pct) if ramp_enabled else gain_target
+                a_out = raw
+                if sr_out != 48000:
+                    a_out = resample_poly(a_out, sr_out, 48000, axis=0).astype(np.float32)
+                if ch_out == 1:
+                    a_out = a_out.mean(axis=1, keepdims=True)
+                elif ch_out >= 2:
+                    a_out = a_out[:, :2]
+                layer_out = layer_gain_raw.process(a_out, sr_out, active, gain_target,
+                                                   ramp_enabled, start_gain, hold_s)
+                duck_active = bool(active and (self.music_gate_active() or self.music_handoff_active())
+                                   and not self.mt_bypass_active()
+                                   and not self.raw_bypass_active() and self.playing.is_set())
+                if duck_active != duck_prev_raw:
+                    duck_prev_raw = duck_active
+                    self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
+                             f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
+            if layer_out is not None:
+                layer_out = duck_gain_raw.process(layer_out, sr_out, duck_active)
+                try:
+                    expected = len(a_out)
+                    if len(layer_out) < expected:
+                        pad = np.zeros((expected - len(layer_out), layer_out.shape[1]), dtype=np.float32)
+                        layer_out = np.concatenate([layer_out, pad], axis=0)
+                except Exception:
+                    pass
+            elif layer_gain_raw.stage == "idle" and not active:
+                duck_gain_raw.reset()
+                duck_prev_raw = False
+            if layer_out is not None and out is not None:
+                out.write(np.asarray(layer_out, dtype=np.float32).tobytes())
+
+        try:
+            from procloop import ProcessLoopback
+            cap = ProcessLoopback(pid, include_tree=True, rate=48000, channels=2, preserve_channels=True)
+            p = getattr(self, "_pa", None)
+            if p is None:
+                return
+            dev = self._output_device_info(p, self.cfg.get("output"))
+            if dev is None:
+                raise RuntimeError("no output device found")
+            sr = int(dev["defaultSampleRate"])
+            ch = max(1, min(2, int(dev.get("maxOutputChannels") or 2)))
+            out = p.open(format=pa.paFloat32, channels=ch, rate=sr, output=True,
+                         output_device_index=dev["index"], frames_per_buffer=AUDIO_OUTPUT_BUFFER_FRAMES)
+            self._win_pass_out = out
+            self.log(f"audio bypass: selected-app passthrough ready (pid {pid}, 48 kHz stereo → {dev['name']} {sr} Hz; "
+                     "Stem Bus v2)")
+            while not ev.is_set() and not self.stop_ev.is_set():
+                keepalive = (bool(self.cfg.get("music_passthrough")) or bool(self.cfg.get("harmochrono_bed"))) \
+                            and (self._target or {}).get("mode") == "app"
+                if not keepalive and not self.audio_bypass_active():
+                    break
+                tgt = self._target or {}
+                if tgt.get("mode") != "app" or int(tgt.get("pid") or 0) != pid:
+                    break
+                a = cap.read()
+                if len(a) == 0:
+                    time.sleep(0.005)
+                    continue
+                raw = np.asarray(a, dtype=np.float32)
+                if raw.ndim == 1:
+                    raw = np.repeat(raw[:, None], 2, axis=1)
+                if raw.shape[1] == 1:
+                    raw = np.repeat(raw, 2, axis=1)
+                raw = raw[:, :2]
+                inc = getattr(self, "_incidents", None)
+                if inc is not None:
+                    try:
+                        inc.push_stereo(raw)
+                    except Exception:
+                        pass
+
+                hc_on = bool(self.cfg.get("harmochrono_bed"))
+                active = self.music_layer_active()
+                hard_bypass = bool(self.raw_bypass_active() or self.mt_bypass_active())
+                keep_bg = bool(self.cfg.get("keep_background"))
+                app_mode = (self._target or {}).get("mode") == "app"
+                try:
+                    from harmochrono_live import should_process_harmochrono
+                    base_allowed = should_process_harmochrono(hc_on, keep_bg, app_mode, False, True)
+                except Exception:
+                    base_allowed = False
+                hc_runtime_on = bool(base_allowed)
+                hc_normal_ok = bool(base_allowed and not hard_bypass)
+
+                if not hc_runtime_on:
+                    if bus is not None:
+                        try:
+                            bus.stop(timeout=0.8)
+                        except Exception:
+                            pass
+                        bus = None
+                        mixer = None
+                        bus_ready = False
+                        bus_play = False
+                        calib_blocks = []
+                        calib_frames = 0
+                        capture_pos = 0
+                    hc_mix_target = 0.0
+                    hc_mix.set_immediate(0.0)
+                    hc_duck.reset()
+                    hc_bed_on = False
+                    _write_raw_layer(raw, hc_on, active, sr, ch)
+                else:
+                    if hc_sep is None:
+                        now = time.monotonic()
+                        if now >= hc_retry_t:
+                            try:
+                                from harmochrono_live import (prepare_ort_gpu_overlay,
+                                                              load_harmochrono_separator)
+                                prepare_ort_gpu_overlay(self.log)
+                                hc_sep, hc_label = load_harmochrono_separator(
+                                    MODELS_DIR / ".cache" / "harmochrono-hf", log=self.log)
+                                hc_retry_t = 0.0
+                                nom = getattr(hc_sep, "algorithmic_delay_samples", None)
+                                if nom is not None:
+                                    delay_frames = int(nom)
+                                self.log(f"harmochrono: live splitter ready (sep_base_48k, {hc_label}; "
+                                         "Stem Bus v2 continuous aligned stems)")
+                            except Exception as e:
+                                hc_retry_t = time.monotonic() + STEM_BUS_RETRY_SECONDS
+                                self.log(f"harmochrono unavailable: {_short_err(e)} — using original layer/Demucs fallback")
+                    if hc_sep is None:
+                        hc_mix_target = 0.0
+                        hc_mix.set_immediate(0.0)
+                        hc_bed_on = False
+                        _write_raw_layer(raw, hc_on, active, sr, ch)
+                    elif not bus_ready:
+                        calib_blocks.append(raw.copy())
+                        calib_frames += len(raw)
+                        if calib_frames < calib_need:
+                            continue
+                        samples = np.concatenate(calib_blocks, axis=0)[:calib_need]
+                        calib_blocks = []
+                        calib_frames = 0
+                        try:
+                            from stem_bus import start_live_stem_bus
+                            bus, mixer, info = start_live_stem_bus(
+                                hc_sep, samples, fallback_delay_frames=delay_frames,
+                                capacity_frames=ring_frames,
+                                max_lag_frames=int(0.20 * STEM_BUS_SR))
+                            delay_frames = int(info["delay_frames"])
+                            bus_ready = True
+                            bus_play = False
+                            capture_pos = 0
+                            self.log(
+                                f"harmochrono: Stem Bus v2 ready — delay {info['delay_frames']} frames "
+                                f"({info['delay_ms']:.2f} ms; measured {info['measured_lag_samples']} "
+                                f"score {info['score']:.3f}, "
+                                f"{'calibrated' if info['used_calibration'] else 'nominal fallback'}); "
+                                f"prefill {int(round(STEM_BUS_PREFILL_SECONDS * 1000))} ms")
+                        except Exception as e:
+                            self.log(f"harmochrono Stem Bus v2 setup error: {_short_err(e)}")
+                            bus = None
+                            mixer = None
+                            bus_ready = False
+                            bus_play = False
+                            hc_sep = None
+                            hc_retry_t = time.monotonic() + STEM_BUS_RETRY_SECONDS
+                            continue
+
+                    if bus_ready:
+                        if hard_bypass:
+                            hc_bed_target = 0.0
+                        else:
+                            hc_bed_target = 1.0 if (hc_normal_ok and not active
+                                                    and not self.music_handoff_active()) else 0.0
+                        if hc_bed_target != hc_mix_target:
+                            hc_mix_target = hc_bed_target
+                            if hard_bypass:
+                                hc_mix.set_immediate(0.0)
+                            else:
+                                hc_mix.ramp_to(hc_mix_target, STEM_BUS_SR)
+                        hc_mix_active = bool(hc_bed_target > 0.0 or hc_mix.current > 1e-5
+                                             or hc_mix.remain > 0)
+
+                        bus.feed_capture(capture_pos, raw)
+                        capture_pos += len(raw)
+                        if not bus_play:
+                            ready = bus.ready_end(("original", "vocals", "accompaniment"))
+                            if capture_pos >= prefill_frames and ready >= capture_pos - prefill_frames:
+                                mixer.cursor = max(0, capture_pos - prefill_frames)
+                                bus_play = True
+                            else:
+                                continue
+
+                        n = len(raw)
+                        ones = np.ones((n, 2), dtype=np.float32)
+                        try:
+                            ramp_enabled = (bool(self.cfg.get("music_passthrough"))
+                                            and bool(self.cfg.get("music_ramp_enabled"))
+                                            and not hc_on
+                                            and self.music_gate_active() and not self.mt_bypass_active()
+                                            and not self.raw_bypass_active())
+                            start_pct = max(0.0, min(100.0, float(self.cfg.get("music_ramp_start_percent", 10))))
+                            hold_s = max(0.0, min(120.0, float(self.cfg.get("music_ramp_hold_seconds", 15.0))))
+                            ramp_s = max(0.1, min(8.0, float(self.cfg.get("music_ramp_seconds", 2.0))))
+                        except Exception:
+                            ramp_enabled, start_pct, hold_s, ramp_s = False, 10.0, 15.0, 2.0
+                        layer_gain_env.fade_out_s = 0.5
+                        layer_gain_env.ramp_up_s = ramp_s
+                        gain_target = self._passthrough_gain() if active else 0.0
+                        start_gain = relative_start_gain(gain_target, start_pct) if ramp_enabled else gain_target
+                        layer_env = None
+                        if active or layer_gain_env.stage != "idle":
+                            layer_env = layer_gain_env.process(ones, STEM_BUS_SR, active, gain_target,
+                                                               ramp_enabled, start_gain, hold_s)
+                            duck_active = bool(active and (self.music_gate_active() or self.music_handoff_active())
+                                               and not self.mt_bypass_active()
+                                               and not self.raw_bypass_active() and self.playing.is_set())
+                            if duck_active != duck_prev_env:
+                                duck_prev_env = duck_active
+                                self.log(f"music gate duck: {'on' if duck_active else 'off'} — dubbing overlaps music; "
+                                         f"pass-through layer at {int(round(MUSIC_DUCK_GAIN * 100))}% of its ramp/Bg gain")
+                            if layer_env is not None:
+                                if len(layer_env) < n:
+                                    pad = np.zeros((n - len(layer_env), 2), dtype=np.float32)
+                                    layer_env = np.concatenate([layer_env, pad], axis=0)
+                                layer_env = duck_gain_env.process(layer_env, STEM_BUS_SR, duck_active)
+                            elif layer_gain_env.stage == "idle" and not active:
+                                duck_gain_env.reset()
+                                duck_prev_env = False
+                        layer_gain_scalar = layer_env if layer_env is not None else 0.0
+
+                        hc_bed_env = None
+                        if hc_on and hc_normal_ok and hc_mix_active:
+                            env = hc_mix.apply(ones)
+                            if env is not None:
+                                env = env * np.float32(self.bed_volume)
+                                bed_duck_active = bool(self.playing.is_set() and not self.raw_bypass_active()
+                                                       and not self.mt_bypass_active())
+                                hc_bed_env = hc_duck.process(env, STEM_BUS_SR, bed_duck_active)
+                        hc_bed_on = hc_bed_env is not None
+                        bed_gain = hc_bed_env if hc_bed_env is not None else 0.0
+
+                        cursor0 = mixer.cursor
+                        mixed = mixer.render(n, original_gain=layer_gain_scalar,
+                                             accompaniment_gain=bed_gain)
+                        if sr != STEM_BUS_SR:
+                            mixed = resample_poly(mixed, sr, STEM_BUS_SR, axis=0).astype(np.float32)
+                        if ch == 1:
+                            mixed = mixed.mean(axis=1, keepdims=True)
+                        elif ch >= 2:
+                            mixed = mixed[:, :2]
+                        if len(mixed):
+                            out.write(mixed.astype(np.float32).tobytes())
+
+                        try:
+                            acc_d, acc_v = bus.accompaniment.read(cursor0, n)
+                            voc_d, voc_v = bus.vocals.read(cursor0, n)
+                            if bool(acc_v.all()):
+                                a64 = acc_d.astype(np.float64)
+                                hc_win_acc_energy += float(np.sum(a64 * a64))
+                            if bool(voc_v.all()):
+                                v64 = voc_d.astype(np.float64)
+                                hc_win_voc_energy += float(np.sum(v64 * v64))
+                            hc_win_n += n
+                            now = time.monotonic()
+                            if now - hc_win_t >= 2.0 and hc_win_n > 0:
+                                def _db(en):
+                                    return round(20.0 * math.log10(
+                                        max(math.sqrt(en / max(1, hc_win_n)), 1e-6)), 1)
+                                voc_db = _db(hc_win_voc_energy)
+                                acc_db = _db(hc_win_acc_energy)
+                                self.log(
+                                    f"harmochrono window: vocal {voc_db} dB / "
+                                    f"accompaniment {acc_db} dB | "
+                                    f"layer {'on' if self.music_layer_active() else 'off'} | "
+                                    f"bed {'on' if hc_bed_on else 'off'} | "
+                                    f"dub {'playing' if self.playing.is_set() else 'idle'}")
+                                self._incident_event(
+                                    "harmochrono_window", vocal_db=voc_db, accompaniment_db=acc_db,
+                                    layer=bool(self.music_layer_active()), bed=bool(hc_bed_on),
+                                    dub=bool(self.playing.is_set()))
+                                hc_win_t = now
+                                hc_win_n = 0
+                                hc_win_acc_energy = 0.0
+                                hc_win_voc_energy = 0.0
+                        except Exception:
+                            pass
+
+                if inc is not None:
+                    try:
+                        now_mon = time.monotonic()
+                        cond = bool(self.music_layer_active() and self.playing.is_set()
+                                    and not (self.music_gate_active() or self.music_handoff_active())
+                                    and not self.raw_bypass_active() and not self.mt_bypass_active())
+                        trig = getattr(self, "_inc_raw_dub", None)
+                        if trig is not None:
+                            if cond and trig.update(True, now_mon):
+                                self._incident_flush("raw_layer_during_dub")
+                            elif not cond:
+                                trig.update(False, now_mon)
+                    except Exception:
+                        pass
+        except Exception as e:
+            if not ev.is_set() and not self.stop_ev.is_set():
+                self.log(f"audio bypass: passthrough unavailable: {_short_err(e)}")
+        finally:
+            if bus is not None:
+                try:
+                    bus.stop(timeout=1.0)
+                except Exception:
+                    pass
             if cap is not None:
                 try:
                     cap.stop()
