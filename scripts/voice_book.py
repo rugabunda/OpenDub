@@ -14,10 +14,15 @@ LIVE_VOICE_GAP_MS = 60        # silence inserted between joined reference pieces
 LIVE_VOICE_FADE_MS = 8        # edge fade to avoid clicks at piece boundaries
 
 
-def split_active_speech(audio, sr=16000, frame_ms=20, floor=0.003, rel=0.22,
+def split_active_speech(audio, sr=16000, frame_ms=20, floor=0.0003, rel=0.22,
                         pad_ms=60, merge_gap_ms=120):
     """Split mono float audio into speech-active regions (drops leading/trailing VAD and chunker
-    silence and long pauses; short pauses are merged). Silent input returns []."""
+    silence and long pauses; short pauses are merged). Silent input returns [].
+
+    The threshold is relative to the chunk's own level (floor only rejects near-silence), so
+    quiet streams (-52..-58 dBFS) still produce a usable live voice reference instead of
+    falling back to the previous/default voice.
+    """
     x = np.asarray(audio, dtype=np.float32).reshape(-1)
     if x.size == 0:
         return []

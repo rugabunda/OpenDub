@@ -27,6 +27,20 @@ class VoiceBookTests(unittest.TestCase):
         self.assertGreaterEqual(len(pieces), 1)
         self.assertGreater(sum(p.size for p in pieces) / 16000.0, 0.5)
 
+    def test_split_and_one_shot_work_for_quiet_stream(self):
+        # -55 dBFS-ish speech used to return [] under the old fixed 0.003 floor, causing
+        # unlimited cloning to fall back to "live (last voice)" and reuse one speaker's voice.
+        quiet = speech_audio(0.9, amp=0.0018)
+        self.assertLess(float(np.max(np.abs(quiet))), 0.003)
+        pieces = split_active_speech(quiet)
+        self.assertGreaterEqual(len(pieces), 1)
+        self.assertGreater(sum(p.size for p in pieces) / 16000.0, 0.6)
+        b64, sec = LiveVoiceBook().one_shot(quiet)
+        self.assertIsNotNone(b64)
+        self.assertGreaterEqual(sec, 0.6)
+        # Digital silence still rejected.
+        self.assertEqual(split_active_speech(np.zeros(16000, dtype=np.float32)), [])
+
     def test_normalize_and_join(self):
         x = speech_audio(0.5)
         norm = normalize_voice_ref(x)
